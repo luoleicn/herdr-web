@@ -249,6 +249,45 @@ describe('agent api', () => {
     expect(stale.json()).toEqual({ error: 'transcript_changed' });
   });
 
+  it('resolves two named Codex panes automatically and follows title changes within a process', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const first = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: 'First task | p' });
+    const second = agent({ pane_id: 'w1:p2', agent: 'codex', terminal_title_stripped: '⠋ Second task | p' });
+    const { app, cookie, config } = await setup([first, second]);
+    const home = mkdtempSync(join(tmpdir(), 'hw-title-'));
+    const root = config.paths.codexSessions = join(home, 'sessions');
+    mkdirSync(root);
+    const db = new DatabaseSync(join(home, 'state_5.sqlite'));
+    try {
+      db.exec('CREATE TABLE threads (id, cwd, name, rollout_path, archived, thread_source, recency_at_ms);' +
+        'CREATE INDEX idx_threads_archived_cwd_recency_at_ms ON threads(archived, cwd, recency_at_ms DESC, id DESC)');
+      const add = db.prepare("INSERT INTO threads VALUES (?, ?, ?, ?, 0, 'user', 1)");
+      for (const [id, name] of [['one', 'First task'], ['two', 'Second task'], ['three', 'New task']] as const) {
+        const file = join(root, `rollout-${id}.jsonl`);
+        const records = [{ type: 'session_meta', payload: { id, cwd: '/repo/p', thread_source: 'user' } },
+          { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ text: name }] } }];
+        writeFileSync(file, records.map(r => JSON.stringify(r)).join('\n') + '\n');
+        add.run(id, '/repo/p', name, file);
+      }
+      const chat = async (url: string) => (await app.inject({ url: url + '/chat', headers: W(cookie) })).json();
+      const page = await chat(P);
+      expect(page.items[0].markdown).toBe('First task');
+      expect((await chat('/herdr/api/agents/w1%3Ap2')).items[0].markdown).toBe('Second task');
+      first.terminal_title_stripped = 'New task | p';
+      const changed = await chat(P);
+      expect(changed.items[0].markdown).toBe('New task');
+      expect(changed.agentId).not.toBe(page.agentId);
+      expect(changed.transcriptId).not.toBe(page.transcriptId);
+      second.terminal_title_stripped = 'New task | p';
+      expect((await chat(P)).mode).toBe('terminal');
+      add.run('duplicate', '/repo/p', 'First task', join(root, 'another.jsonl'));
+      first.terminal_title_stripped = 'First task | p';
+      expect((await chat(P)).mode).toBe('terminal');
+    } finally {
+      db.close();
+    }
+  });
+
   it('reads Claude path references only inside the configured projects directory', async () => {
     const { app, cookie, config, state } = await setup([agent({ pane_id: 'w1:p1' })]);
     const valid = join(config.paths.claudeProjects, '-repo-p', 'sess-1.jsonl');

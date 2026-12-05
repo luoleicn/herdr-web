@@ -1,6 +1,6 @@
 // Codex 对话记录（~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl）解析与会话定位。
-import { opendir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { opendir, lstat } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import type { ChatItem } from '../../shared/types.js';
 import { toolSummary } from './claude.js';
 import { openTranscript, resolveTranscriptFile } from './file.js';
@@ -172,6 +172,17 @@ function dayDirs(root: string, fromMs: number, toMs: number): string[] {
 
 export type CodexLocate = { status: 'found'; path: string } | { status: 'ambiguous' } | { status: 'none' };
 
+/** The standard Codex terminal title contains the thread name followed by the project. */
+export function codexThreadName(title: string | undefined, cwd: string): string | null {
+  if (!title || title.length > 512) return null;
+  const suffix = ' | ' + basename(cwd);
+  const clean = title.trim().replace(/^[\s●\u2800-\u28ff]+/u, '')
+    .replace(/^\[ [!.] \] Action Required \| /, '');
+  if (!clean.endsWith(suffix)) return null;
+  const name = clean.slice(0, -suffix.length).trim();
+  return name || null;
+}
+
 const DAY_MS = 86_400_000;
 const SEARCH_DAYS = 32;
 const SEARCH_ENTRIES = 2048;
@@ -217,6 +228,34 @@ export async function findCodexNative(id: string, root: string, now = Date.now()
   return null;
 }
 
+/** Match a complete title within the active threads of this cwd. Read metadata only. */
+export async function findCodexByTitle(name: string, cwd: string, root: string): Promise<CodexLocate> {
+  if (name.endsWith('...') || name.endsWith('…')) return { status: 'ambiguous' };
+  let candidates: Record<string, unknown>[];
+  try {
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(join(dirname(root), 'state_5.sqlite'), { readOnly: true });
+    try {
+      // Restrict both queries to an indexed cwd range in the same read snapshot.
+      db.exec('BEGIN');
+      const scope = 'FROM threads INDEXED BY idx_threads_archived_cwd_recency_at_ms WHERE archived = 0 AND cwd = ?';
+      if (db.prepare(`SELECT 1 ${scope} LIMIT 1 OFFSET 1024`).get(cwd)) return { status: 'ambiguous' };
+      candidates = db.prepare(`SELECT id, rollout_path ${scope} AND name = ? AND thread_source = 'user' LIMIT 2`).all(cwd, name);
+    } finally {
+      db.close();
+    }
+  } catch {
+    // Older Codex / Node installations can still use the existing unique-rollout lookup.
+    return { status: 'none' };
+  }
+  const [row] = candidates;
+  if (candidates.length !== 1 || typeof row?.rollout_path !== 'string' || typeof row.id !== 'string') return { status: 'ambiguous' };
+  const path = await resolveTranscriptFile(row.rollout_path, root);
+  const meta = path && await metadata(path, root);
+  return path && meta && meta.id === row.id && meta.cwd === cwd && meta.thread_source === 'user'
+    ? { status: 'found', path } : { status: 'ambiguous' };
+}
+
 /** Without a native identity, accept only a unique conversation created by this process window. */
 export async function findCodexRollout(
   q: { cwd: string; processStartMs: number; codexPanesInCwd: number; now?: number },
@@ -229,9 +268,11 @@ export async function findCodexRollout(
   let headers = 0;
   try {
     for await (const path of rolloutFiles(dayDirs(sessionsDir, q.processStartMs, now))) {
-      if (++headers > MAX_HEADERS) return { status: 'ambiguous' };
+      const info = await lstat(path).catch(() => null);
+      if (!info?.isFile() || info.mtimeMs < q.processStartMs) continue;
       const canonical = await resolveTranscriptFile(path, sessionsDir);
       if (!canonical) continue;
+      if (++headers > MAX_HEADERS) return { status: 'ambiguous' };
       const meta = await metadata(canonical, sessionsDir);
       if (meta?.thread_source !== 'user' || meta.cwd !== q.cwd || typeof meta.timestamp !== 'string') continue;
       const created = Date.parse(meta.timestamp);
