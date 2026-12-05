@@ -19,8 +19,7 @@ code, pre, .mono { font-family: ui-monospace, Menlo, "SF Mono", monospace; }
 /* ---------- 登录 / 绑定 ---------- */
 .auth { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 24px; }
 .auth-card { width: 100%; max-width: 360px; text-align: center; }
-.auth-logo { width: 64px; height: 64px; border-radius: 18px; margin: 0 auto 16px; display: grid; place-items: center;
-  background: var(--claude-bg); color: var(--claude-fg); font-size: 30px; font-weight: 700; }
+.auth-logo { display: block; border-radius: 18px; margin: 0 auto 16px; box-shadow: var(--shadow); }
 .auth h1 { font-size: 24px; margin: 0 0 4px; letter-spacing: -0.3px; }
 .auth p { margin: 0 0 24px; }
 .field { width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px;

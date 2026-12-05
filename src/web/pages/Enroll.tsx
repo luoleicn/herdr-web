@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import { startRegistration } from '@simplewebauthn/browser';
 import { api, ApiError, OfflineError } from '../api';
+import appIcon from '../assets/herdr-web-icon.png';
 
 const MESSAGES: Record<string, string> = {
   bad_code: '绑定码不对',
@@ -37,7 +38,7 @@ export function Enroll(props: { onDone(): void }) {
   return (
     <div class="auth">
       <form class="auth-card" onSubmit={enroll}>
-        <div class="auth-logo">✳</div>
+        <img class="auth-logo" src={appIcon} alt="" width={64} height={64} />
         <h1>绑定这台手机</h1>
         <p class="muted">在电脑上运行 herdr-web enroll 获取绑定码</p>
         <input
