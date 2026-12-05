@@ -5,6 +5,7 @@ import type { Config } from '../config.js';
 import { HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
 import type { AgentListResult, PaneReadResult, RawAgent, SnapshotResult, WorkspaceListResult } from '../herdr/types.js';
 import { FORMATS, lastAssistantLine } from '../transcripts/paging.js';
+import { parseDialog } from '../dialog.js';
 import { locateTranscript, type TranscriptRef } from './locate.js';
 import type { SeenStore } from './seen.js';
 
@@ -52,7 +53,7 @@ export class AgentService {
 
   constructor(private readonly d: AgentServiceDeps) {
     this.now = d.now ?? Date.now;
-    this.dialogParser = d.dialogParser ?? (() => null);
+    this.dialogParser = d.dialogParser ?? parseDialog;
   }
 
   async list(): Promise<AgentsSnapshot> {
