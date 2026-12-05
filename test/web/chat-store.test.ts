@@ -32,6 +32,19 @@ describe('ChatStore', () => {
     expect(s.items.value.map((i) => i.id)).toEqual(['a', 'b', 'c']);
   });
 
+  it('joins a tool result with its call when older history is loaded', () => {
+    const s = new ChatStore();
+    s.setInitial({
+      mode: 'chat', transcriptId: 'transcript', before: 100, end: 220, limited: true,
+      items: [{ ...tool('t', 'ok'), summary: '工具结果', input: '', resultOnly: true } as ChatItem, u('new')],
+    });
+    s.prependOlder({ mode: 'chat', transcriptId: 'transcript', before: null, end: 100, items: [u('old'), tool('t', 'pending')] });
+    expect(s.items.value.map((item) => item.id)).toEqual(['old', 't', 'new']);
+    expect(s.items.value[1]).toMatchObject({ summary: 'Bash · x', input: '{}', status: 'ok', output: 'done' });
+    expect(s.items.value[1]).not.toHaveProperty('resultOnly');
+    expect(s.transcriptLimited.value).toBe(true);
+  });
+
   it('advances the resume position and accepts a new position on reset', () => {
     const s = new ChatStore();
     s.setInitial({ mode: 'chat', transcriptId: 'transcript', items: [], before: null, end: 100 });

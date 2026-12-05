@@ -8,7 +8,7 @@ import { transcriptState } from '../transcripts/file.js';
 import { codexThreadName } from '../transcripts/codex.js';
 import { parseDialog } from '../dialog.js';
 import { readVisible } from '../screen.js';
-import { locateTranscript, procStartMs, type TranscriptRef } from './locate.js';
+import { locateTranscript, procStartMs, REASONS, type TranscriptRef } from './locate.js';
 import type { SeenStore } from './seen.js';
 import { opaqueIdentity } from '../identity.js';
 
@@ -145,14 +145,18 @@ export class AgentService {
   }
 
   async identity(raw: RawAgent): Promise<string | null> {
-    return this.agentIdentity(raw, await this.processOwner(raw));
+    const owner = await this.processOwner(raw);
+    const ref = raw.agent === 'codex' && raw.agent_session?.agent === 'codex' && raw.agent_session.value
+      ? await this.ref(raw, [raw], owner) : undefined;
+    return this.agentIdentity(raw, owner, ref);
   }
 
-  private agentIdentity(raw: RawAgent, { pid, started }: ProcessOwner): string | null {
+  private agentIdentity(raw: RawAgent, { pid, started }: ProcessOwner, ref?: TranscriptRef): string | null {
+    if (ref?.format === null && ref.reason === REASONS.codexConflict) return null;
     const native = raw.agent_session;
     const session = native?.agent === raw.agent && native.value ? [native.kind, native.value] : null;
     if (!session && started === null) return null;
-    const threadName = raw.agent === 'codex' && !session ? codexThreadName(raw.terminal_title_stripped, raw.cwd) : null;
+    const threadName = raw.agent === 'codex' ? codexThreadName(raw.terminal_title_stripped, raw.cwd) : null;
     return opaqueIdentity('agent', [raw.pane_id, raw.terminal_id, raw.agent, session, pid, started, threadName]);
   }
 
@@ -173,7 +177,7 @@ export class AgentService {
     if (!raw) return null;
     const owner = includeIdentity || raw.agent === 'codex' ? await this.processOwner(raw) : undefined;
     const transcript = await this.ref(raw, agents, raw.agent === 'codex' ? owner : undefined);
-    return { raw, transcript, agentId: includeIdentity && owner ? this.agentIdentity(raw, owner) : null };
+    return { raw, transcript, agentId: includeIdentity && owner ? this.agentIdentity(raw, owner, transcript) : null };
   }
 
   cachedTranscript(paneId: string): TranscriptRef | undefined {
@@ -225,7 +229,8 @@ export class AgentService {
     const peers = a.agent === 'codex' && !a.agent_session?.value
       ? all.filter(p => p.agent === 'codex' && p.cwd === a.cwd).map(p => [p.pane_id, codexThreadName(p.terminal_title_stripped, p.cwd)])
       : null;
-    const key = JSON.stringify([a.terminal_id, a.agent, a.agent_session?.kind, a.agent_session?.value, a.cwd, peers]);
+    const nativeTitle = a.agent === 'codex' && a.agent_session?.agent === 'codex' ? codexThreadName(a.terminal_title_stripped, a.cwd) : null;
+    const key = JSON.stringify([a.terminal_id, a.agent, a.agent_session?.kind, a.agent_session?.value, a.cwd, peers, nativeTitle]);
     const ownerKey = owner && JSON.stringify(owner);
     const cached = this.refs.get(a.pane_id);
     if (cached && cached.key === key && (ownerKey === undefined || cached.ownerKey === ownerKey) &&

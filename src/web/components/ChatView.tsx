@@ -3,7 +3,6 @@ import { memo } from 'preact/compat';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ChatItem } from '../../shared/types';
 import { renderMarkdown } from '../markdown';
-import { ApiError } from '../api';
 import { ToolRow } from './ToolRow';
 
 const AssistantMessage = memo(({ markdown }: { markdown: string }) => (
@@ -24,6 +23,7 @@ export function ChatView(props: {
   before: number | null;
   footer?: ComponentChildren;
   trimmed?: boolean;
+  transcriptLimited?: boolean;
   onReload?(): void;
   onLoadOlder(): Promise<void>;
 }) {
@@ -60,11 +60,9 @@ export function ChatView(props: {
     anchor.current = { height: el.scrollHeight, top: el.scrollTop, before: props.before };
     try {
       await props.onLoadOlder();
-    } catch (err) {
+    } catch {
       anchor.current = null;
-      setLoadError(err instanceof ApiError && err.code === 'transcript_limit'
-        ? '这段历史超出读取上限，可切换到终端查看'
-        : '加载历史失败，点上方按钮重试');
+      setLoadError('加载历史失败，点上方按钮重试');
     } finally {
       pending.current = false;
       setLoading(false);
@@ -83,6 +81,7 @@ export function ChatView(props: {
     <div class="msgs" ref={box} onScroll={onScroll}>
       {props.before !== null && <button class="div" disabled={loading} onClick={() => void loadOlder()}>{loading ? '加载中…' : '加载更早的内容'}</button>}
       {loadError && <div class="div" role="alert">{loadError}</div>}
+      {props.transcriptLimited && <div class="div">部分较长的记录已截断、分开显示或跳过</div>}
       {props.trimmed && <button class="div" onClick={props.onReload}>当前仅显示部分对话 · 重新加载最新一页</button>}
       {props.items.map((it) => {
         const label = it.kind === 'user' ? timeLabel(it.ts) : '';
@@ -97,7 +96,7 @@ export function ChatView(props: {
           </Fragment>
         );
       })}
-      {props.items.length === 0 && <div class="div">还没有对话</div>}
+      {props.items.length === 0 && <div class="div">{props.transcriptLimited ? '本页没有可显示的消息' : '还没有对话'}</div>}
       {props.footer}
     </div>
   );

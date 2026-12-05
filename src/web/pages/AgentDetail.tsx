@@ -63,11 +63,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         }
         setLoadState('ready');
       })
-      .catch((err) => {
+      .catch(() => {
         if (cancelled || started !== generation.current) return;
-        if (err instanceof ApiError && err.code === 'transcript_limit') {
-          setReason('这段对话超出读取上限，可切换到终端查看');
-        }
         setLoadState('failed');
       });
     return () => {
@@ -171,6 +168,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
             items={store.items.value}
             before={store.before.value}
             trimmed={store.trimmed.value}
+            transcriptLimited={store.transcriptLimited.value}
             onReload={reload}
             footer={footer}
             onLoadOlder={async () => {

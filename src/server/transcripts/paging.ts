@@ -6,7 +6,7 @@ import { codexToolRefs, isCodexPromptRecord, parseCodexRecords } from './codex.j
 import { openTranscript, type TranscriptFile } from './file.js';
 
 export interface TranscriptFormat {
-  parse(records: unknown[], offsets?: number[]): ChatItem[];
+  parse(records: unknown[], offsets?: number[], includeUnpairedResults?: boolean): ChatItem[];
   isPromptRecord(rec: unknown): boolean;
   toolRefs(rec: unknown): { calls: string[]; results: string[] };
 }
@@ -22,6 +22,8 @@ const DELTA_BYTES = 1024 * 1024;
 const LOOKBACK_BYTES = 2 * 1024 * 1024;
 const PAGE_SCAN_BYTES = 2 * 1024 * 1024;
 const MAX_RESULT_BYTES = 512 * 1024;
+const ITEM_BUDGET_BYTES = MAX_RESULT_BYTES - 1024;
+const EXCERPT_CHARS = 64 * 1024;
 
 interface RecordLine {
   offset: number;
@@ -91,8 +93,8 @@ async function scanBackward(
   return scan;
 }
 
-function parse(fmt: TranscriptFormat, records: RecordLine[]): ChatItem[] {
-  return fmt.parse(records.map((r) => r.value), records.map((r) => r.offset));
+function parse(fmt: TranscriptFormat, records: RecordLine[], includeUnpairedResults = false): ChatItem[] {
+  return fmt.parse(records.map((r) => r.value), records.map((r) => r.offset), includeUnpairedResults);
 }
 
 /** Tool intervals cover every cut after a call through its last result. */
@@ -135,11 +137,12 @@ function legalCuts(scan: Scan, fmt: TranscriptFormat, ignorePending = false): nu
   return cuts;
 }
 
-function pageCut(scan: Scan, fmt: TranscriptFormat, minItems: number, maxBytes: number): number | undefined {
-  // A long pending call may yield an oversized page. Completed pairs always stay together.
+function pageCut(scan: Scan, fmt: TranscriptFormat, minItems: number, maxBytes: number, allowSplit = false): number | undefined {
+  // Prefer keeping tool interactions together. When the scan cannot find a safe boundary,
+  // choose a page from the complete records it has rather than rejecting the conversation.
   const relaxed = scan.bytes >= LOOKBACK_BYTES;
-  const cuts = legalCuts(scan, fmt, relaxed);
   const records = scan.records;
+  const cuts = allowSplit ? records.map((_, i) => i) : legalCuts(scan, fmt, relaxed);
   let low = 0;
   let high = cuts.length;
   while (low < high) {
@@ -161,11 +164,62 @@ function pageCut(scan: Scan, fmt: TranscriptFormat, minItems: number, maxBytes: 
 }
 
 export class TranscriptChangedError extends Error {}
-export class TranscriptLimitError extends Error {}
 
 function fitsResponse(items: ChatItem[]): boolean {
-  // Include headroom for the surrounding page or live-message metadata.
-  return Buffer.byteLength(JSON.stringify(items)) <= MAX_RESULT_BYTES - 1024;
+  return Buffer.byteLength(JSON.stringify(items)) <= ITEM_BUDGET_BYTES;
+}
+
+function excerpt(text: string): string {
+  const head = text.slice(0, EXCERPT_CHARS).replace(/[\uD800-\uDBFF]$/, '');
+  return `${head}\n\n…（这条消息已截断）`;
+}
+
+function clipMessage(item: ChatItem): ChatItem {
+  if (item.kind === 'user' && item.text.length > EXCERPT_CHARS && Buffer.byteLength(JSON.stringify(item)) > ITEM_BUDGET_BYTES) {
+    return { ...item, text: excerpt(item.text) };
+  }
+  if (item.kind === 'assistant' && item.markdown.length > EXCERPT_CHARS && Buffer.byteLength(JSON.stringify(item)) > ITEM_BUDGET_BYTES) {
+    return { ...item, markdown: excerpt(item.markdown) };
+  }
+  return item;
+}
+
+function boundedPage(fmt: TranscriptFormat, records: RecordLine[], historical: boolean, forced: boolean) {
+  function present(start: number, includeUnpairedResults: boolean) {
+    const parsed = parse(fmt, records.slice(start), includeUnpairedResults);
+    let clipped = false;
+    const items = parsed.map((item): ChatItem => {
+      const shown = clipMessage(item);
+      clipped ||= shown !== item;
+      if (historical && shown.kind === 'tool' && shown.status === 'pending') return { ...shown, status: 'unavailable' };
+      return shown;
+    });
+    return { items, clipped };
+  }
+
+  const page = present(0, forced);
+  if (fitsResponse(page.items)) return { items: page.items, start: 0, limited: page.clipped };
+
+  // Prefer paging earlier complete records over silently dropping them to meet the wire budget.
+  let low = 1;
+  let high = records.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (fitsResponse(present(mid, true).items)) high = mid;
+    else low = mid + 1;
+  }
+  const start = Math.min(low, records.length - 1);
+  const suffix = present(start, true).items;
+  const items: ChatItem[] = [];
+  let bytes = 2;
+  // A single JSONL record can contain many blocks that cannot be paged independently.
+  for (let i = suffix.length - 1; i >= 0; i--) {
+    const item = suffix[i]!;
+    bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
+    if (bytes > ITEM_BUDGET_BYTES) break;
+    items.push(item);
+  }
+  return { items: items.reverse(), start, limited: true };
 }
 
 export async function readPage(
@@ -176,16 +230,25 @@ export async function readPage(
   const { file, size, transcriptId } = await openTranscript(source);
   try {
     if (opts.transcriptId !== undefined && opts.transcriptId !== transcriptId) throw new TranscriptChangedError();
+    const boundary = Math.min(size, opts.before ?? size);
+    const minItems = opts.minItems ?? 30;
+    const maxBytes = opts.maxBytes ?? PAGE_BYTES;
     let cut: number | undefined;
-    const scan = await scanBackward(file, Math.min(size, opts.before ?? size), (s) => {
-      cut = pageCut(s, fmt, opts.minItems ?? 30, opts.maxBytes ?? PAGE_BYTES);
+    const scan = await scanBackward(file, boundary, (s) => {
+      cut = pageCut(s, fmt, minItems, maxBytes);
       return cut !== undefined;
     }, PAGE_SCAN_BYTES);
-    if (cut === undefined && !scan.atStart) throw new TranscriptLimitError();
-    const records = scan.records.slice(cut ?? 0);
-    const items = parse(fmt, records);
-    if (!fitsResponse(items)) throw new TranscriptLimitError();
-    return { mode: 'chat', items, before: records[0]?.offset || null, end: scan.end ?? 0, transcriptId };
+    const forced = cut === undefined && !scan.atStart;
+    const start = cut ?? (forced ? pageCut(scan, fmt, minItems, maxBytes, true) : undefined) ?? 0;
+    const records = scan.records.slice(start);
+    const page = boundedPage(fmt, records, opts.before !== undefined && boundary < size, forced);
+    // If the window contains only a fragment of one huge record, advance the older cursor
+    // by a full window so the next page can reach records before it.
+    const before = records[page.start]?.offset ?? (scan.atStart ? 0 : boundary - scan.bytes);
+    return {
+      mode: 'chat', items: page.items, before: before || null, end: scan.end ?? 0, transcriptId,
+      ...((forced || page.limited) ? { limited: true as const } : {}),
+    };
   } finally {
     await file.close();
   }
@@ -223,7 +286,7 @@ export async function readSince(source: TranscriptFile, fmt: TranscriptFormat, a
     const records = scan.records.slice(cut);
     const older = parse(fmt, records.filter((r) => r.next <= after));
     const previous = new Map(older.map((item) => [item.id, JSON.stringify(item)]));
-    const items = parse(fmt, records).filter((item) => previous.get(item.id) !== JSON.stringify(item));
+    const items = parse(fmt, records).filter((item) => previous.get(item.id) !== JSON.stringify(item)).map(clipMessage);
     return fitsResponse(items) ? { reset: false, items, end } : { reset: true };
   } finally {
     await file.close();

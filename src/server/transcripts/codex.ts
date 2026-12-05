@@ -72,7 +72,7 @@ function parseArgs(raw: unknown): Record<string, unknown> {
   }
 }
 
-export function parseCodexRecords(records: unknown[], offsets?: number[]): ChatItem[] {
+export function parseCodexRecords(records: unknown[], offsets?: number[], includeUnpairedResults = false): ChatItem[] {
   const items: ChatItem[] = [];
   const tools = new Map<string, ToolItem>();
 
@@ -117,7 +117,16 @@ export function parseCodexRecords(records: unknown[], offsets?: number[]): ChatI
       }
       case 'function_call_output':
       case 'custom_tool_call_output': {
-        const tool = typeof p.call_id === 'string' ? tools.get(p.call_id) : undefined;
+        if (typeof p.call_id !== 'string') return;
+        let tool = tools.get(p.call_id);
+        if (!tool && includeUnpairedResults) {
+          tool = {
+            kind: 'tool', id: p.call_id, ts, name: 'tool', summary: '工具结果',
+            status: 'unavailable', input: '', output: null, resultOnly: true,
+          };
+          tools.set(tool.id, tool);
+          items.push(tool);
+        }
         if (tool) {
           tool.status = 'ok';
           tool.output = truncate(texts(p.output), OUTPUT_LIMIT);

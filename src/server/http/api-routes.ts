@@ -7,7 +7,7 @@ import type { SessionStore } from '../auth/sessions.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
 import { PolicyError, assertAgentPane, assertAgentTarget, textParam, toHerdrKeys } from '../policy.js';
 import { currentDialog, readScreen } from '../screen.js';
-import { FORMATS, TranscriptChangedError, TranscriptLimitError, readPage } from '../transcripts/paging.js';
+import { FORMATS, TranscriptChangedError, readPage } from '../transcripts/paging.js';
 import { isIdentity, opaqueIdentity } from '../identity.js';
 import { requireSameOrigin, requireSession } from './guard.js';
 import { OperationError, OperationReceipts } from './operations.js';
@@ -36,7 +36,6 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         return reply.code(err.code === 'not_agent_pane' || err.code === 'agent_changed' ? 409 : 400).send({ error: err.code });
       }
       if (err instanceof TranscriptChangedError) return reply.code(409).send({ error: 'transcript_changed' });
-      if (err instanceof TranscriptLimitError) return reply.code(422).send({ error: 'transcript_limit' });
       if (err instanceof OperationError) return reply.code(err.status).send({ error: err.code });
       if (err instanceof HerdrUnavailableError) return reply.code(503).send({ error: 'herdr_unavailable' });
       if (err instanceof HerdrError) {

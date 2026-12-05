@@ -115,7 +115,7 @@ function resultText(content: unknown): string {
   return '';
 }
 
-export function parseClaudeRecords(records: unknown[], offsets?: number[]): ChatItem[] {
+export function parseClaudeRecords(records: unknown[], offsets?: number[], includeUnpairedResults = false): ChatItem[] {
   const items: ChatItem[] = [];
   const tools = new Map<string, ToolItem>();
 
@@ -134,7 +134,15 @@ export function parseClaudeRecords(records: unknown[], offsets?: number[]): Chat
       content.forEach((b, idx) => {
         if (!isObj(b)) return;
         if (b.type === 'tool_result' && typeof b.tool_use_id === 'string') {
-          const tool = tools.get(b.tool_use_id);
+          let tool = tools.get(b.tool_use_id);
+          if (!tool && includeUnpairedResults) {
+            tool = {
+              kind: 'tool', id: b.tool_use_id, ts: when, name: 'tool', summary: '工具结果',
+              status: 'unavailable', input: '', output: null, resultOnly: true,
+            };
+            tools.set(tool.id, tool);
+            items.push(tool);
+          }
           if (tool) {
             tool.status = b.is_error === true ? 'error' : 'ok';
             tool.output = truncate(resultText(b.content), OUTPUT_LIMIT);
