@@ -4,6 +4,7 @@ import { parseRoute, navigate, type Route } from './router';
 import { Login } from './pages/Login';
 import { Enroll } from './pages/Enroll';
 import { AgentList } from './pages/AgentList';
+import { AgentDetail } from './pages/AgentDetail';
 import { ensureLive, liveState, snapshot, stopLive } from './state';
 
 type MeState = { status: 'loading' } | { status: 'offline' } | { status: 'ready'; me: Me };
@@ -70,7 +71,10 @@ export function App() {
     return route.name === 'enroll' ? <Enroll onDone={onAuthed} /> : <Login displayName={me.me.displayName} onDone={onAuthed} />;
   }
   const live = ensureLive();
-  if (route.name === 'agent') return <div class="page">agent {route.paneId}</div>;
+  if (route.name === 'agent') {
+    const agent = snapshot.value?.groups.flatMap((g) => g.agents).find((a) => a.paneId === route.paneId) ?? null;
+    return <AgentDetail paneId={route.paneId} agent={agent} live={live} />;
+  }
   return (
     <AgentList
       snapshot={snapshot.value}
