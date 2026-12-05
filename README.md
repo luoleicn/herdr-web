@@ -55,6 +55,27 @@ node dist/server/cli.js enroll
 
 `install-services` 会检查并启用当前工作站用户的 systemd linger，使网关和隧道在开机后、登录前运行。如果系统要求管理员授权，请由管理员执行 `loginctl enable-linger <工作站用户名>`，然后重试安装。
 
+### 在工作站安装 Codex 会话钩子
+
+如果用手机查看 Codex，请用运行 Herdr 和 Codex 的工作站账号安装 Herdr 官方集成。运行下列命令需要工作站上有 Herdr 和 Python 3。
+
+```bash
+herdr integration install codex
+herdr integration status
+```
+
+在 Herdr 的窗格里新开一个 Codex 会话并开始第一轮对话。如果 Codex 提示审核钩子，打开 `/hooks`，核对 Herdr 的 `SessionStart` 命令并信任它。构建项目并生成本地配置后，在另一个工作站终端运行以下检查。
+
+```bash
+node dist/server/cli.js codex-hook-status
+```
+
+输出给出已收到原生会话上报的窗格数和 Codex 窗格总数。例如 `2/2` 表示两个窗格均已上报，`0/2` 表示应检查钩子信任状态和会话是否从 Herdr 中启动。要验证切换，在同一工作目录新开两个不同的测试会话，运行 `node dist/server/cli.js codex-hook-status --verify-switch`，按提示在其中一个窗格执行 `/new`，再用 `/resume` 恢复原会话。在新建或恢复的会话中开始一轮对话后，再按回车采样。该检查只读，比较在内存中完成，输出省略真实 ID。
+
+网关优先使用 Herdr 报告的原生会话引用。缺少上报时，网关可按完整标题和工作目录自动匹配；切回 Codex 仍加载的会话时，上报可能保留旧值。当原生上报和唯一标题匹配明确指向不同记录时，网关会切到终端，等映射同步后再开放写操作。钩子在工作站执行，通过本机 Unix socket 将窗格 ID 和会话 ID 交给 Herdr。事件还可能包含本地对话文件路径，官方脚本会将输入短暂写入临时文件。请把真实钩子事件和本机配置留在工作站。
+
+仓库提供 Herdr v0.9.5 的 Linux 钩子源码供核对，安装和升级由上述 Herdr 命令管理。该文件使用 Apache-2.0 许可证。 [钩子源码](integrations/codex/herdr-agent-state.sh) · [许可证](integrations/codex/LICENSE) · [上游版本](https://github.com/herdrdev/herdr/blob/v0.9.5/src/integration/assets/codex/herdr-agent-state.sh)
+
 ### 独立子域名（推荐）
 
 把 herdr-web 放在单独的子域名（例如 `herdr.example.com`）上，它就和同一域名下的其他网页不同源，那些网页出了问题也碰不到它。做法：
