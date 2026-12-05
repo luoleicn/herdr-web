@@ -1,0 +1,64 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import type { Config } from '../config.js';
+import { buildTunnelArgs } from './tunnel.js';
+
+const templatesDir = resolve(import.meta.dirname, '../../../deploy/templates');
+
+function template(name: string): string {
+  return readFileSync(resolve(templatesDir, name), 'utf8');
+}
+
+function fill(tmpl: string, values: Record<string, string>): string {
+  const out = tmpl.replace(/\{\{([A-Z_]+)\}\}/g, (m, key: string) => {
+    const v = values[key];
+    if (v === undefined) throw new Error(`template value missing: ${key}`);
+    return v;
+  });
+  if (out.includes('{{')) throw new Error('unrendered placeholder left in template');
+  return out;
+}
+
+export function readOfflineHtml(): string {
+  return template('offline.html');
+}
+
+export function renderNginxLocations(c: Config): string {
+  return fill(template('nginx-locations.conf.tmpl'), {
+    RP_ID: c.rpId,
+    REMOTE_PORT: String(c.server.remotePort),
+  });
+}
+
+export function renderServerSetup(
+  c: Config,
+  p: { tunnelPublicKey: string; nginxLocations: string; offlineHtml: string },
+): string {
+  const key = p.tunnelPublicKey.trim();
+  if (!/^ssh-ed25519 [A-Za-z0-9+/=]+( \S+)?$/.test(key)) throw new Error('tunnel public key is not an ssh-ed25519 key');
+  for (const [name, v] of [['RP_ID', c.rpId], ['TUNNEL_USER', c.server.tunnelUser], ['NGINX_CONF', c.server.nginxConf]] as const) {
+    if (v.includes("'")) throw new Error(`${name} must not contain quotes`);
+  }
+  return fill(template('server-setup.sh.tmpl'), {
+    TUNNEL_USER: c.server.tunnelUser,
+    REMOTE_PORT: String(c.server.remotePort),
+    RP_ID: c.rpId,
+    NGINX_CONF: c.server.nginxConf,
+    TUNNEL_PUBKEY: key,
+    NGINX_LOCATIONS: p.nginxLocations.trimEnd(),
+    OFFLINE_HTML: p.offlineHtml.trimEnd(),
+  });
+}
+
+export function renderUnits(
+  c: Config,
+  p: { nodePath: string; cliPath: string; sshPath: string; keyPath: string; knownHostsPath: string },
+): { gateway: string; tunnel: string } {
+  return {
+    gateway: fill(template('herdr-web.service.tmpl'), { NODE: p.nodePath, CLI: p.cliPath }),
+    tunnel: fill(template('herdr-web-tunnel.service.tmpl'), {
+      SSH: p.sshPath,
+      ARGS: buildTunnelArgs(c, { keyPath: p.keyPath, knownHostsPath: p.knownHostsPath }).join(' '),
+    }),
+  };
+}

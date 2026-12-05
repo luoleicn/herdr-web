@@ -1,0 +1,14 @@
+[Unit]
+Description=herdr-web gateway
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart={{NODE}} {{CLI}} serve
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
