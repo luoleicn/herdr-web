@@ -3,6 +3,8 @@ import { api, OfflineError, type Me } from './api';
 import { parseRoute, navigate, type Route } from './router';
 import { Login } from './pages/Login';
 import { Enroll } from './pages/Enroll';
+import { AgentList } from './pages/AgentList';
+import { ensureLive, liveState, snapshot, stopLive } from './state';
 
 type MeState = { status: 'loading' } | { status: 'offline' } | { status: 'ready'; me: Me };
 
@@ -32,6 +34,25 @@ export function App() {
     void refreshMe();
   }, []);
 
+  const authed = me.status === 'ready' && me.me.authenticated;
+  useEffect(() => {
+    if (authed) ensureLive();
+  }, [authed]);
+
+  useEffect(() => {
+    if (liveState.value === 'unauthorized') {
+      stopLive();
+      void refreshMe();
+    }
+  }, [liveState.value]);
+
+  async function logout() {
+    if (!confirm('退出登录？')) return;
+    await api.logout().catch(() => undefined);
+    stopLive();
+    void refreshMe();
+  }
+
   if (me.status === 'loading') return <div class="center-note">加载中…</div>;
   if (me.status === 'offline') {
     return (
@@ -48,6 +69,15 @@ export function App() {
   if (!me.me.authenticated) {
     return route.name === 'enroll' ? <Enroll onDone={onAuthed} /> : <Login displayName={me.me.displayName} onDone={onAuthed} />;
   }
+  const live = ensureLive();
   if (route.name === 'agent') return <div class="page">agent {route.paneId}</div>;
-  return <div class="page">{me.me.displayName}</div>;
+  return (
+    <AgentList
+      snapshot={snapshot.value}
+      live={liveState.value}
+      displayName={me.me.displayName}
+      onResume={() => live.resume()}
+      onLogout={() => void logout()}
+    />
+  );
 }
