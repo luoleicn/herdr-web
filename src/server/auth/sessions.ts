@@ -1,0 +1,60 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { readJson, writeJsonAtomic } from '../jsonfile.js';
+
+export const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
+
+interface SessionRow {
+  hash: string;
+  deviceId: string;
+  expiresAt: number;
+}
+
+export function sha256(s: string): string {
+  return createHash('sha256').update(s).digest('hex');
+}
+
+function sameHash(a: string, b: string): boolean {
+  const x = Buffer.from(a, 'hex');
+  const y = Buffer.from(b, 'hex');
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+/** 会话：文件里只存令牌的 sha256；30 天固定有效期，不续期。 */
+export class SessionStore {
+  private rows: SessionRow[];
+
+  constructor(private readonly file: string) {
+    this.rows = readJson<SessionRow[]>(file, []);
+  }
+
+  create(deviceId: string, now: number): string {
+    const token = randomBytes(32).toString('base64url');
+    this.rows = this.rows.filter((r) => r.expiresAt > now);
+    this.rows.push({ hash: sha256(token), deviceId, expiresAt: now + SESSION_TTL_MS });
+    this.save();
+    return token;
+  }
+
+  verify(token: string, now: number): { deviceId: string } | null {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
+    const h = sha256(token);
+    const row = this.rows.find((r) => sameHash(r.hash, h));
+    return row && now < row.expiresAt ? { deviceId: row.deviceId } : null;
+  }
+
+  revoke(token: string): void {
+    const h = sha256(token);
+    const before = this.rows.length;
+    this.rows = this.rows.filter((r) => r.hash !== h);
+    if (this.rows.length !== before) this.save();
+  }
+
+  revokeDevice(deviceId: string): void {
+    this.rows = this.rows.filter((r) => r.deviceId !== deviceId);
+    this.save();
+  }
+
+  private save(): void {
+    writeJsonAtomic(this.file, this.rows);
+  }
+}
