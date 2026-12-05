@@ -11,6 +11,7 @@ import { TokenBucket } from './auth/ratelimit.js';
 import { SessionStore } from './auth/sessions.js';
 import { simpleWebAuthnVerifier } from './auth/webauthn.js';
 import { apiRoutes } from './http/api-routes.js';
+import { liveRoutes } from './live/hub.js';
 import { AgentService } from './agents/service.js';
 import { SeenStore } from './agents/seen.js';
 import { HerdrClient } from './herdr/client.js';
@@ -40,7 +41,7 @@ export function buildDeps(config: Config) {
 
 export async function startServer(config: Config): Promise<FastifyInstance> {
   const deps = buildDeps(config);
-  const app = await buildApp({ config, staticDir: resolveStaticDir(), plugins: [authRoutes(deps), apiRoutes(deps)] });
+  const app = await buildApp({ config, staticDir: resolveStaticDir(), plugins: [authRoutes(deps), apiRoutes(deps), liveRoutes(deps)] });
   await app.listen({ host: config.gateway.host, port: config.gateway.port });
   return app;
 }
