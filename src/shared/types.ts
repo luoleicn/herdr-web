@@ -1,0 +1,86 @@
+// 前后端共享类型与 WebSocket 消息。
+
+export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
+
+export interface AgentSummary {
+  paneId: string;
+  workspaceId: string;
+  kind: string;
+  title: string;
+  cwd: string;
+  cwdName: string;
+  status: AgentStatus;
+  preview: string;
+  lastActivityAt: number | null;
+  unseen: boolean;
+  chatMode: 'chat' | 'terminal';
+}
+
+export interface WorkspaceGroup {
+  workspaceId: string;
+  label: string;
+  agents: AgentSummary[];
+}
+
+export interface AgentsSnapshot {
+  herdr: 'ok' | 'unavailable' | 'incompatible';
+  displayName: string;
+  groups: WorkspaceGroup[];
+}
+
+export type ChatItem =
+  | { kind: 'user'; id: string; ts: number | null; text: string }
+  | { kind: 'assistant'; id: string; ts: number | null; markdown: string }
+  | {
+      kind: 'tool';
+      id: string;
+      ts: number | null;
+      name: string;
+      summary: string;
+      status: 'ok' | 'error' | 'pending';
+      input: string;
+      output: string | null;
+    };
+
+export interface ChatPage {
+  mode: 'chat';
+  items: ChatItem[];
+  before: number | null;
+}
+
+export interface TerminalOnly {
+  mode: 'terminal';
+  reason: string;
+}
+
+export interface DialogOption {
+  key: string;
+  label: string;
+  labelZh: string | null;
+  role: 'allow' | 'allow_session' | 'deny' | 'other';
+}
+
+export interface Dialog {
+  title: string;
+  detail: string;
+  options: DialogOption[];
+}
+
+export interface ScreenSnapshot {
+  paneId: string;
+  text: string;
+  revision: number;
+  dialog: Dialog | null;
+}
+
+export type ClientKey =
+  | 'Esc' | 'Enter' | 'Up' | 'Down' | 'Left' | 'Right' | 'Tab' | 'ShiftTab' | 'Backspace' | 'CtrlC'
+  | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | 'y' | 'n';
+
+export type ClientMsg = { type: 'watch'; paneId: string | null; terminal: boolean } | { type: 'ping' };
+
+export type ServerMsg =
+  | { type: 'agents'; snapshot: AgentsSnapshot }
+  | { type: 'chat_upsert'; paneId: string; items: ChatItem[] }
+  | { type: 'screen'; snapshot: ScreenSnapshot }
+  | { type: 'pong' };
