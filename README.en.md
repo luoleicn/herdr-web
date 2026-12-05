@@ -27,6 +27,8 @@ Phone browser ─HTTPS─▶ public server: nginx /herdr/ ─▶ 127.0.0.1:<REMO
 
 ## Installation and deployment
 
+The steps below use a public VPS and nginx. For a provider-assigned hostname or a direct workstation tunnel, see [Deploy without your own HTTPS hostname](#deploy-without-your-own-https-hostname).
+
 Prerequisites
 
 - The workstation runs herdr (protocol 22) and has Node.js 22 or later, an OpenSSH client, and systemd user services.
@@ -62,6 +64,47 @@ A dedicated subdomain, such as `herdr.example.com`, gives herdr-web its own brow
 2. In `config.toml`, set `public_origin` to `https://herdr.example.com` and set `site_mode = "dedicated"` under `[server]`. If the public endpoint uses a nonstandard port, include it in `public_origin`, for example `https://herdr.example.com:8443`. nginx listens on that port by default. If a separate proxy handles incoming traffic, use `tls_listen` for the address and port nginx should bind to.
 3. Run `server-setup --apply`. This creates a dedicated nginx site, obtains a certificate using the server's acme.sh or certbot installation, and checks that certificate daily. nginx reloads after renewal. The setup supports both `/etc/cron.d` and daily `run-parts` cron layouts.
 4. Restart the gateway and run `enroll` to pair your phone at the new address. Passkeys are bound to the hostname. Run `revoke` to remove the old device registration.
+
+### Deploy without your own HTTPS hostname
+
+Passkey registration and sign-in require a stable HTTPS hostname your phone can reach. A third-party service can supply it. Temporary tunnels that change URLs between runs can make existing passkeys unusable. [WebAuthn specification](https://www.w3.org/TR/webauthn-3/#relying-party-identifier)
+
+#### With a public VPS: Duck DNS and Let’s Encrypt
+
+1. Register a Duck DNS subdomain, such as `your-name.duckdns.org`, and point its A record at the VPS's public IPv4 address. Add an AAAA record only if the VPS serves the site over IPv6. [Duck DNS configuration](https://www.duckdns.org/spec.jsp)
+2. On the workstation, follow the build and `init` steps above. Set `public_origin = "https://your-name.duckdns.org"` in your local `config.toml`. Under `[server]`, set `host`, `ssh_port`, and `admin_user` to the VPS's SSH connection details and set `site_mode = "dedicated"`.
+3. Make sure the VPS's public port 80 is reachable for certificate validation and its HTTPS port is reachable from your phone. Follow the [dedicated subdomain](#dedicated-subdomain-recommended) steps to review and apply `server-setup`, then run `install-services` and `enroll`. Duck DNS handles name resolution. The setup script uses acme.sh or certbot to issue the certificate and schedule renewal. [Let’s Encrypt validation](https://letsencrypt.org/docs/challenge-types/#http-01-challenge)
+
+#### Without a VPS: ngrok or Tailscale
+
+Build the app and create the local configuration on the workstation running Herdr.
+
+```bash
+npm ci && npm run build
+node dist/server/cli.js init
+```
+
+Choose one HTTPS endpoint and run it on the same workstation. The commands below use the default gateway port, `8080`.
+
+- **ngrok for public access.** Install and sign in to ngrok, then run `ngrok http 8080`. Use the fixed `https://…ngrok-free.dev` address assigned to your account. If the free endpoint shows a first-visit warning, continue to the site before pairing. [ngrok quickstart](https://ngrok.com/docs/gateway/endpoints/agent-cli-quickstart) · [Browser warning](https://ngrok.com/docs/faq/browser-warning)
+- **Tailscale Serve for private access.** Join the same Tailnet on your phone and workstation. On the workstation, run `tailscale serve --bg 8080` and use the `https://…ts.net` address it prints. Follow the prompts to enable MagicDNS and HTTPS if needed. [Tailscale Serve documentation](https://tailscale.com/docs/reference/tailscale-cli/serve)
+- **Tailscale Funnel for public access.** If a phone outside the Tailnet needs direct access, choose `tailscale funnel --bg 8080` and use the HTTPS address it prints. Funnel publishes the service to the internet. Use Serve for access within the Tailnet. [Tailscale Funnel documentation](https://tailscale.com/docs/reference/tailscale-cli/funnel)
+
+Set `public_origin` in `~/.config/herdr-web/config.toml` to the endpoint's `https://hostname`. Include the port if it appears in the URL your phone opens. `/herdr/` is the application path, so leave it out of `public_origin`. Keep the sample `[server]` fields in place. This deployment runs the gateway with `serve` and skips `server-setup` and `install-services`.
+
+Start the gateway on your workstation and keep it and the selected tunnel service running.
+
+```bash
+node dist/server/cli.js serve
+```
+
+On your phone, open `/herdr/readyz` at the HTTPS address and confirm it returns `{"ok":true}`. In another terminal on your workstation, generate a one-time pairing code.
+
+```bash
+node dist/server/cli.js enroll
+```
+
+Open the `/herdr/#/enroll` URL printed by `enroll` and use the pairing code to register a passkey.
 
 ### Device management
 
