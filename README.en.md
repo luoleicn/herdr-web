@@ -56,6 +56,27 @@ node dist/server/cli.js enroll
 
 `install-services` checks and enables systemd linger for the current workstation user so the gateway and tunnel can run after boot, before you log in. If the system requires administrator authorization, have an administrator run `loginctl enable-linger <WORKSTATION_USER>` and retry the installation.
 
+### Install the Codex session hook on your workstation
+
+If you use Codex from your phone, install the official Herdr integration as the workstation user who runs Herdr and Codex. The workstation needs Herdr and Python 3.
+
+```bash
+herdr integration install codex
+herdr integration status
+```
+
+Start a new Codex session inside a Herdr pane and send its first prompt. If Codex asks for hook review, open `/hooks`, inspect the Herdr `SessionStart` command, and trust it. After building the project and initializing the local configuration, run the following check in another workstation terminal.
+
+```bash
+node dist/server/cli.js codex-hook-status
+```
+
+The command reports how many Codex panes have a native session reference. For example, `2/2` means both have reported. For `0/2`, check hook trust and confirm that the sessions started inside Herdr. To verify session switches, start two distinct test sessions in the same working directory and run `node dist/server/cli.js codex-hook-status --verify-switch`. Follow the prompts to run `/new` in one pane and restore its original session with `/resume`. Start a turn in the new or resumed session before pressing Enter to sample it. The check reads state, compares it in memory, and omits IDs from its output.
+
+The gateway prefers the native reference reported by Herdr. When it is missing, the gateway can match a full thread title and working directory, falling back to the terminal if the result is ambiguous. Returning to a thread Codex still has loaded can leave the previous reference in place. If the native reference and a unique title match point to different transcripts, the gateway shows the terminal and withholds write access until the mapping agrees. The hook sends the pane and session IDs to Herdr through a Unix socket on the workstation. The event may also contain the local transcript path, and the official script briefly stores its input in a temporary file. Keep real hook events and machine-specific configuration on the workstation.
+
+Herdr maintains the hook. Use the Herdr command above to install and update the integration. [Official Linux hook source for Herdr v0.9.5](https://github.com/herdrdev/herdr/blob/v0.9.5/src/integration/assets/codex/herdr-agent-state.sh)
+
 ### Dedicated subdomain (recommended)
 
 A dedicated subdomain, such as `herdr.example.com`, gives herdr-web its own browser origin and isolates it from other sites.

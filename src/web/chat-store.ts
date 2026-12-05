@@ -27,6 +27,7 @@ export class ChatStore {
   readonly before = signal<number | null>(null);
   readonly end = signal<number | null>(null);
   readonly trimmed = signal(false);
+  readonly transcriptLimited = signal(false);
   private transcriptId: string | null = null;
   private reviewingHistory = false;
 
@@ -42,6 +43,7 @@ export class ChatStore {
       const items = bounded(p.items, false);
       this.items.value = items;
       this.trimmed.value = items.length < p.items.length;
+      this.transcriptLimited.value = p.limited === true;
       this.before.value = this.trimmed.value ? null : p.before;
       this.end.value = p.end;
     });
@@ -49,12 +51,24 @@ export class ChatStore {
 
   prependOlder(p: ChatPage): void {
     this.reviewingHistory = true;
-    const have = new Set(this.items.value.map((i) => i.id));
+    const current = this.items.value;
+    const have = new Map(current.map((i) => [i.id, i]));
+    const joined = new Set<string>();
+    const older: ChatItem[] = [];
+    for (const item of p.items) {
+      const existing = have.get(item.id);
+      if (!existing) older.push(item);
+      else if (existing.kind === 'tool' && existing.resultOnly && item.kind === 'tool' && !item.resultOnly) {
+        older.push({ ...item, status: existing.status, output: existing.output });
+        joined.add(item.id);
+      }
+    }
     batch(() => {
-      const all = [...p.items.filter((i) => !have.has(i.id)), ...this.items.value];
+      const all = [...older, ...current.filter((item) => !joined.has(item.id))];
       const items = bounded(all, true);
       this.items.value = items;
       if (items.length < all.length) this.trimmed.value = true;
+      if (p.limited) this.transcriptLimited.value = true;
       this.before.value = p.before;
     });
   }

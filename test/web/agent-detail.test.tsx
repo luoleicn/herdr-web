@@ -25,6 +25,16 @@ function stubFetch() {
 const liveStub = () => ({ watch: vi.fn<LiveHandle['watch']>(), touch: vi.fn(), resume: vi.fn(), close: vi.fn() });
 
 describe('AgentDetail', () => {
+  it('shows readable messages and the older-page control when a chat page is limited', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      mode: 'chat', items: [{ kind: 'assistant', id: 'preview', ts: null, markdown: '可读取的合成回复' }],
+      before: 100, end: 220, transcriptId: 'fixture', agentId: 'agent', limited: true,
+    }), { headers: { 'content-type': 'application/json' } })));
+    const page = render(<AgentDetail paneId="w1:p1" live={liveStub()} agent={summary({ paneId: 'w1:p1' })} />);
+    await page.findByText('可读取的合成回复');
+    expect(page.getByText('部分较长的记录已截断、分开显示或跳过')).toBeTruthy();
+    expect(page.getByRole('button', { name: '加载更早的内容' })).toBeTruthy();
+  });
   it('shows chat automatically when a terminal-only pane becomes identifiable', async () => {
     const paneId = 'w1:p1';
     let named = false;

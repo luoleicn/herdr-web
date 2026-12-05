@@ -249,6 +249,18 @@ describe('agent api', () => {
     expect(stale.json()).toEqual({ error: 'transcript_changed' });
   });
 
+  it('returns a readable chat page when a single record exceeds the response budget', async () => {
+    const { app, cookie, config } = await setup([
+      agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind: 'id', value: 'sess-1' } }),
+    ]);
+    const path = join(config.paths.claudeProjects, '-repo-p', 'sess-1.jsonl');
+    writeFileSync(path, [prompt('合成问题'), reply('合成回复 ' + '字'.repeat(260_000))].join('\n') + '\n');
+    const response = await app.inject({ url: `${P}/chat`, headers: W(cookie) });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ mode: 'chat', limited: true, items: [{ markdown: expect.stringContaining('合成回复') }] });
+    expect(Buffer.byteLength(response.body)).toBeLessThan(512 * 1024);
+  });
+
   it('resolves two named Codex panes automatically and follows title changes within a process', async () => {
     const { DatabaseSync } = await import('node:sqlite');
     const first = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: 'First task | p' });

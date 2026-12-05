@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { appendFileSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FORMATS, readPage, readSince, lastAssistantLine, TranscriptLimitError } from '../../src/server/transcripts/paging.js';
+import { FORMATS, readPage, readSince, lastAssistantLine } from '../../src/server/transcripts/paging.js';
 import { prompt, reply, toolUse, toolResult, turns } from '../helpers/claudeGen.js';
 import type { ChatItem } from '../../src/shared/types.js';
 
@@ -147,7 +147,39 @@ describe('transcript paging', () => {
     const after = statSync(long).size;
     appendFileSync(long, toolResult('old', 'ok') + '\n');
     expect(await readSince(long, fmt, after)).toEqual({ reset: true });
-    await expect(readPage(long, fmt, {})).rejects.toBeInstanceOf(TranscriptLimitError);
+    const page = await readPage(long, fmt, {});
+    expect(page.limited).toBe(true);
+    expect(page.before).toBe(after);
+    expect(page.end).toBe(statSync(long).size);
+    expect(page.items).toEqual([expect.objectContaining({ id: 'old', status: 'ok', output: 'ok', resultOnly: true })]);
+    const gap = await readPage(long, fmt, { before: page.before! });
+    expect(gap.items).toEqual([]);
+    expect(gap.limited).toBe(true);
+    expect(gap.before).toBeLessThan(gap.end);
+    const earlier = await readPage(long, fmt, { before: gap.before! });
+    expect(earlier.items).toEqual([expect.objectContaining({ id: 'old', status: 'unavailable' })]);
+  });
+
+  it('shows a bounded excerpt of an oversized message without losing earlier history', async () => {
+    const f = file([prompt('更早的提问'), reply('开头\n' + '字'.repeat(260_000))].join('\n') + '\n');
+    const page = await readPage(f, fmt, {});
+    expect(page.limited).toBe(true);
+    expect(page.items).toEqual([expect.objectContaining({ markdown: expect.stringContaining('这条消息已截断') })]);
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(512 * 1024);
+    expect((await readPage(f, fmt, { before: page.before! })).items[0]).toMatchObject({ text: '更早的提问' });
+  });
+
+  it('pages when a group of tool interactions would exceed the response budget', async () => {
+    const lines = [prompt('问题'), toolUse('spanning', 'ls'), ...Array.from({ length: 55 }, (_, i) => reply(`${i} ${'字'.repeat(3900)}`)), toolResult('spanning', '完成')];
+    const path = file(lines.join('\n') + '\n');
+    const newest = await readPage(path, fmt, {});
+    expect(newest.limited).toBe(true);
+    expect(newest.items.some((item) => item.kind === 'assistant')).toBe(true);
+    expect(newest.before).not.toBeNull();
+    expect(Buffer.byteLength(JSON.stringify(newest))).toBeLessThan(512 * 1024);
+    const earlier = await readPage(path, fmt, { before: newest.before! });
+    expect(earlier.items.length).toBeGreaterThan(0);
+    expect(earlier.before === null || earlier.before < newest.before!).toBe(true);
   });
 
   it('last assistant line', async () => {

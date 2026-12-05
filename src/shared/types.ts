@@ -37,9 +37,10 @@ export type ChatItem =
       ts: number | null;
       name: string;
       summary: string;
-      status: 'ok' | 'error' | 'pending';
+      status: 'ok' | 'error' | 'pending' | 'unavailable';
       input: string;
       output: string | null;
+      resultOnly?: true;
     };
 
 export interface ChatPage {
@@ -48,6 +49,7 @@ export interface ChatPage {
   before: number | null;
   end: number;
   transcriptId: string;
+  limited?: true;
 }
 
 export interface ChatCursor {

@@ -12,6 +12,7 @@ export const REASONS = {
   claudeMissing: '找不到这个 Claude 会话的对话记录',
   codexAmbiguous: '同一目录下有多个 Codex，无法确定对话记录',
   codexUnconfirmed: '无法从近期记录中唯一确定这个 Codex 的对话',
+  codexConflict: '窗格的会话上报与当前标题指向不同对话，等待同步',
   codexMissing: '找不到 Codex 对话记录',
   unsupported: '这种 agent 暂时只支持终端视图',
 } as const;
@@ -54,13 +55,18 @@ export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Pro
     const root = await realpath(ctx.config.paths.codexSessions).catch(() => null);
     if (!root) return { format: null, reason: REASONS.codexMissing };
     const session = agent.agent_session;
+    const name = codexThreadName(agent.terminal_title_stripped, agent.cwd);
     if (session?.agent === 'codex' && typeof session.value === 'string') {
       const path = session.kind === 'path' ? await resolveTranscriptFile(session.value, root) : await findCodexNative(session.value, root);
-      return path ? { format: 'codex', path, root } : { format: null, reason: REASONS.codexMissing };
+      if (!path) return { format: null, reason: REASONS.codexMissing };
+      if (name) {
+        const match = await findCodexByTitle(name, agent.cwd, root);
+        if (match.status === 'found' && match.path !== path) return { format: null, reason: REASONS.codexConflict };
+      }
+      return { format: 'codex', path, root };
     }
     const peers = ctx.all.filter((a) => a.agent === 'codex' && a.cwd === agent.cwd);
     const siblings = peers.length;
-    const name = codexThreadName(agent.terminal_title_stripped, agent.cwd);
     if (name) {
       if (peers.some(p => p.pane_id !== agent.pane_id && codexThreadName(p.terminal_title_stripped, p.cwd) === name)) {
         return { format: null, reason: REASONS.codexUnconfirmed };
