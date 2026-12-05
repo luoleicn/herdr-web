@@ -46,6 +46,21 @@ export function isCodexPromptRecord(rec: unknown): boolean {
   return p !== null && userText(p) !== null;
 }
 
+export function codexToolRefs(rec: unknown): { calls: string[]; results: string[] } {
+  const p = payloadOf(rec);
+  if (typeof p?.call_id !== 'string') return { calls: [], results: [] };
+  switch (p.type) {
+    case 'function_call':
+    case 'custom_tool_call':
+      return { calls: [p.call_id], results: [] };
+    case 'function_call_output':
+    case 'custom_tool_call_output':
+      return { calls: [], results: [p.call_id] };
+    default:
+      return { calls: [], results: [] };
+  }
+}
+
 function parseArgs(raw: unknown): Record<string, unknown> {
   if (typeof raw !== 'string') return {};
   try {
@@ -56,7 +71,7 @@ function parseArgs(raw: unknown): Record<string, unknown> {
   }
 }
 
-export function parseCodexRecords(records: unknown[]): ChatItem[] {
+export function parseCodexRecords(records: unknown[], offsets?: number[]): ChatItem[] {
   const items: ChatItem[] = [];
   const tools = new Map<string, ToolItem>();
 
@@ -65,7 +80,7 @@ export function parseCodexRecords(records: unknown[]): ChatItem[] {
     if (!p) return;
     const t = typeof (rec as Obj).timestamp === 'string' ? Date.parse((rec as Obj).timestamp as string) : NaN;
     const ts = Number.isFinite(t) ? t : null;
-    const id = typeof p.id === 'string' ? p.id : `line-${index}`;
+    const id = typeof p.id === 'string' && p.id ? p.id : `line-${offsets?.[index] ?? index}`;
 
     switch (p.type) {
       case 'message': {

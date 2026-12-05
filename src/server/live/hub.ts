@@ -2,15 +2,16 @@
 import { stat } from 'node:fs/promises';
 import type { FastifyPluginAsync } from 'fastify';
 import type WebSocket from 'ws';
-import type { AgentsSnapshot, ChatItem, ServerMsg } from '../../shared/types.js';
+import type { AgentsSnapshot, ServerMsg } from '../../shared/types.js';
 import type { Config } from '../config.js';
 import type { AgentService } from '../agents/service.js';
 import type { DeviceStore } from '../auth/devices.js';
 import type { SessionStore } from '../auth/sessions.js';
 import type { HerdrClient } from '../herdr/client.js';
 import type { RawAgent } from '../herdr/types.js';
+import { readActivity } from '../activity.js';
 import { readScreen } from '../screen.js';
-import { FORMATS, readLatestTurn, type TranscriptFormat } from '../transcripts/paging.js';
+import { FORMATS, readSince, type TranscriptFormat } from '../transcripts/paging.js';
 import { cookieFromHeader, deviceForToken } from '../http/guard.js';
 
 export interface LiveDeps {
@@ -25,13 +26,18 @@ export interface LiveDeps {
 interface Client {
   socket: WebSocket;
   token: string | null;
-  watch: { paneId: string; terminal: boolean } | null;
-  chat: { path: string; fmt: TranscriptFormat; size: number } | null;
-  /** 已推送给这个客户端的条目：id → JSON，用来只推新增或变化的条目。 */
-  sent: Map<string, string>;
-  screenKey: string | null;
-  gen: number;
+  watch: Watch | null;
   alive: boolean;
+}
+
+interface Watch {
+  paneId: string;
+  terminal: boolean;
+  end: number | null;
+  chat: { path: string; fmt: TranscriptFormat; dev: number; ino: number; checked?: { size: number; mtimeMs: number } } | null;
+  chatBusy: boolean;
+  screenKey: string | null;
+  activityKey: string | null;
 }
 
 export class LiveHub {
@@ -58,10 +64,6 @@ export class LiveHub {
       socket,
       token,
       watch: null,
-      chat: null,
-      sent: new Map(),
-      screenKey: null,
-      gen: 0,
       alive: true,
     };
     this.clients.add(client);
@@ -92,6 +94,7 @@ export class LiveHub {
   }
 
   private remove(client: Client): void {
+    client.watch = null;
     this.clients.delete(client);
     if (this.clients.size === 0) this.stop();
   }
@@ -150,19 +153,6 @@ export class LiveHub {
     if (client.socket.readyState === client.socket.OPEN) client.socket.send(JSON.stringify(msg));
   }
 
-  /** 只推这个客户端还没有、或内容变了的条目。 */
-  private pushChat(client: Client, paneId: string, items: ChatItem[]): void {
-    const changed: ChatItem[] = [];
-    for (const it of items) {
-      const json = JSON.stringify(it);
-      if (client.sent.get(it.id) !== json) {
-        client.sent.set(it.id, json);
-        changed.push(it);
-      }
-    }
-    if (changed.length > 0) this.send(client, { type: 'chat_upsert', paneId, items: changed });
-  }
-
   private async onMessage(client: Client, raw: string): Promise<void> {
     let msg: unknown;
     try {
@@ -171,35 +161,28 @@ export class LiveHub {
       return;
     }
     if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) return;
-    const m = msg as { type?: unknown; paneId?: unknown; terminal?: unknown };
+    const m = msg as { type?: unknown; paneId?: unknown; terminal?: unknown; after?: unknown };
     if (m.type === 'ping') {
       this.send(client, { type: 'pong' });
       return;
     }
     if (m.type !== 'watch' || (m.paneId !== null && typeof m.paneId !== 'string')) return;
-    const gen = ++client.gen;
-    client.chat = null;
-    client.screenKey = null;
-    client.sent = new Map();
     if (m.paneId === null) {
       client.watch = null;
       return;
     }
-    const paneId = m.paneId;
-    client.watch = { paneId, terminal: m.terminal === true };
-    try {
-      this.d.agents.markSeen(paneId);
-      const r = await this.d.agents.resolve(paneId);
-      if (gen !== client.gen || !r?.transcript.format) return;
-      const fmt = FORMATS[r.transcript.format];
-      const turn = await readLatestTurn(r.transcript.path, fmt);
-      if (gen !== client.gen) return;
-      client.chat = { path: r.transcript.path, fmt, size: turn.size };
-      // 立即推一次最近一轮：重连或从后台回来时补上离开期间的变化。
-      this.pushChat(client, paneId, turn.items);
-    } catch {
-      // herdr 暂时不可用或文件读不到：下一轮再说
-    }
+    const watch: Watch = {
+      paneId: m.paneId,
+      terminal: m.terminal === true,
+      end: typeof m.after === 'number' && Number.isSafeInteger(m.after) && m.after >= 0 ? m.after : null,
+      chat: null,
+      chatBusy: false,
+      screenKey: null,
+      activityKey: null,
+    };
+    client.watch = watch;
+    this.d.agents.markSeen(watch.paneId);
+    await this.tickChat(client, watch);
   }
 
   private async tickAgents(): Promise<void> {
@@ -230,30 +213,79 @@ export class LiveHub {
     return null;
   }
 
-  private async tickClient(c: Client): Promise<void> {
-    const w = c.watch;
-    if (!w) return;
-    const gen = c.gen;
-    if (c.chat) {
-      const size = (await stat(c.chat.path).catch(() => null))?.size;
-      if (size !== undefined && size !== c.chat.size) {
-        const turn = await readLatestTurn(c.chat.path, c.chat.fmt);
-        if (gen === c.gen && c.chat) {
-          c.chat.size = turn.size;
-          this.pushChat(c, w.paneId, turn.items);
-        }
+  private resetChat(client: Client, watch: Watch): void {
+    watch.end = null;
+    this.send(client, { type: 'chat_reset', paneId: watch.paneId });
+  }
+
+  private async tickChat(client: Client, watch: Watch): Promise<void> {
+    const after = watch.end;
+    if (after === null || watch.chatBusy) return;
+    watch.chatBusy = true;
+    try {
+      let ref = this.d.agents.cachedTranscript(watch.paneId);
+      if (!watch.chat) ref = (await this.d.agents.resolve(watch.paneId))?.transcript;
+      if (client.watch !== watch) return;
+      if (ref && (!ref.format || (watch.chat && ref.path !== watch.chat.path))) {
+        this.resetChat(client, watch);
+        return;
       }
+      const path = watch.chat?.path ?? (ref?.format ? ref.path : null);
+      if (!path) return;
+      const info = await stat(path).catch(() => null);
+      if (client.watch !== watch) return;
+      if (!info || (watch.chat && (watch.chat.dev !== info.dev || watch.chat.ino !== info.ino))) {
+        this.resetChat(client, watch);
+        return;
+      }
+      if (!watch.chat && ref?.format) {
+        watch.chat = { path, fmt: FORMATS[ref.format], dev: info.dev, ino: info.ino };
+      }
+      if (!watch.chat || info.size === after) return;
+      const { checked } = watch.chat;
+      if (checked?.size === info.size && checked.mtimeMs === info.mtimeMs) return;
+      const delta = await readSince(path, watch.chat.fmt, after);
+      if (client.watch !== watch) return;
+      if (delta.reset) this.resetChat(client, watch);
+      else {
+        watch.chat.checked = { size: info.size, mtimeMs: info.mtimeMs };
+        watch.end = delta.end;
+        if (delta.items.length > 0) this.send(client, { type: 'chat_upsert', paneId: watch.paneId, items: delta.items, end: delta.end });
+      }
+    } catch {
+      // 读取期间文件变化或 herdr 暂时不可用时，下次轮询重试。
+    } finally {
+      watch.chatBusy = false;
     }
+  }
+
+  private async tickView(c: Client, w: Watch): Promise<void> {
     const status = this.statusOf(w.paneId);
+    if (!w.terminal && status === 'working') {
+      const activity = await readActivity(this.d.herdr, w.paneId).catch(() => null);
+      const key = activity ? JSON.stringify(activity) : null;
+      if (activity && c.watch === w && key !== w.activityKey) {
+        w.activityKey = key;
+        this.send(c, { type: 'activity', paneId: w.paneId, activity });
+      }
+    } else if (w.activityKey !== null) {
+      w.activityKey = null;
+      this.send(c, { type: 'activity', paneId: w.paneId, activity: null });
+    }
     if (status && (w.terminal || status === 'blocked')) {
       const raw = { pane_id: w.paneId, agent_status: status } as RawAgent;
       const snap = await readScreen(this.d.herdr, raw).catch(() => null);
       const key = snap ? `${snap.revision}|${status}|${snap.dialog ? JSON.stringify(snap.dialog) : ''}` : null;
-      if (snap && gen === c.gen && key !== c.screenKey) {
-        c.screenKey = key;
+      if (snap && c.watch === w && key !== w.screenKey) {
+        w.screenKey = key;
         this.send(c, { type: 'screen', snapshot: snap });
       }
     }
+  }
+
+  private async tickClient(c: Client): Promise<void> {
+    const watch = c.watch;
+    if (watch) await Promise.all([this.tickChat(c, watch), this.tickView(c, watch)]);
   }
 
   private async tickWatch(): Promise<void> {

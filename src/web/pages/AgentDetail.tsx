@@ -5,61 +5,77 @@ import { kindName, statusLabel } from '../agents-view';
 import { ChatStore } from '../chat-store';
 import type { LiveHandle } from '../live';
 import { navigate } from '../router';
-import { liveState, onChat, screen, snapshot } from '../state';
+import { activity, liveState, onChat, screen, snapshot } from '../state';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { ChatView } from '../components/ChatView';
 import { Composer } from '../components/Composer';
 import { ConfirmSheet } from '../components/ConfirmSheet';
 import { TerminalView } from '../components/TerminalView';
+import { WorkingBubble } from '../components/WorkingBubble';
 
 export function AgentDetail(props: { paneId: string; agent: AgentSummary | null; live: LiveHandle }) {
   const { paneId, agent } = props;
   const store = useMemo(() => new ChatStore(), [paneId]);
   const [view, setView] = useState<'chat' | 'terminal'>('chat');
   const [reason, setReason] = useState('');
-  const [loaded, setLoaded] = useState(false);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const latestView = useRef(view);
+  latestView.current = view;
+  const generation = useRef(0);
+  const [request, setRequest] = useState(0);
+  const live = liveState.value;
 
-  const [reloads, setReloads] = useState(0);
+  function reload() {
+    generation.current++;
+    store.end.value = null;
+    setLoadState('loading');
+    setRequest((n) => n + 1);
+  }
+
+  useEffect(() => onChat((m) => {
+    if (m.paneId !== paneId || store.end.peek() === null) return;
+    if (m.type === 'chat_reset') reload();
+    else store.upsert(m.items, m.end);
+  }), [paneId, store]);
+
   useEffect(() => {
     let cancelled = false;
-    if (reloads === 0) {
-      setLoaded(false);
-      setReason('');
-    }
+    const started = generation.current;
     api
       .chat(paneId)
       .then((r) => {
-        if (cancelled) return;
-        if (r.mode === 'chat') store.setInitial(r);
-        else {
+        if (cancelled || started !== generation.current) return;
+        if (r.mode === 'chat') {
+          setReason('');
+          store.setInitial(r);
+          props.live.watch(paneId, latestView.current === 'terminal', () => store.end.peek());
+        } else {
           setReason(r.reason);
-          if (reloads === 0) setView('terminal');
+          setView('terminal');
         }
-        setLoaded(true);
+        setLoadState('ready');
       })
-      .catch(() => setLoaded(true));
-    const off = onChat((id, items) => {
-      if (id === paneId) store.upsert(items);
-    });
+      .catch(() => {
+        if (!cancelled && started === generation.current) setLoadState('failed');
+      });
     return () => {
       cancelled = true;
-      off();
     };
-  }, [paneId, reloads]);
+  }, [paneId, props.live, request, store]);
 
-  // 连接重新建立（从后台回来、暂停后继续、断线重连）时重新拉一次，补上离开期间的变化
-  const opens = useRef(0);
-  const live = liveState.value;
   useEffect(() => {
-    if (live !== 'open') return;
-    opens.current += 1;
-    if (opens.current > 1) setReloads((n) => n + 1);
+    if (live === 'open' && loadState === 'failed') reload();
   }, [live]);
 
+  useEffect(() => () => {
+    props.live.watch(null, false);
+    if (activity.peek()?.paneId === paneId) activity.value = null;
+  }, [paneId, props.live]);
+
   useEffect(() => {
-    props.live.watch(paneId, view === 'terminal');
-  }, [paneId, view]);
-  useEffect(() => () => props.live.watch(null, false), []);
+    if (view === 'terminal' && activity.peek()?.paneId === paneId) activity.value = null;
+    props.live.watch(paneId, view === 'terminal', () => store.end.peek());
+  }, [paneId, props.live, store, view]);
 
   // 进入终端视图或 agent 停下来等确认时，先主动拉一次画面，不等实时推送。
   const blocked = agent?.status === 'blocked';
@@ -86,6 +102,10 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
 
   const kind = agent?.kind ?? '';
   const name = kindName(kind || 'agent');
+  const working = agent?.status === 'working';
+  const currentActivity = activity.value;
+  const details = currentActivity?.paneId === paneId ? currentActivity.activity : null;
+  const footer = useMemo(() => working ? <WorkingBubble activity={details} /> : null, [working, details]);
 
   return (
     <div class="detail">
@@ -119,20 +139,24 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
           <div class="msgs">
             <div class="div">{reason}</div>
           </div>
-        ) : loaded ? (
+        ) : loadState === 'ready' ? (
           <ChatView
             items={store.items.value}
             before={store.before.value}
+            footer={footer}
             onLoadOlder={async () => {
-              const b = store.before.value;
-              if (b === null) return;
+              const b = store.before.peek();
+              if (b === null || store.end.peek() === null) return;
+              const started = generation.current;
               const r = await api.chat(paneId, b);
-              if (r.mode === 'chat') store.prependOlder(r);
+              if (r.mode === 'chat' && started === generation.current && store.before.peek() === b) store.prependOlder(r);
             }}
           />
         ) : (
           <div class="msgs">
-            <div class="div">加载中…</div>
+            {loadState === 'failed'
+              ? <button class="div" onClick={reload}>加载失败，点此重试</button>
+              : <div class="div">加载中…</div>}
           </div>
         )
       ) : (
@@ -158,7 +182,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         ) : (
           <Composer
             placeholder={`给 ${name} 发消息…`}
-            working={agent?.status === 'working'}
+            working={working}
             onSend={async (text) => void (await api.prompt(paneId, text))}
             onInterrupt={async () => sendKey('Esc')}
           />

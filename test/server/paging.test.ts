@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FORMATS, readPage, readLatestTurn, lastAssistantLine } from '../../src/server/transcripts/paging.js';
+import { FORMATS, readPage, readSince, lastAssistantLine } from '../../src/server/transcripts/paging.js';
 import { prompt, reply, toolUse, toolResult, turns } from '../helpers/claudeGen.js';
 import type { ChatItem } from '../../src/shared/types.js';
 
@@ -45,35 +45,110 @@ describe('transcript paging', () => {
   it('ignores partial trailing line', async () => {
     const f = file(turns(10));
     const before = await readPage(f, fmt, {});
-    appendFileSync(f, '{"type":"assistant","uuid":"half');
+    const line = reply('跨写入的回复');
+    appendFileSync(f, line.slice(0, 30));
     const after = await readPage(f, fmt, {});
     expect(after.items).toEqual(before.items);
+    expect(after.end).toBe(before.end);
+    appendFileSync(f, line.slice(30) + '\n');
+    expect(await readSince(f, fmt, after.end)).toEqual({
+      reset: false, items: [expect.objectContaining({ markdown: '跨写入的回复' })], end: statSync(f).size,
+    });
+  });
+
+  it('does not reset while an oversized trailing line is still being written', async () => {
+    const f = file(turns(1));
+    const { end } = await readPage(f, fmt, {});
+    appendFileSync(f, reply('x'.repeat(1024 * 1024)));
+    expect(await readSince(f, fmt, end)).toEqual({ reset: false, items: [], end });
+    appendFileSync(f, '\n');
+    expect(await readSince(f, fmt, end)).toEqual({ reset: true });
   });
 
   it('tool pair stays together', async () => {
-    const lines = [prompt('跑一下'), toolUse('tp1', 'npm test')];
+    const lines = [prompt('跑一下'), toolUse('tp1', 'npm test'), toolUse('tp2', 'pwd'), toolResult('tp1', 'all passed')];
     for (let i = 0; i < 40; i++) lines.push(reply(`进度 ${i}`));
-    lines.push(toolResult('tp1', 'all passed'), prompt('下一个'), reply('好'));
+    lines.push(toolResult('tp2', '/repo/test'), prompt('下一个'), reply('好'));
     const f = file(lines.join('\n') + '\n');
     let before: number | null | undefined = undefined;
-    let tool: ChatItem | undefined;
+    const tools: ChatItem[] = [];
     for (let guard = 0; guard < 20 && before !== null; guard++) {
       const page = await readPage(f, fmt, before === undefined ? { minItems: 3 } : { before: before as number, minItems: 3 });
-      tool ??= page.items.find((i) => i.id === 'tp1');
+      tools.push(...page.items.filter((i) => i.kind === 'tool'));
       before = page.before;
     }
-    expect(tool).toMatchObject({ kind: 'tool', status: 'ok', output: 'all passed' });
+    expect(tools).toMatchObject([{ id: 'tp1', status: 'ok', output: 'all passed' }, { id: 'tp2', status: 'ok', output: '/repo/test' }]);
   });
 
-  it('latest turn upsert', async () => {
+  it('paginates a long single turn', async () => {
+    const lines = [prompt('重构')];
+    for (let i = 0; i < 160; i++) lines.push(toolUse(`t${i}`, 'ls'), toolResult(`t${i}`, 'x'.repeat(4000)));
+    const f = file(lines.join('\n') + '\n');
+    let before: number | undefined;
+    const items: ChatItem[] = [];
+    do {
+      const page = await readPage(f, fmt, { before });
+      expect(page.items.length).toBeLessThanOrEqual(30);
+      expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(256 * 1024);
+      expect(page.before === null || page.before < (before ?? page.end)).toBe(true);
+      items.unshift(...page.items);
+      before = page.before ?? undefined;
+    } while (before !== undefined);
+    expect(new Set(items.map((i) => i.id)).size).toBe(161);
+    expect(items.filter((i) => i.kind === 'tool').every((i) => i.status === 'ok')).toBe(true);
+  });
+
+  it('stops at the byte target even when fewer items fit', async () => {
+    const f = file([prompt('问题'), ...Array.from({ length: 20 }, () => reply('x'.repeat(40 * 1024)))].join('\n') + '\n');
+    const page = await readPage(f, fmt, {});
+    expect(page.items).toHaveLength(6);
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(256 * 1024);
+    expect(page.before).not.toBeNull();
+  });
+
+  it('keeps a pending call with the newest page while within the lookback', async () => {
+    const f = file([prompt('问题'), toolUse('pending', 'ls'), ...Array.from({ length: 40 }, () => reply('继续'))].join('\n') + '\n');
+    expect((await readPage(f, fmt, {})).items[0]).toMatchObject({ id: 'pending', status: 'pending' });
+  });
+
+  it('sends only new and changed items after a position', async () => {
     const f = file(turns(3) + prompt('清理') + '\n' + toolUse('tl1', 'rm -rf dist') + '\n');
-    const first = await readLatestTurn(f, fmt);
-    expect(first.items[0]).toMatchObject({ kind: 'user', text: '清理' });
+    const first = await readPage(f, fmt, {});
     expect(first.items.find((i) => i.id === 'tl1')).toMatchObject({ status: 'pending' });
-    appendFileSync(f, toolResult('tl1', 'ok') + '\n');
-    const second = await readLatestTurn(f, fmt);
-    expect(second.items.find((i) => i.id === 'tl1')).toMatchObject({ status: 'ok', output: 'ok' });
-    expect(second.size).toBeGreaterThan(first.size);
+    appendFileSync(f, [toolResult('tl1', 'ok'), reply('完成')].join('\n') + '\n');
+    expect(await readSince(f, fmt, first.end)).toEqual({
+      reset: false,
+      end: statSync(f).size,
+      items: [expect.objectContaining({ id: 'tl1', status: 'ok', output: 'ok' }), expect.objectContaining({ markdown: '完成' })],
+    });
+  });
+
+  it('keeps Codex message IDs stable across page and delta boundaries', async () => {
+    const codex = FORMATS.codex;
+    const line = (text: string) => JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ text }] } }) + '\n';
+    const f = file(line('第一条') + line('第二条'));
+    const first = await readPage(f, codex, { minItems: 1 });
+    const older = await readPage(f, codex, { before: first.before!, minItems: 1 });
+    appendFileSync(f, line('第三条'));
+    const delta = await readSince(f, codex, first.end);
+    expect(delta).toMatchObject({ reset: false, items: [expect.objectContaining({ markdown: '第三条' })] });
+    if (delta.reset) throw new Error('Unexpected reset');
+    expect(new Set([...older.items, ...first.items, ...delta.items].map((i) => i.id)).size).toBe(3);
+  });
+
+  it('resets after truncation, a large gap or a tool result beyond the lookback', async () => {
+    const f = file(turns(1));
+    const { end } = await readPage(f, fmt, {});
+    expect(await readSince(f, fmt, end + 1)).toEqual({ reset: true });
+    appendFileSync(f, turns(300, 'x'.repeat(4000)));
+    expect(await readSince(f, fmt, end)).toEqual({ reset: true });
+
+    const long = file(toolUse('old', 'ls') + '\n' + reply('x'.repeat(2 * 1024 * 1024)) + '\n');
+    const after = statSync(long).size;
+    appendFileSync(long, toolResult('old', 'ok') + '\n');
+    expect(await readSince(long, fmt, after)).toEqual({ reset: true });
+    const newest = await readPage(long, fmt, {});
+    expect(newest.items[0]).toMatchObject({ id: 'old', status: 'ok' });
   });
 
   it('last assistant line', async () => {

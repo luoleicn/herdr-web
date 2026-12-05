@@ -81,7 +81,7 @@ export function App() {
   const live = ensureLive();
   if (route.name === 'agent') {
     const agent = snapshot.value?.groups.flatMap((g) => g.agents).find((a) => a.paneId === route.paneId) ?? null;
-    return <AgentDetail paneId={route.paneId} agent={agent} live={live} />;
+    return <AgentDetail key={route.paneId} paneId={route.paneId} agent={agent} live={live} />;
   }
   return (
     <AgentList

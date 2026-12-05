@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -14,7 +14,7 @@ import type { ServerMsg } from '../../src/shared/types.js';
 import { startFakeHerdr, type FakeHerdr } from '../helpers/fakeHerdr.js';
 import { testConfig } from '../helpers/config.js';
 import { authDeps, loginCookie, staticDir } from '../helpers/auth.js';
-import { prompt, reply, toolUse, toolResult } from '../helpers/claudeGen.js';
+import { prompt, reply, toolUse, toolResult, turns } from '../helpers/claudeGen.js';
 
 let app: FastifyInstance | null = null;
 let fake: FakeHerdr | null = null;
@@ -34,6 +34,10 @@ function agent(p: Partial<RawAgent> & { pane_id: string }): RawAgent {
   return { workspace_id: 'w1', tab_id: 'w1:t1', agent: 'claude', agent_status: 'idle', cwd: '/repo/p', revision: 1, state_change_seq: 1, ...p };
 }
 
+function claudeAgent(status: RawAgent['agent_status'] = 'idle'): RawAgent {
+  return agent({ pane_id: 'w1:p1', agent_status: status, agent_session: { agent: 'claude', kind: 'id', value: 'sess-1' } });
+}
+
 async function setup(agents: RawAgent[], heartbeatMs = 30_000) {
   const config = testConfig();
   const projects = mkdtempSync(join(tmpdir(), 'hw-proj-'));
@@ -42,14 +46,14 @@ async function setup(agents: RawAgent[], heartbeatMs = 30_000) {
   writeFileSync(transcript, [prompt('你好'), reply('你好！')].join('\n') + '\n');
   config.paths.claudeProjects = projects;
   config.paths.codexSessions = mkdtempSync(join(tmpdir(), 'hw-codex-'));
-  const state = { agents, revision: 1 };
+  const state = { agents, revision: 1, visible: claudeScreen };
   fake = await startFakeHerdr({
     'session.snapshot': () => ({ type: 'session_snapshot', snapshot: { version: '0.9.5', protocol: 22 } }),
     'workspace.list': () => ({ type: 'workspace_list', workspaces: [{ workspace_id: 'w1', number: 1, label: 'p' }] }),
     'agent.list': () => ({ type: 'agent_list', agents: state.agents }),
     'pane.read': (p: { source: string }) => ({
       type: 'pane_read',
-      read: { text: p.source === 'visible' ? claudeScreen : 'screen', revision: state.revision, truncated: false },
+      read: { text: p.source === 'visible' ? state.visible : 'screen', revision: state.revision, truncated: false },
     }),
     'pane.process_info': () => ({ process_info: { foreground_processes: [] } }),
   });
@@ -157,22 +161,6 @@ describe('live hub', () => {
     expect(msgs.length).toBeGreaterThan(0);
   });
 
-  it('chat upsert', async () => {
-    const { cookie, transcript } = await setup([
-      agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind: 'id', value: 'sess-1' } }),
-    ]);
-    const { ws, msgs } = await connect(cookie);
-    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false }));
-    await sleep(100);
-    appendFileSync(transcript, prompt('清理') + '\n' + toolUse('lt1', 'rm -rf dist') + '\n');
-    await until(() => of(msgs, 'chat_upsert').some((m) => m.items.some((i) => i.id === 'lt1')));
-    const first = of(msgs, 'chat_upsert').at(-1)!;
-    expect(first.paneId).toBe('w1:p1');
-    expect(first.items.find((i) => i.id === 'lt1')).toMatchObject({ status: 'pending' });
-    appendFileSync(transcript, toolResult('lt1', 'ok') + '\n');
-    await until(() => of(msgs, 'chat_upsert').some((m) => m.items.some((i) => i.id === 'lt1' && i.kind === 'tool' && i.status === 'ok')));
-  });
-
   it('screen only when terminal', async () => {
     const { cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
     const { ws, msgs } = await connect(cookie);
@@ -210,29 +198,94 @@ describe('live hub', () => {
     expect(await closed).toBe(4401);
   });
 
-  it('pushes the latest turn as soon as a pane is watched', async () => {
-    const { cookie } = await setup([
-      agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind: 'id', value: 'sess-1' } }),
-    ]);
+  it('resumes a fresh connection from the received byte position', async () => {
+    const { cookie, transcript } = await setup([claudeAgent()]);
+    const first = await connect(cookie);
+    first.ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: 0 }));
+    await until(() => of(first.msgs, 'chat_upsert').length === 1);
+    const initial = of(first.msgs, 'chat_upsert')[0]!;
+    expect(initial.items.map((i) => i.kind)).toEqual(['user', 'assistant']);
+    expect(initial.end).toBe(statSync(transcript).size);
+    first.ws.terminate();
+    appendFileSync(transcript, reply('断线期间新增') + '\n');
     const { ws, msgs } = await connect(cookie);
-    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false }));
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: initial.end }));
     await until(() => of(msgs, 'chat_upsert').length === 1);
-    expect(of(msgs, 'chat_upsert')[0]!.items.map((i) => i.kind)).toEqual(['user', 'assistant']);
+    expect(of(msgs, 'chat_upsert')[0]!.items).toEqual([expect.objectContaining({ markdown: '断线期间新增' })]);
+  });
+
+  it('waits for a valid client position', async () => {
+    const { cookie, transcript } = await setup([claudeAgent()]);
+    const { ws, msgs } = await connect(cookie);
+    for (const after of [undefined, null, -1, 0.5, '0']) {
+      ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after }));
+    }
+    appendFileSync(transcript, reply('新') + '\n');
+    await sleep(150);
+    expect(of(msgs, 'chat_upsert')).toHaveLength(0);
+    expect(of(msgs, 'chat_reset')).toHaveLength(0);
   });
 
   it('sends only new or changed items', async () => {
-    const { cookie, transcript } = await setup([
-      agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind: 'id', value: 'sess-1' } }),
-    ]);
+    const { cookie, transcript } = await setup([claudeAgent()]);
+    const { ws, msgs } = await connect(cookie);
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: statSync(transcript).size }));
+    appendFileSync(transcript, toolUse('d1', 'ls') + '\n');
+    await until(() => of(msgs, 'chat_upsert').length === 1);
+    expect(of(msgs, 'chat_upsert')[0]!.items).toEqual([expect.objectContaining({ id: 'd1', status: 'pending' })]);
+    appendFileSync(transcript, toolResult('d1', 'a b') + '\n');
+    await until(() => of(msgs, 'chat_upsert').length === 2);
+    expect(of(msgs, 'chat_upsert')[1]).toMatchObject({ end: statSync(transcript).size, items: [{ id: 'd1', status: 'ok' }] });
+  });
+
+  it.each(['too far behind', 'past the end'])('resets an incompatible cursor (%s)', async (reason) => {
+    const { cookie, transcript } = await setup([claudeAgent()]);
+    if (reason === 'too far behind') appendFileSync(transcript, turns(300, 'y'.repeat(4000)));
+    const { ws, msgs } = await connect(cookie);
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: reason === 'too far behind' ? 0 : statSync(transcript).size + 1 }));
+    await until(() => of(msgs, 'chat_reset').length === 1);
+    expect(of(msgs, 'chat_upsert')).toHaveLength(0);
+  });
+
+  it('resets once when a watched transcript is replaced', async () => {
+    const { cookie, transcript } = await setup([claudeAgent()]);
+    const { ws, msgs } = await connect(cookie);
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: 0 }));
+    await until(() => of(msgs, 'chat_upsert').length === 1);
+    writeFileSync(`${transcript}.new`, turns(12));
+    renameSync(`${transcript}.new`, transcript);
+    await until(() => of(msgs, 'chat_reset').length === 1);
+    await sleep(100);
+    expect(of(msgs, 'chat_reset')).toHaveLength(1);
+    expect(of(msgs, 'chat_upsert')).toHaveLength(1);
+  });
+
+  it('pushes activity changes and clears them once when work stops', async () => {
+    const { cookie, state } = await setup([claudeAgent('working')]);
+    state.visible = '✽ Cogitating… (1m 12s · ↓ 1.2k tokens)\n❯ ';
     const { ws, msgs } = await connect(cookie);
     ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false }));
-    await until(() => of(msgs, 'chat_upsert').length === 1);
-    appendFileSync(transcript, toolUse('d1', 'ls') + '\n');
-    await until(() => of(msgs, 'chat_upsert').length === 2);
-    expect(of(msgs, 'chat_upsert')[1]!.items.map((i) => i.id)).toEqual(['d1']);
-    appendFileSync(transcript, toolResult('d1', 'a b') + '\n');
-    await until(() => of(msgs, 'chat_upsert').length === 3);
-    expect(of(msgs, 'chat_upsert')[2]!.items).toEqual([expect.objectContaining({ id: 'd1', status: 'ok' })]);
+    await until(() => of(msgs, 'activity').length === 1);
+    expect(of(msgs, 'activity')[0]).toMatchObject({ paneId: 'w1:p1', activity: { elapsedSec: 72, tokens: '1.2k' } });
+    await sleep(100);
+    expect(of(msgs, 'activity')).toHaveLength(1);
+    state.visible = '✽ Cogitating… (1m 13s · ↓ 1.2k tokens)';
+    await until(() => of(msgs, 'activity').length === 2);
+    expect(of(msgs, 'activity')[1]!.activity?.elapsedSec).toBe(73);
+    state.agents = [claudeAgent('done')];
+    await until(() => of(msgs, 'activity').length === 3);
+    expect(of(msgs, 'activity')[2]!.activity).toBeNull();
+    await sleep(100);
+    expect(of(msgs, 'activity')).toHaveLength(3);
+  });
+
+  it('does not read activity in terminal view', async () => {
+    const { cookie } = await setup([claudeAgent('working')]);
+    const { ws, msgs } = await connect(cookie);
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: true }));
+    await until(() => of(msgs, 'screen').length === 1);
+    expect(of(msgs, 'activity')).toHaveLength(0);
+    expect(fake!.calls.some((c) => c.method === 'pane.read' && c.params.source === 'visible')).toBe(false);
   });
 
   it('survives malformed client messages', async () => {

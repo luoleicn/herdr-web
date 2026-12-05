@@ -13,7 +13,7 @@ export interface LiveOptions {
 }
 
 export interface LiveHandle {
-  watch(paneId: string | null, terminal: boolean): void;
+  watch(paneId: string | null, terminal: boolean, after?: () => number | null): void;
   touch(): void;
   resume(): void;
   close(): void;
@@ -29,7 +29,7 @@ export function createLive(o: LiveOptions): LiveHandle {
 
   let ws: WebSocket | null = null;
   let state: LiveState | null = null;
-  let watchMsg: ClientMsg | null = null;
+  let subscription: { paneId: string | null; terminal: boolean; after?: () => number | null } | null = null;
   let attempt = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -46,6 +46,12 @@ export function createLive(o: LiveOptions): LiveHandle {
   const send = (m: ClientMsg) => {
     if (ws && ws.readyState === 1) ws.send(JSON.stringify(m));
   };
+
+  function sendWatch() {
+    if (!subscription || ws?.readyState !== 1) return;
+    const { paneId, terminal, after } = subscription;
+    send({ type: 'watch', paneId, terminal, after: after?.() });
+  }
 
   function clearTimers() {
     if (reconnectTimer) clearTimeout(reconnectTimer);
@@ -80,7 +86,7 @@ export function createLive(o: LiveOptions): LiveHandle {
     s.onopen = () => {
       attempt = 0;
       setState('open');
-      if (watchMsg) send(watchMsg);
+      sendWatch();
       armIdle();
       pingTimer = setInterval(() => send({ type: 'ping' }), PING_MS);
     };
@@ -117,9 +123,9 @@ export function createLive(o: LiveOptions): LiveHandle {
   else connect();
 
   return {
-    watch(paneId, terminal) {
-      watchMsg = { type: 'watch', paneId, terminal };
-      send(watchMsg);
+    watch(paneId, terminal, after) {
+      subscription = { paneId, terminal, after };
+      sendWatch();
     },
     touch() {
       if (state === 'open') armIdle();

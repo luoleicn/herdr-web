@@ -1,144 +1,219 @@
-// 对话记录的分页与尾部读取：从文件末尾倒着按块读，不整文件读入。
-import { open, stat } from 'node:fs/promises';
+// 对话记录按文件字节位置倒序扫描，只解析完整的 JSONL 行。
+import { open, type FileHandle } from 'node:fs/promises';
 import type { ChatItem, ChatPage } from '../../shared/types.js';
-import { isClaudePromptRecord, parseClaudeRecords } from './claude.js';
-import { isCodexPromptRecord, parseCodexRecords } from './codex.js';
+import { claudeToolRefs, isClaudePromptRecord, parseClaudeRecords } from './claude.js';
+import { codexToolRefs, isCodexPromptRecord, parseCodexRecords } from './codex.js';
 
 export interface TranscriptFormat {
-  parse(records: unknown[]): ChatItem[];
+  parse(records: unknown[], offsets?: number[]): ChatItem[];
   isPromptRecord(rec: unknown): boolean;
+  toolRefs(rec: unknown): { calls: string[]; results: string[] };
 }
 
-export const FORMATS: { claude: TranscriptFormat; codex: TranscriptFormat } = {
-  claude: { parse: parseClaudeRecords, isPromptRecord: isClaudePromptRecord },
-  codex: { parse: parseCodexRecords, isPromptRecord: isCodexPromptRecord },
+export const FORMATS: Record<'claude' | 'codex', TranscriptFormat> = {
+  claude: { parse: parseClaudeRecords, isPromptRecord: isClaudePromptRecord, toolRefs: claudeToolRefs },
+  codex: { parse: parseCodexRecords, isPromptRecord: isCodexPromptRecord, toolRefs: codexToolRefs },
 };
 
 const CHUNK = 64 * 1024;
-const LATEST_TURN_LIMIT = 2 * 1024 * 1024;
-const PREVIEW_LIMIT = 64 * 1024;
+const PAGE_BYTES = 256 * 1024;
+const DELTA_BYTES = 1024 * 1024;
+const LOOKBACK_BYTES = 2 * 1024 * 1024;
 
-interface Rec {
+interface RecordLine {
   offset: number;
+  next: number;
   value: unknown;
 }
 
-function parseLines(buf: Buffer, base: number): Rec[] {
-  const out: Rec[] = [];
-  let start = 0;
-  while (start < buf.length) {
-    let nl = buf.indexOf(0x0a, start);
-    if (nl < 0) nl = buf.length;
-    if (nl > start) {
-      try {
-        out.push({ offset: base + start, value: JSON.parse(buf.subarray(start, nl).toString('utf8')) });
-      } catch {
-        // 损坏的行跳过
-      }
+interface Scan {
+  records: RecordLine[];
+  end: number | null;
+  atStart: boolean;
+  bytes: number;
+}
+
+function parseLines(buf: Buffer, base: number): RecordLine[] {
+  const records: RecordLine[] = [];
+  for (let start = 0; start < buf.length;) {
+    const nl = buf.indexOf(0x0a, start);
+    if (nl < 0) break;
+    let value: unknown;
+    try {
+      value = JSON.parse(buf.toString('utf8', start, nl));
+    } catch {
+      // 损坏的完整行仍占用文件位置。
     }
+    records.push({ offset: base + start, next: base + nl + 1, value });
     start = nl + 1;
   }
-  return out;
+  return records;
 }
 
-/**
- * 从 end 往前按块读取完整的行（末尾不完整的行丢弃），每读一块调用一次 stop；
- * stop 返回 true 或读满 maxBytes 或读到文件开头时结束。
- */
 async function scanBackward(
-  path: string,
+  file: FileHandle,
   end: number,
-  stop: (recs: Rec[]) => boolean,
+  stop: (scan: Scan) => boolean,
   maxBytes = Infinity,
-): Promise<{ recs: Rec[]; atStart: boolean }> {
-  const fh = await open(path, 'r');
-  try {
-    let pos = end;
-    let pending: Buffer = Buffer.alloc(0);
-    let aligned = false;
-    let recs: Rec[] = [];
-    let read = 0;
-    while (pos > 0 && read < maxBytes) {
-      const len = Math.min(CHUNK, pos);
-      const chunk = Buffer.alloc(len);
-      await fh.read(chunk, 0, len, pos - len);
-      pos -= len;
-      read += len;
-      let data = Buffer.concat([chunk, pending]);
-      if (!aligned) {
-        const last = data.lastIndexOf(0x0a);
-        if (last < 0) {
-          pending = data;
-          continue;
-        }
-        data = data.subarray(0, last + 1);
-        aligned = true;
-      }
-      const cut = pos === 0 ? 0 : data.indexOf(0x0a) + 1;
-      recs = parseLines(data.subarray(cut), pos + cut).concat(recs);
-      pending = Buffer.from(data.subarray(0, cut));
-      if (stop(recs)) break;
+): Promise<Scan> {
+  const scan: Scan = { records: [], end: null, atStart: end === 0, bytes: 0 };
+  const floor = Math.max(0, end - maxBytes);
+  let pos = end;
+  let parts: Buffer[] = [];
+  while (pos > floor) {
+    const len = Math.min(CHUNK, pos - floor);
+    let chunk = Buffer.alloc(len);
+    pos -= len;
+    const { bytesRead } = await file.read(chunk, 0, len, pos);
+    if (bytesRead !== len) throw new Error('Transcript changed while reading');
+    scan.bytes += len;
+    scan.atStart = pos === 0;
+    if (scan.end === null) {
+      const last = chunk.lastIndexOf(0x0a);
+      if (last < 0) continue;
+      scan.end = pos + last + 1;
+      chunk = chunk.subarray(0, last + 1);
     }
-    return { recs, atStart: pos === 0 };
-  } finally {
-    await fh.close();
+    const first = chunk.indexOf(0x0a);
+    if (!scan.atStart && first < 0) {
+      parts.push(chunk);
+      continue;
+    }
+    const cut = scan.atStart ? 0 : first + 1;
+    const complete = parts.length ? Buffer.concat([chunk.subarray(cut), ...parts.reverse()]) : chunk.subarray(cut);
+    scan.records = parseLines(complete, pos + cut).concat(scan.records);
+    parts = cut ? [chunk.subarray(0, cut)] : [];
+    if (stop(scan)) break;
   }
+  return scan;
 }
 
-/** 一页：起点总落在一条用户 prompt 上（或文件开头），保证同一轮里的工具调用和结果在同一页。 */
+function parse(fmt: TranscriptFormat, records: RecordLine[]): ChatItem[] {
+  return fmt.parse(records.map((r) => r.value), records.map((r) => r.offset));
+}
+
+/** Tool intervals cover every cut after a call through its last result. */
+function legalCuts(scan: Scan, fmt: TranscriptFormat, ignorePending = false): number[] {
+  const { records } = scan;
+  const spans = new Int32Array(records.length + 1);
+  const calls = new Map<string, { at: number; prompt: number; paired: boolean }>();
+  let nextPrompt = records.length;
+  const prompts = records.map((r) => fmt.isPromptRecord(r.value));
+  const nextPrompts = prompts.map(() => records.length);
+  for (let i = records.length - 1; i >= 0; i--) {
+    nextPrompts[i] = nextPrompt;
+    if (prompts[i]) nextPrompt = i;
+  }
+  function cover(from: number, until: number) {
+    if (from >= until) return;
+    spans[from]!++;
+    spans[until]!--;
+  }
+  for (const [i, record] of records.entries()) {
+    const refs = fmt.toolRefs(record.value);
+    for (const id of refs.calls) calls.set(id, { at: i, prompt: nextPrompts[i]!, paired: false });
+    for (const id of refs.results) {
+      const call = calls.get(id);
+      cover(call ? call.at + 1 : 0, i + 1);
+      if (call) call.paired = true;
+    }
+  }
+  if (!ignorePending) {
+    for (const call of calls.values()) {
+      if (!call.paired) cover(call.at + 1, call.prompt);
+    }
+  }
+  const cuts: number[] = [];
+  let crossing = 0;
+  for (let i = 0; i < records.length; i++) {
+    crossing += spans[i]!;
+    if (crossing === 0 || (i === 0 && scan.atStart)) cuts.push(i);
+  }
+  return cuts;
+}
+
+function pageCut(scan: Scan, fmt: TranscriptFormat, minItems: number, maxBytes: number): number | undefined {
+  // A long pending call may yield an oversized page. Completed pairs always stay together.
+  const relaxed = scan.bytes >= LOOKBACK_BYTES;
+  const cuts = legalCuts(scan, fmt, relaxed);
+  const records = scan.records;
+  let low = 0;
+  let high = cuts.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    const cut = cuts[mid]!;
+    const bytes = scan.end! - records[cut]!.offset;
+    if (bytes >= maxBytes || parse(fmt, records.slice(cut)).length >= minItems) low = mid + 1;
+    else high = mid;
+  }
+  if (low > 0) {
+    const cut = cuts[low - 1]!;
+    const smaller = cuts[low];
+    if (smaller !== undefined && (scan.end! - records[cut]!.offset > maxBytes || parse(fmt, records.slice(cut)).length > minItems)) {
+      return smaller;
+    }
+    return cut;
+  }
+  return scan.atStart || relaxed ? cuts[0] : undefined;
+}
+
 export async function readPage(
   path: string,
   fmt: TranscriptFormat,
-  opts: { before?: number; minItems?: number },
+  opts: { before?: number; minItems?: number; maxBytes?: number },
 ): Promise<ChatPage> {
-  const minItems = opts.minItems ?? 30;
-  const end = opts.before ?? (await stat(path)).size;
-  if (end <= 0) return { mode: 'chat', items: [], before: null };
-
-  let pageStart = -1;
-  let items: ChatItem[] = [];
-  const { recs } = await scanBackward(path, end, (recs) => {
-    for (let i = recs.length - 1; i >= 0; i--) {
-      if (!fmt.isPromptRecord(recs[i]!.value)) continue;
-      const its = fmt.parse(recs.slice(i).map((r) => r.value));
-      if (its.length >= minItems) {
-        pageStart = recs[i]!.offset;
-        items = its;
-        return true;
-      }
-    }
-    return false;
-  });
-  if (pageStart < 0) {
-    pageStart = 0;
-    items = fmt.parse(recs.map((r) => r.value));
+  const file = await open(path, 'r');
+  try {
+    const { size } = await file.stat();
+    let cut: number | undefined;
+    const scan = await scanBackward(file, Math.min(size, opts.before ?? size), (s) => {
+      cut = pageCut(s, fmt, opts.minItems ?? 30, opts.maxBytes ?? PAGE_BYTES);
+      return cut !== undefined;
+    });
+    const records = scan.records.slice(cut ?? 0);
+    return { mode: 'chat', items: parse(fmt, records), before: records[0]?.offset || null, end: scan.end ?? 0 };
+  } finally {
+    await file.close();
   }
-  return { mode: 'chat', items, before: pageStart > 0 ? pageStart : null };
 }
 
-/** 最近一轮（最后一条 prompt 到文件末尾），最多读 2 MiB。 */
-export async function readLatestTurn(
-  path: string,
-  fmt: TranscriptFormat,
-): Promise<{ items: ChatItem[]; size: number }> {
-  const size = (await stat(path)).size;
-  let from = -1;
-  const { recs } = await scanBackward(
-    path,
-    size,
-    (recs) => {
-      for (let i = recs.length - 1; i >= 0; i--) {
-        if (fmt.isPromptRecord(recs[i]!.value)) {
-          from = i;
-          return true;
-        }
-      }
-      return false;
-    },
-    LATEST_TURN_LIMIT,
-  );
-  const slice = from >= 0 ? recs.slice(from) : recs;
-  return { items: fmt.parse(slice.map((r) => r.value)), size };
+export type TranscriptDelta = { reset: true } | { reset: false; items: ChatItem[]; end: number };
+
+export async function readSince(path: string, fmt: TranscriptFormat, after: number): Promise<TranscriptDelta> {
+  const file = await open(path, 'r');
+  try {
+    const { size } = await file.stat();
+    if (!Number.isSafeInteger(after) || after < 0 || after > size) return { reset: true };
+
+    let tail = size;
+    if (size - after > DELTA_BYTES) {
+      // Only complete records count toward the reset threshold. A large unfinished line
+      // would otherwise cause the client to reload the same page repeatedly.
+      const newest = await scanBackward(file, size, () => true, size - after);
+      tail = newest.end ?? after;
+      if (tail - after > DELTA_BYTES) return { reset: true };
+    }
+    if (after === tail) return { reset: false, items: [], end: after };
+
+    let cut: number | undefined;
+    const scan = await scanBackward(file, tail, (s) => {
+      if (s.end !== null && s.end <= after) return true;
+      cut = legalCuts(s, fmt).findLast((i) => s.records[i]!.offset <= after);
+      return cut !== undefined;
+    }, tail - after + LOOKBACK_BYTES);
+    const end = scan.end ?? 0;
+    if (end < after) return { reset: true };
+    if (end === after) return { reset: false, items: [], end };
+    if (cut === undefined) return { reset: true };
+
+    const records = scan.records.slice(cut);
+    const older = parse(fmt, records.filter((r) => r.next <= after));
+    const previous = new Map(older.map((item) => [item.id, JSON.stringify(item)]));
+    const items = parse(fmt, records).filter((item) => previous.get(item.id) !== JSON.stringify(item));
+    return { reset: false, items, end };
+  } finally {
+    await file.close();
+  }
 }
 
 function plainLine(md: string): string {
@@ -160,15 +235,20 @@ function plainLine(md: string): string {
 
 /** 列表预览：最后一条 agent 回复的第一行纯文本，只读文件末尾 64 KiB。 */
 export async function lastAssistantLine(path: string, fmt: TranscriptFormat): Promise<string | null> {
-  const size = (await stat(path)).size;
-  const { recs } = await scanBackward(path, size, () => false, PREVIEW_LIMIT);
-  const items = fmt.parse(recs.map((r) => r.value));
-  for (let i = items.length - 1; i >= 0; i--) {
-    const it = items[i]!;
-    if (it.kind === 'assistant') {
-      const line = plainLine(it.markdown);
-      if (line) return line;
+  const file = await open(path, 'r');
+  try {
+    const { size } = await file.stat();
+    const { records } = await scanBackward(file, size, () => false, CHUNK);
+    const items = parse(fmt, records);
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i]!;
+      if (it.kind === 'assistant') {
+        const line = plainLine(it.markdown);
+        if (line) return line;
+      }
     }
+    return null;
+  } finally {
+    await file.close();
   }
-  return null;
 }

@@ -3,9 +3,10 @@ import { basename } from 'node:path';
 import type { AgentStatus, AgentSummary, AgentsSnapshot, Dialog, WorkspaceGroup } from '../../shared/types.js';
 import type { Config } from '../config.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
-import { HerdrShapeError, normalizeAgents, type PaneReadResult, type RawAgent, type SnapshotResult, type WorkspaceListResult } from '../herdr/types.js';
+import { HerdrShapeError, normalizeAgents, type RawAgent, type SnapshotResult, type WorkspaceListResult } from '../herdr/types.js';
 import { FORMATS, lastAssistantLine } from '../transcripts/paging.js';
 import { parseDialog } from '../dialog.js';
+import { readVisible } from '../screen.js';
 import { locateTranscript, type TranscriptRef } from './locate.js';
 import type { SeenStore } from './seen.js';
 
@@ -111,6 +112,10 @@ export class AgentService {
     return { raw, transcript: await this.ref(raw, agents) };
   }
 
+  cachedTranscript(paneId: string): TranscriptRef | undefined {
+    return this.refs.get(paneId)?.ref;
+  }
+
   markSeen(paneId: string): void {
     this.d.seen.set(paneId, this.completions.get(paneId) ?? 0);
   }
@@ -175,13 +180,13 @@ export class AgentService {
     let text = '';
     try {
       if (a.agent_status === 'blocked') {
-        const screen = await this.readVisible(a.pane_id);
+        const screen = await readVisible(this.d.herdr, a.pane_id);
         const dialog = this.dialogParser(screen);
         text = dialog ? firstNonEmptyLine(dialog.detail) || clip(dialog.title) : lastNonEmptyLine(screen);
       } else if (ref.format) {
         text = (await lastAssistantLine(ref.path, FORMATS[ref.format])) ?? '';
       } else {
-        text = lastNonEmptyLine(await this.readVisible(a.pane_id));
+        text = lastNonEmptyLine(await readVisible(this.d.herdr, a.pane_id));
       }
     } catch (e) {
       if (e instanceof HerdrUnavailableError) throw e;
@@ -189,15 +194,6 @@ export class AgentService {
     }
     this.previews.set(a.pane_id, { key, text });
     return text;
-  }
-
-  private async readVisible(paneId: string): Promise<string> {
-    const r = await this.d.herdr.request<PaneReadResult>('pane.read', {
-      pane_id: paneId,
-      source: 'visible',
-      format: 'text',
-    });
-    return r.read.text;
   }
 }
 

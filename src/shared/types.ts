@@ -46,6 +46,12 @@ export interface ChatPage {
   mode: 'chat';
   items: ChatItem[];
   before: number | null;
+  end: number;
+}
+
+export interface Activity {
+  elapsedSec: number | null;
+  tokens: string | null;
 }
 
 export interface TerminalOnly {
@@ -77,10 +83,12 @@ export type ClientKey =
   | 'Esc' | 'Enter' | 'Up' | 'Down' | 'Left' | 'Right' | 'Tab' | 'ShiftTab' | 'Backspace' | 'CtrlC'
   | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | 'y' | 'n';
 
-export type ClientMsg = { type: 'watch'; paneId: string | null; terminal: boolean } | { type: 'ping' };
+export type ClientMsg = { type: 'watch'; paneId: string | null; terminal: boolean; after?: number | null } | { type: 'ping' };
 
 export type ServerMsg =
   | { type: 'agents'; snapshot: AgentsSnapshot }
-  | { type: 'chat_upsert'; paneId: string; items: ChatItem[] }
+  | { type: 'chat_upsert'; paneId: string; items: ChatItem[]; end: number }
+  | { type: 'chat_reset'; paneId: string }
+  | { type: 'activity'; paneId: string; activity: Activity | null }
   | { type: 'screen'; snapshot: ScreenSnapshot }
   | { type: 'pong' };
