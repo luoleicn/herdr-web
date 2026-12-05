@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { appendFileSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FORMATS, readPage, readSince, lastAssistantLine } from '../../src/server/transcripts/paging.js';
+import { FORMATS, readPage, readSince, lastAssistantLine, TranscriptLimitError } from '../../src/server/transcripts/paging.js';
 import { prompt, reply, toolUse, toolResult, turns } from '../helpers/claudeGen.js';
 import type { ChatItem } from '../../src/shared/types.js';
 
@@ -147,8 +147,7 @@ describe('transcript paging', () => {
     const after = statSync(long).size;
     appendFileSync(long, toolResult('old', 'ok') + '\n');
     expect(await readSince(long, fmt, after)).toEqual({ reset: true });
-    const newest = await readPage(long, fmt, {});
-    expect(newest.items[0]).toMatchObject({ id: 'old', status: 'ok' });
+    await expect(readPage(long, fmt, {})).rejects.toBeInstanceOf(TranscriptLimitError);
   });
 
   it('last assistant line', async () => {

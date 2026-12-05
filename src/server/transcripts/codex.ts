@@ -1,8 +1,9 @@
 // Codex 对话记录（~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl）解析与会话定位。
-import { open, readdir, stat } from 'node:fs/promises';
+import { opendir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatItem } from '../../shared/types.js';
 import { toolSummary } from './claude.js';
+import { openTranscript, resolveTranscriptFile } from './file.js';
 
 type Obj = Record<string, unknown>;
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
@@ -131,8 +132,8 @@ export function parseCodexRecords(records: unknown[], offsets?: number[]): ChatI
 }
 
 /** 读取文件第一行（session_meta 可能很长，最多读 1 MiB）。 */
-async function firstLine(path: string): Promise<string | null> {
-  const fh = await open(path, 'r');
+async function firstLine(path: string, root: string): Promise<string | null> {
+  const { file: fh } = await openTranscript({ path, root });
   try {
     const chunk = Buffer.alloc(64 * 1024);
     const parts: Buffer[] = [];
@@ -171,39 +172,76 @@ function dayDirs(root: string, fromMs: number, toMs: number): string[] {
 
 export type CodexLocate = { status: 'found'; path: string } | { status: 'ambiguous' } | { status: 'none' };
 
-/**
- * 为一个 codex pane 找对话记录：根会话（thread_source = user）、cwd 相同、
- * 在进程启动之后修改过，取最新的一个。同目录有多个 codex pane 时无法区分。
- */
+const DAY_MS = 86_400_000;
+const SEARCH_DAYS = 32;
+const SEARCH_ENTRIES = 2048;
+const MAX_HEADERS = 64;
+
+class SearchLimitError extends Error {}
+
+async function* rolloutFiles(dirs: string[], suffix = '.jsonl') {
+  let entries = 0;
+  for (const day of dirs) {
+    const dir = await opendir(day).catch(() => null);
+    if (!dir) continue;
+    for await (const entry of dir) {
+      if (++entries > SEARCH_ENTRIES) throw new SearchLimitError();
+      if (entry.isFile() && entry.name.startsWith('rollout-') && entry.name.endsWith(suffix)) yield join(day, entry.name);
+    }
+  }
+}
+
+async function metadata(path: string, root: string): Promise<Obj | null> {
+  try {
+    const line = await firstLine(path, root);
+    const rec = line ? JSON.parse(line) as unknown : null;
+    return isObj(rec) && rec.type === 'session_meta' && isObj(rec.payload) ? rec.payload : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function findCodexNative(id: string, root: string, now = Date.now()): Promise<string | null> {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return null;
+  const uuid7 = /^([a-f\d]{8})-([a-f\d]{4})-7[a-f\d]{3}-[a-f\d]{4}-[a-f\d]{12}$/i.exec(id);
+  const date = uuid7 ? Number.parseInt(uuid7[1]! + uuid7[2]!, 16) : null;
+  const dirs = date === null ? dayDirs(root, now - (SEARCH_DAYS - 1) * DAY_MS, now).reverse() : dayDirs(root, date - DAY_MS, date + DAY_MS);
+  try {
+    for await (const path of rolloutFiles(dirs, `-${id}.jsonl`)) {
+      const canonical = await resolveTranscriptFile(path, root);
+      if (canonical && (await metadata(canonical, root))?.id === id) return canonical;
+    }
+  } catch (err) {
+    if (!(err instanceof SearchLimitError)) throw err;
+  }
+  return null;
+}
+
+/** Without a native identity, accept only a unique conversation created by this process window. */
 export async function findCodexRollout(
   q: { cwd: string; processStartMs: number; codexPanesInCwd: number; now?: number },
   sessionsDir: string,
 ): Promise<CodexLocate> {
   if (q.codexPanesInCwd > 1) return { status: 'ambiguous' };
-  let best: { path: string; mtime: number } | null = null;
-  for (const dir of dayDirs(sessionsDir, q.processStartMs, q.now ?? Date.now())) {
-    let names: string[];
-    try {
-      names = await readdir(dir);
-    } catch {
-      continue;
+  const now = q.now ?? Date.now();
+  if (now - q.processStartMs >= SEARCH_DAYS * DAY_MS) return { status: 'ambiguous' };
+  let candidate: string | null = null;
+  let headers = 0;
+  try {
+    for await (const path of rolloutFiles(dayDirs(sessionsDir, q.processStartMs, now))) {
+      if (++headers > MAX_HEADERS) return { status: 'ambiguous' };
+      const canonical = await resolveTranscriptFile(path, sessionsDir);
+      if (!canonical) continue;
+      const meta = await metadata(canonical, sessionsDir);
+      if (meta?.thread_source !== 'user' || meta.cwd !== q.cwd || typeof meta.timestamp !== 'string') continue;
+      const created = Date.parse(meta.timestamp);
+      if (!Number.isFinite(created) || created < q.processStartMs || created > now) continue;
+      if (candidate !== null) return { status: 'ambiguous' };
+      candidate = canonical;
     }
-    for (const name of names) {
-      if (!name.startsWith('rollout-') || !name.endsWith('.jsonl')) continue;
-      const path = join(dir, name);
-      try {
-        const st = await stat(path);
-        if (st.mtimeMs < q.processStartMs) continue;
-        const line = await firstLine(path);
-        if (!line) continue;
-        const meta = JSON.parse(line) as Obj;
-        const payload = isObj(meta.payload) ? meta.payload : {};
-        if (meta.type !== 'session_meta' || payload.thread_source !== 'user' || payload.cwd !== q.cwd) continue;
-        if (!best || st.mtimeMs > best.mtime) best = { path, mtime: st.mtimeMs };
-      } catch {
-        continue;
-      }
-    }
+  } catch (err) {
+    if (err instanceof SearchLimitError) return { status: 'ambiguous' };
+    throw err;
   }
-  return best ? { status: 'found', path: best.path } : { status: 'none' };
+  return candidate ? { status: 'found', path: candidate } : { status: 'none' };
 }

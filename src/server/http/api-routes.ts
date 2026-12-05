@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import type { Config } from '../config.js';
 import type { AuditLog } from '../audit.js';
 import type { AgentService } from '../agents/service.js';
@@ -7,9 +7,10 @@ import type { SessionStore } from '../auth/sessions.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
 import { PolicyError, assertAgentPane, assertAgentTarget, textParam, toHerdrKeys } from '../policy.js';
 import { currentDialog, readScreen } from '../screen.js';
-import { FORMATS, TranscriptChangedError, readPage } from '../transcripts/paging.js';
-import { isIdentity } from '../identity.js';
+import { FORMATS, TranscriptChangedError, TranscriptLimitError, readPage } from '../transcripts/paging.js';
+import { isIdentity, opaqueIdentity } from '../identity.js';
 import { requireSameOrigin, requireSession } from './guard.js';
+import { OperationError, OperationReceipts } from './operations.js';
 
 export interface ApiDeps {
   agents: AgentService;
@@ -26,6 +27,7 @@ const REJECT_WAIT_MS = 10_000;
 
 export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
   return async (app) => {
+    const receipts = new OperationReceipts();
     app.addHook('preHandler', requireSession(d));
     app.addHook('preHandler', requireSameOrigin(d.config));
 
@@ -34,6 +36,8 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         return reply.code(err.code === 'not_agent_pane' || err.code === 'agent_changed' ? 409 : 400).send({ error: err.code });
       }
       if (err instanceof TranscriptChangedError) return reply.code(409).send({ error: 'transcript_changed' });
+      if (err instanceof TranscriptLimitError) return reply.code(422).send({ error: 'transcript_limit' });
+      if (err instanceof OperationError) return reply.code(err.status).send({ error: err.code });
       if (err instanceof HerdrUnavailableError) return reply.code(503).send({ error: 'herdr_unavailable' });
       if (err instanceof HerdrError) {
         if (err.code === 'agent_blocked') return reply.code(409).send({ error: 'agent_blocked' });
@@ -48,8 +52,43 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       return reply.code(500).send({ error: 'internal' });
     });
 
-    const audit = (deviceId: string | undefined, action: string, paneId: string, detail: string) =>
-      d.audit.write({ deviceId: deviceId ?? null, action, paneId, detail });
+    function write(req: FastifyRequest<PaneParams>, action: string, run: () => Promise<void>) {
+      const id = req.headers['x-herdr-operation'];
+      if (id !== undefined && (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id))) throw new PolicyError('bad_request');
+      const key = id ? `${req.deviceId}:${id}` : null;
+      const paneId = req.params.paneId;
+      const fingerprint = key ? opaqueIdentity('operation', [paneId, action, req.headers['x-herdr-agent'], req.body]) : '';
+      return receipts.run(paneId, key, fingerprint, async () => {
+        try {
+          await run();
+        } catch (err) {
+          if (err instanceof OperationError && err.code.startsWith('agent_reject_')) {
+            d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, outcome: 'partial' });
+          }
+          if (err instanceof OperationError && err.code === 'agent_outcome_unknown') {
+            d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, outcome: 'unknown' });
+          }
+          throw err;
+        }
+        d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, outcome: 'done' });
+        return { ok: true };
+      });
+    }
+
+    async function dispatch(method: 'agent.prompt' | 'agent.send_keys' | 'pane.send_text', params: Record<string, unknown>) {
+      try {
+        await d.herdr.request(method, params);
+      } catch (err) {
+        if (err instanceof HerdrUnavailableError && err.possiblySent) throw new OperationError('agent_outcome_unknown', 504);
+        throw err;
+      }
+    }
+
+    async function checkDialog(paneId: string, seen: { title?: unknown; detail?: unknown } | undefined) {
+      if (seen === undefined) return;
+      const now = await currentDialog(d.herdr, paneId);
+      if (!now || now.title !== seen?.title || now.detail !== seen?.detail) throw new OperationError('dialog_changed', 409);
+    }
 
     app.get('/api/agents', async () => d.agents.list());
 
@@ -75,65 +114,52 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       return readScreen(d.herdr, raw);
     });
 
-    app.post<PaneParams & { Body: { text?: unknown } }>('/api/agents/:paneId/prompt', async (req) => {
+    app.post<PaneParams & { Body: { text?: unknown } }>('/api/agents/:paneId/prompt', (req) => write(req, 'prompt', async () => {
       const text = textParam(req.body?.text, 8000, { multiline: true });
       const raw = await assertAgentTarget(d.agents, req.params.paneId, req.headers['x-herdr-agent']);
-      await d.herdr.request('agent.prompt', { target: raw.pane_id, text });
-      audit(req.deviceId, 'prompt', raw.pane_id, text);
-      return { ok: true };
-    });
+      await dispatch('agent.prompt', { target: raw.pane_id, text });
+    }));
 
     app.post<PaneParams & { Body: { keys?: unknown; dialog?: { title?: unknown; detail?: unknown } } }>(
       '/api/agents/:paneId/keys',
-      async (req, reply) => {
-      const keys = toHerdrKeys(req.body?.keys);
-      const expected = req.headers['x-herdr-agent'];
-      const raw = await assertAgentTarget(d.agents, req.params.paneId, expected);
-      const seen = req.body?.dialog;
-      if (seen !== undefined) {
-        // 选项按钮绑定用户看到的那个确认框：画面已换成别的确认框就拒绝，避免误批准
-        const now = await currentDialog(d.herdr, raw.pane_id);
-        if (!now || now.title !== seen?.title || now.detail !== seen?.detail) {
-          return reply.code(409).send({ error: 'dialog_changed' });
-        }
-        await assertAgentTarget(d.agents, raw.pane_id, expected);
-      }
-      await d.herdr.request('agent.send_keys', { target: raw.pane_id, keys });
-      audit(req.deviceId, 'keys', raw.pane_id, keys.join(' '));
-      return { ok: true };
-      },
+      (req) => write(req, 'keys', async () => {
+        const keys = toHerdrKeys(req.body?.keys);
+        const paneId = req.params.paneId;
+        await checkDialog(paneId, req.body?.dialog);
+        const raw = await assertAgentTarget(d.agents, paneId, req.headers['x-herdr-agent']);
+        await dispatch('agent.send_keys', { target: raw.pane_id, keys });
+      }),
     );
 
-    app.post<PaneParams & { Body: { text?: unknown } }>('/api/agents/:paneId/text', async (req) => {
+    app.post<PaneParams & { Body: { text?: unknown } }>('/api/agents/:paneId/text', (req) => write(req, 'text', async () => {
       const text = textParam(req.body?.text, 4000, { multiline: false });
       const raw = await assertAgentTarget(d.agents, req.params.paneId, req.headers['x-herdr-agent']);
-      await d.herdr.request('pane.send_text', { pane_id: raw.pane_id, text });
-      audit(req.deviceId, 'text', raw.pane_id, text);
-      return { ok: true };
-    });
+      await dispatch('pane.send_text', { pane_id: raw.pane_id, text });
+    }));
 
-    app.post<PaneParams & { Body: { text?: unknown } }>('/api/agents/:paneId/reject', async (req, reply) => {
+    app.post<PaneParams & { Body: { text?: unknown; dialog?: { title?: unknown; detail?: unknown } } }>(
+      '/api/agents/:paneId/reject', (req) => write(req, 'reject', async () => {
       const text = textParam(req.body?.text, 8000, { multiline: true });
       const expected = req.headers['x-herdr-agent'];
+      await checkDialog(req.params.paneId, req.body?.dialog);
       const raw = await assertAgentTarget(d.agents, req.params.paneId, expected);
-      await d.herdr.request('agent.send_keys', { target: raw.pane_id, keys: ['esc'] });
+      await dispatch('agent.send_keys', { target: raw.pane_id, keys: ['esc'] });
       try {
         await d.herdr.request(
           'agent.wait',
           { target: raw.pane_id, until: ['idle', 'done'], timeout_ms: REJECT_WAIT_MS },
           { timeoutMs: REJECT_WAIT_MS + 2000 },
         );
-      } catch (e) {
-        if (e instanceof HerdrError || e instanceof HerdrUnavailableError) {
-          audit(req.deviceId, 'reject', raw.pane_id, `(not ready) ${text}`);
-          return reply.code(504).send({ error: 'agent_not_ready' });
-        }
-        throw e;
+        await assertAgentTarget(d.agents, raw.pane_id, expected);
+      } catch {
+        throw new OperationError('agent_reject_partial', 409);
       }
-      await assertAgentTarget(d.agents, raw.pane_id, expected);
-      await d.herdr.request('agent.prompt', { target: raw.pane_id, text });
-      audit(req.deviceId, 'reject', raw.pane_id, text);
-      return { ok: true };
-    });
+      try {
+        await d.herdr.request('agent.prompt', { target: raw.pane_id, text });
+      } catch (e) {
+        if (e instanceof HerdrUnavailableError && e.possiblySent) throw new OperationError('agent_reject_followup_unknown', 504);
+        throw new OperationError('agent_reject_partial', 409);
+      }
+    }));
   };
 }

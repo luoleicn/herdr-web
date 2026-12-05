@@ -65,7 +65,11 @@ A dedicated subdomain, such as `herdr.example.com`, gives herdr-web its own brow
 
 ### Device management
 
-Use `devices` to list paired devices. `revoke <NAME>` removes a device and immediately invalidates its sessions. The audit log is at `~/.local/state/herdr-web/audit.log`.
+Use `devices` to list paired devices. `revoke <NAME>` removes a device and immediately invalidates its sessions. The audit log at `~/.local/state/herdr-web/audit.log` records the action, target, and outcome. It rotates at 1 MiB and retains one previous file.
+
+### Health checks
+
+`/herdr/healthz` checks gateway liveness. `/herdr/readyz` checks whether the workstation can reach a compatible Herdr instance and returns HTTP 503 when unavailable. The gateway caches recent checks for 10 seconds.
 
 ## Development
 

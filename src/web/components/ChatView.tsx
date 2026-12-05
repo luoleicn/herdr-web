@@ -1,8 +1,14 @@
 import { Fragment, type ComponentChildren } from 'preact';
+import { memo } from 'preact/compat';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ChatItem } from '../../shared/types';
 import { renderMarkdown } from '../markdown';
+import { ApiError } from '../api';
 import { ToolRow } from './ToolRow';
+
+const AssistantMessage = memo(({ markdown }: { markdown: string }) => (
+  <div class="ai" dangerouslySetInnerHTML={{ __html: renderMarkdown(markdown) }} />
+));
 
 function timeLabel(ts: number | null): string {
   if (ts === null) return '';
@@ -13,9 +19,18 @@ function timeLabel(ts: number | null): string {
   return `${sameDay ? '今天' : `${d.getMonth() + 1}月${d.getDate()}日`} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-export function ChatView(props: { items: ChatItem[]; before: number | null; footer?: ComponentChildren; onLoadOlder(): Promise<void> }) {
+export function ChatView(props: {
+  items: ChatItem[];
+  before: number | null;
+  footer?: ComponentChildren;
+  trimmed?: boolean;
+  onReload?(): void;
+  onLoadOlder(): Promise<void>;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const pending = useRef(false);
   const anchor = useRef<{ height: number; top: number; before: number } | null>(null);
   const stick = useRef(true);
   const first = useRef(true);
@@ -38,14 +53,20 @@ export function ChatView(props: { items: ChatItem[]; before: number | null; foot
 
   async function loadOlder() {
     const el = box.current;
-    if (!el || props.before === null || loading) return;
+    if (!el || props.before === null || pending.current) return;
+    pending.current = true;
     setLoading(true);
+    setLoadError('');
     anchor.current = { height: el.scrollHeight, top: el.scrollTop, before: props.before };
     try {
       await props.onLoadOlder();
-    } catch {
+    } catch (err) {
       anchor.current = null;
+      setLoadError(err instanceof ApiError && err.code === 'transcript_limit'
+        ? '这段历史超出读取上限，可切换到终端查看'
+        : '加载历史失败，点上方按钮重试');
     } finally {
+      pending.current = false;
       setLoading(false);
     }
   }
@@ -54,13 +75,15 @@ export function ChatView(props: { items: ChatItem[]; before: number | null; foot
     const el = box.current;
     if (!el) return;
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    if (el.scrollTop < 200) void loadOlder();
+    if (el.scrollTop < 200 && !loadError) void loadOlder();
   }
 
   let lastDivider = '';
   return (
     <div class="msgs" ref={box} onScroll={onScroll}>
       {props.before !== null && <button class="div" disabled={loading} onClick={() => void loadOlder()}>{loading ? '加载中…' : '加载更早的内容'}</button>}
+      {loadError && <div class="div" role="alert">{loadError}</div>}
+      {props.trimmed && <button class="div" onClick={props.onReload}>当前仅显示部分对话 · 重新加载最新一页</button>}
       {props.items.map((it) => {
         const label = it.kind === 'user' ? timeLabel(it.ts) : '';
         const divider = label && label !== lastDivider ? label : '';
@@ -69,7 +92,7 @@ export function ChatView(props: { items: ChatItem[]; before: number | null; foot
           <Fragment key={it.id}>
             {divider && <div class="div">{divider}</div>}
             {it.kind === 'user' && <div class="me">{it.text}</div>}
-            {it.kind === 'assistant' && <div class="ai" dangerouslySetInnerHTML={{ __html: renderMarkdown(it.markdown) }} />}
+            {it.kind === 'assistant' && <AssistantMessage markdown={it.markdown} />}
             {it.kind === 'tool' && <ToolRow item={it} />}
           </Fragment>
         );

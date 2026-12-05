@@ -1,11 +1,34 @@
 import { batch, signal } from '@preact/signals';
 import type { ChatCursor, ChatItem, ChatPage } from '../shared/types';
 
+export const MAX_CHAT_ITEMS = 120;
+const MAX_CHAT_CHARS = 512 * 1024;
+
+function itemChars(item: ChatItem) {
+  if (item.kind === 'user') return item.text.length;
+  if (item.kind === 'assistant') return item.markdown.length;
+  return item.input.length + (item.output?.length ?? 0) + item.summary.length;
+}
+
+function bounded(items: ChatItem[], fromStart: boolean): ChatItem[] {
+  const kept: ChatItem[] = [];
+  let chars = 0;
+  for (let i = 0; i < items.length && i < MAX_CHAT_ITEMS; i++) {
+    const item = items[fromStart ? i : items.length - 1 - i]!;
+    chars += itemChars(item);
+    if (kept.length > 0 && chars > MAX_CHAT_CHARS) break;
+    kept.push(item);
+  }
+  return fromStart ? kept : kept.reverse();
+}
+
 export class ChatStore {
   readonly items = signal<ChatItem[]>([]);
   readonly before = signal<number | null>(null);
   readonly end = signal<number | null>(null);
+  readonly trimmed = signal(false);
   private transcriptId: string | null = null;
+  private reviewingHistory = false;
 
   cursor(): ChatCursor | null {
     const after = this.end.peek();
@@ -14,17 +37,24 @@ export class ChatStore {
 
   setInitial(p: ChatPage): void {
     this.transcriptId = p.transcriptId;
+    this.reviewingHistory = false;
     batch(() => {
-      this.items.value = p.items;
-      this.before.value = p.before;
+      const items = bounded(p.items, false);
+      this.items.value = items;
+      this.trimmed.value = items.length < p.items.length;
+      this.before.value = this.trimmed.value ? null : p.before;
       this.end.value = p.end;
     });
   }
 
   prependOlder(p: ChatPage): void {
+    this.reviewingHistory = true;
     const have = new Set(this.items.value.map((i) => i.id));
     batch(() => {
-      this.items.value = [...p.items.filter((i) => !have.has(i.id)), ...this.items.value];
+      const all = [...p.items.filter((i) => !have.has(i.id)), ...this.items.value];
+      const items = bounded(all, true);
+      this.items.value = items;
+      if (items.length < all.length) this.trimmed.value = true;
       this.before.value = p.before;
     });
   }
@@ -44,7 +74,12 @@ export class ChatStore {
             next[at] = it;
           }
         }
-        this.items.value = next;
+        const kept = bounded(next, this.reviewingHistory);
+        this.items.value = kept;
+        if (kept.length < next.length) {
+          this.trimmed.value = true;
+          if (!this.reviewingHistory) this.before.value = null;
+        }
       }
       if (end !== undefined) this.end.value = Math.max(this.end.value ?? 0, end);
     });

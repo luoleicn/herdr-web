@@ -13,7 +13,7 @@ export class HerdrError extends Error {
 }
 
 export class HerdrUnavailableError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly possiblySent = false) {
     super(message);
     this.name = 'HerdrUnavailableError';
   }
@@ -34,7 +34,9 @@ export class HerdrClient {
       const id = randomUUID();
       const sock = createConnection(this.socketPath);
       let buf = '';
+      let bytes = 0;
       let settled = false;
+      let sent = false;
       const finish = (fn: () => void) => {
         if (settled) return;
         settled = true;
@@ -43,12 +45,20 @@ export class HerdrClient {
         fn();
       };
       const timer = setTimeout(
-        () => finish(() => reject(new HerdrUnavailableError(`herdr ${method} timed out`))),
+        () => finish(() => reject(new HerdrUnavailableError(`herdr ${method} timed out`, sent))),
         opts.timeoutMs ?? this.timeoutMs,
       );
       sock.setEncoding('utf8');
-      sock.on('connect', () => sock.write(JSON.stringify({ id, method, params }) + '\n'));
+      sock.on('connect', () => {
+        sent = true;
+        sock.write(JSON.stringify({ id, method, params }) + '\n');
+      });
       sock.on('data', (chunk: string) => {
+        bytes += Buffer.byteLength(chunk);
+        if (bytes > 4 * 1024 * 1024) {
+          finish(() => reject(new HerdrUnavailableError('herdr response exceeded the size limit', sent)));
+          return;
+        }
         buf += chunk;
         const nl = buf.indexOf('\n');
         if (nl < 0) return;
@@ -58,18 +68,20 @@ export class HerdrClient {
           try {
             msg = JSON.parse(line);
           } catch {
-            reject(new HerdrUnavailableError('herdr sent invalid JSON'));
+            reject(new HerdrUnavailableError('herdr sent invalid JSON', sent));
             return;
           }
-          if (msg.error) {
+          if (!msg || typeof msg !== 'object' || (!msg.error && !Object.hasOwn(msg, 'result'))) {
+            reject(new HerdrUnavailableError('herdr sent an incomplete reply', sent));
+          } else if (msg.error) {
             reject(new HerdrError(msg.error.code ?? 'unknown', msg.error.message ?? ''));
           } else {
             resolve(msg.result as T);
           }
         });
       });
-      sock.on('error', (e) => finish(() => reject(new HerdrUnavailableError(`herdr socket: ${e.message}`))));
-      sock.on('close', () => finish(() => reject(new HerdrUnavailableError('herdr closed connection'))));
+      sock.on('error', (e) => finish(() => reject(new HerdrUnavailableError(`herdr socket: ${e.message}`, sent))));
+      sock.on('close', () => finish(() => reject(new HerdrUnavailableError('herdr closed connection', sent))));
     });
   }
 }

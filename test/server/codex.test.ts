@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { parseCodexRecords, isCodexPromptRecord, findCodexRollout, codexToolRefs } from '../../src/server/transcripts/codex.js';
+import { parseCodexRecords, isCodexPromptRecord, findCodexRollout, findCodexNative, codexToolRefs } from '../../src/server/transcripts/codex.js';
 
 const records = readFileSync(resolve(import.meta.dirname, '../fixtures/codex/rollout-basic.jsonl'), 'utf8')
   .trim()
@@ -21,7 +21,7 @@ function dayDir(root: string, t: number): string {
 
 function rollout(dir: string, name: string, meta: object, mtime: number): string {
   const f = join(dir, name);
-  writeFileSync(f, JSON.stringify({ type: 'session_meta', payload: meta }) + '\n');
+  writeFileSync(f, JSON.stringify({ type: 'session_meta', payload: { timestamp: new Date(mtime).toISOString(), ...meta } }) + '\n');
   utimesSync(f, mtime / 1000, mtime / 1000);
   return f;
 }
@@ -68,8 +68,21 @@ describe('codex transcript', () => {
   it('locate unique', async () => {
     const s = sessions();
     await expect(
-      findCodexRollout({ cwd: '/w/p', processStartMs: s.start, codexPanesInCwd: 1, now: s.now }, s.root),
+      findCodexRollout({ cwd: '/w/p', processStartMs: s.now - 2000, codexPanesInCwd: 1, now: s.now }, s.root),
     ).resolves.toEqual({ status: 'found', path: s.a });
+  });
+
+  it('does not choose by recency when two logs match one pane', async () => {
+    const s = sessions();
+    await expect(findCodexRollout({ cwd: '/w/p', processStartMs: s.start, codexPanesInCwd: 1, now: s.now }, s.root))
+      .resolves.toEqual({ status: 'ambiguous' });
+  });
+
+  it('resolves a native session ID even when other sessions share its cwd', async () => {
+    const s = sessions();
+    const id = 'fixture-session';
+    const path = rollout(dayDir(s.root, s.now), `rollout-existing-${id}.jsonl`, { id, cwd: '/w/p', thread_source: 'user' }, s.now);
+    await expect(findCodexNative(id, s.root, s.now)).resolves.toBe(path);
   });
 
   it('locate ambiguous', async () => {

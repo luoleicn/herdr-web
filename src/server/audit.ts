@@ -1,21 +1,35 @@
-import { appendFileSync, chmodSync, mkdirSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export interface AuditEntry {
   deviceId: string | null;
   action: string;
   paneId?: string;
-  detail?: string;
+  outcome?: 'done' | 'partial' | 'unknown';
 }
 
 /** 审计日志：JSONL，每行带 ts；目录 0700、文件 0600。 */
 export class AuditLog {
-  constructor(private readonly file: string) {}
+  private warnedAt = -Infinity;
+
+  constructor(private readonly file: string, private readonly maxBytes = 1024 * 1024) {}
 
   write(e: AuditEntry): void {
-    const dir = dirname(this.file);
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    appendFileSync(this.file, JSON.stringify({ ts: new Date().toISOString(), ...e }) + '\n', { mode: 0o600 });
-    chmodSync(this.file, 0o600);
+    try {
+      mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
+      const line = JSON.stringify({
+        ts: new Date().toISOString(), deviceId: e.deviceId, action: e.action, paneId: e.paneId, outcome: e.outcome,
+      }) + '\n';
+      if ((statSync(this.file, { throwIfNoEntry: false })?.size ?? 0) + Buffer.byteLength(line) > this.maxBytes) {
+        renameSync(this.file, `${this.file}.1`);
+      }
+      appendFileSync(this.file, line, { mode: 0o600 });
+      chmodSync(this.file, 0o600);
+    } catch {
+      if (Date.now() - this.warnedAt >= 60_000) {
+        this.warnedAt = Date.now();
+        console.warn('herdr-web: audit log unavailable');
+      }
+    }
   }
 }

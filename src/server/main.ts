@@ -42,7 +42,10 @@ export function buildDeps(config: Config) {
 
 export async function startServer(config: Config): Promise<FastifyInstance> {
   const deps = buildDeps(config);
-  const app = await buildApp({ config, staticDir: resolveStaticDir(), plugins: [authRoutes(deps), apiRoutes(deps), liveRoutes(deps)] });
+  const app = await buildApp({
+    config, staticDir: resolveStaticDir(), readiness: () => deps.agents.readiness(),
+    plugins: [authRoutes(deps), apiRoutes(deps), liveRoutes(deps)],
+  });
   await app.listen({ host: config.gateway.host, port: config.gateway.port });
   return app;
 }

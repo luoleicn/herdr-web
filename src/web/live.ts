@@ -84,7 +84,6 @@ export function createLive(o: LiveOptions): LiveHandle {
     const s = new WS(o.url);
     ws = s;
     s.onopen = () => {
-      attempt = 0;
       setState('open');
       sendWatch();
       armIdle();
@@ -92,7 +91,9 @@ export function createLive(o: LiveOptions): LiveHandle {
     };
     s.onmessage = (ev: MessageEvent) => {
       try {
-        o.onMessage(JSON.parse(String(ev.data)) as ServerMsg);
+        const message = JSON.parse(String(ev.data)) as ServerMsg;
+        if (message.type === 'agents') attempt = 0;
+        o.onMessage(message);
       } catch {
         // 忽略无法解析的消息
       }

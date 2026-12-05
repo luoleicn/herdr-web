@@ -56,8 +56,15 @@ describe('auth stores', () => {
 
     const code3 = e.issue(T0);
     expect(new EnrollCodes(file).check(code3, T0)).toBe('ok');
-    e.consume();
-    expect(e.check(code3, T0)).toBe('none');
+    const pending = e.verify(code3, T0);
+    if (pending.status !== 'ok') throw new Error('Test code was not valid');
+    const next = new EnrollCodes(file).issue(T0);
+    expect(e.consume(code3, pending.generation, T0)).toBe(false);
+    const nextPending = e.verify(next, T0);
+    if (nextPending.status !== 'ok') throw new Error('Replacement test code was not valid');
+    expect(e.consume(next, nextPending.generation, T0)).toBe(true);
+    expect(e.consume(next, nextPending.generation, T0)).toBe(false);
+    expect(e.check(next, T0)).toBe('none');
   });
 
   it('devices', () => {

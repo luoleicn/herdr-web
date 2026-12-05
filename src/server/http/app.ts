@@ -9,6 +9,7 @@ export interface BuildAppOptions {
   config: Config;
   staticDir: string;
   plugins?: FastifyPluginAsync[];
+  readiness?: () => Promise<boolean>;
 }
 
 export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> {
@@ -18,10 +19,14 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
 
   applySecurity(app, config);
   await app.register(fastifyCookie);
-  await app.register(fastifyWebsocket);
+  await app.register(fastifyWebsocket, { options: { maxPayload: 4096, perMessageDeflate: false } });
 
   app.get(base, async (_req, reply) => reply.code(301).redirect(`${base}/`));
   app.get(`${base}/healthz`, async () => ({ ok: true }));
+  app.get(`${base}/readyz`, async (_req, reply) => {
+    const ok = await opts.readiness?.().catch(() => false) ?? false;
+    return reply.header('cache-control', 'no-store').code(ok ? 200 : 503).send({ ok });
+  });
 
   for (const plugin of opts.plugins ?? []) {
     await app.register(plugin, { prefix: base });

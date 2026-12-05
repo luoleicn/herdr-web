@@ -3,10 +3,10 @@ import type { Config } from '../config.js';
 import type { HerdrClient } from '../herdr/client.js';
 import type { ProcessInfoResult, RawAgent } from '../herdr/types.js';
 import { findClaudeTranscript } from '../transcripts/claude.js';
-import { findCodexRollout } from '../transcripts/codex.js';
-import { resolveClaudeFile } from '../transcripts/file.js';
+import { findCodexNative, findCodexRollout } from '../transcripts/codex.js';
+import { resolveTranscriptFile } from '../transcripts/file.js';
 
-export type TranscriptRef = { format: 'claude'; path: string; root: string } | { format: 'codex'; path: string } | { format: null; reason: string };
+export type TranscriptRef = { format: 'claude' | 'codex'; path: string; root: string } | { format: null; reason: string };
 
 export const REASONS = {
   claudeMissing: '找不到这个 Claude 会话的对话记录',
@@ -16,7 +16,6 @@ export const REASONS = {
 } as const;
 
 const CLK_TCK = 100;
-const WEEK = 7 * 24 * 3600 * 1000;
 
 /** 进程启动时间（毫秒时间戳）：/proc/<pid>/stat 第 22 字段 + /proc/stat 的 btime。 */
 export async function procStartMs(pid: number): Promise<number | null> {
@@ -46,11 +45,18 @@ export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Pro
     const s = agent.agent_session;
     if (!s || typeof s.value !== 'string') return { format: null, reason: REASONS.claudeMissing };
     const root = await realpath(ctx.config.paths.claudeProjects).catch(() => null);
-    const path = root && (s.kind === 'path' ? await resolveClaudeFile(s.value, root) : await findClaudeTranscript(s.value, root));
+    const path = root && (s.kind === 'path' ? await resolveTranscriptFile(s.value, root) : await findClaudeTranscript(s.value, root));
     return root && path ? { format: 'claude', path, root } : { format: null, reason: REASONS.claudeMissing };
   }
 
   if (agent.agent === 'codex') {
+    const root = await realpath(ctx.config.paths.codexSessions).catch(() => null);
+    if (!root) return { format: null, reason: REASONS.codexMissing };
+    const session = agent.agent_session;
+    if (session?.agent === 'codex' && typeof session.value === 'string') {
+      const path = session.kind === 'path' ? await resolveTranscriptFile(session.value, root) : await findCodexNative(session.value, root);
+      return path ? { format: 'codex', path, root } : { format: null, reason: REASONS.codexMissing };
+    }
     const siblings = ctx.all.filter((a) => a.agent === 'codex' && a.cwd === agent.cwd).length;
     let started = ctx.codexStart;
     if (started === undefined) {
@@ -62,11 +68,10 @@ export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Pro
         started = null;
       }
     }
-    const r = await findCodexRollout(
-      { cwd: agent.cwd, processStartMs: started ?? Date.now() - WEEK, codexPanesInCwd: siblings },
-      ctx.config.paths.codexSessions,
-    );
-    if (r.status === 'found') return { format: 'codex', path: r.path };
+    if (siblings > 1) return { format: null, reason: REASONS.codexAmbiguous };
+    if (started === null) return { format: null, reason: REASONS.codexMissing };
+    const r = await findCodexRollout({ cwd: agent.cwd, processStartMs: started, codexPanesInCwd: siblings }, root);
+    if (r.status === 'found') return { format: 'codex', path: r.path, root };
     return { format: null, reason: r.status === 'ambiguous' ? REASONS.codexAmbiguous : REASONS.codexMissing };
   }
 
