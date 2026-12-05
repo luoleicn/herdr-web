@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh"><head><meta charset="utf-8">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,"SF Pro Text","Inter","PingFang SC","Noto Sans CJK SC",sans-serif;background:#e9e9ee;padding:28px 24px;color:#1c1c1e;-webkit-font-smoothing:antialiased}
+h1{font-size:22px;margin-bottom:4px}
+.sub{color:#666;font-size:13.5px;margin-bottom:22px}
+.row{display:flex;gap:28px;justify-content:center;margin-bottom:10px}
+.rowtitle{font-size:16px;font-weight:700;margin:6px 0 14px 4px}
+.rowtitle span{font-weight:400;color:#666;font-size:13px;margin-left:8px}
+
+/* ---------- theme tokens ---------- */
+.light{--bg:#f4f4f7;--card:#fff;--card2:#f0f0f4;--text:#16161a;--muted:#8a8a96;--line:#e6e6ec;--accent:#5b5bd6;--accentFg:#fff;--me:#5b5bd6;--meFg:#fff;--code:#f3f3f7;--codeFg:#3a3a46;--shadow:0 1px 2px rgba(20,20,40,.06),0 4px 14px rgba(20,20,40,.05);--amberBg:#fff7e8;--amber:#e08a00;--green:#1fa463;--blue:#3b82f6;--gray:#a1a1aa;--red:#e5484d;--sheet:#fff}
+.dark{--bg:#0b0b0f;--card:#16161c;--card2:#1d1d25;--text:#ededf2;--muted:#8b8b9a;--line:#24242d;--accent:#8b7cf6;--accentFg:#fff;--me:#2a2640;--meFg:#e9e6ff;--code:#101016;--codeFg:#c9c9d6;--shadow:0 0 0 1px #20202a;--amberBg:#2a2112;--amber:#f5b041;--green:#3ddc97;--blue:#60a5fa;--gray:#5d5d6b;--red:#ff6369;--sheet:#17171e}
+
+.phone{width:320px;height:680px;border-radius:46px;background:#111;padding:9px;box-shadow:0 20px 50px rgba(0,0,0,.22)}
+.screen{width:100%;height:100%;border-radius:38px;overflow:hidden;background:var(--bg);color:var(--text);display:flex;flex-direction:column;position:relative}
+.sb{height:40px;display:flex;align-items:center;justify-content:space-between;padding:0 26px 0 30px;font-size:13px;font-weight:600;flex-shrink:0}
+.sb .isl{width:92px;height:26px;background:#000;border-radius:14px;position:absolute;left:50%;top:9px;transform:translateX(-50%)}
+.sb i{font-style:normal;letter-spacing:1px;font-size:11px}
+
+/* ---------- list ---------- */
+.lh{padding:6px 20px 10px;display:flex;align-items:flex-end;justify-content:space-between}
+.lh h2{font-size:30px;font-weight:750;letter-spacing:-.5px}
+.conn{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;margin-top:3px}
+.conn b{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 22%,transparent)}
+.avatar{width:34px;height:34px;border-radius:50%;background:var(--card);box-shadow:var(--shadow);display:grid;place-items:center;color:var(--muted)}
+.chips{display:flex;gap:7px;padding:4px 20px 14px;overflow:hidden}
+.chip{font-size:12.5px;padding:6px 12px;border-radius:20px;background:var(--card);box-shadow:var(--shadow);white-space:nowrap;color:var(--muted);font-weight:550}
+.chip.on{background:var(--text);color:var(--bg);box-shadow:none}
+.chip em{font-style:normal;opacity:.65;margin-left:4px}
+.ws{font-size:11.5px;font-weight:650;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;padding:6px 22px 8px;display:flex;justify-content:space-between}
+.list{padding:0 14px;display:flex;flex-direction:column;gap:9px}
+.item{background:var(--card);border-radius:18px;padding:12px 13px;display:flex;gap:11px;box-shadow:var(--shadow);position:relative}
+.item.blocked{box-shadow:0 0 0 1.5px var(--amber),var(--shadow)}
+.ic{width:36px;height:36px;border-radius:11px;flex-shrink:0;display:grid;place-items:center;font-size:17px;font-weight:700}
+.ic.claude{background:#f3e6dc;color:#d9773b}.dark .ic.claude{background:#2e211a;color:#f0935a}
+.ic.codex{background:#e7e7ec;color:#222;font-family:Menlo,monospace;font-size:13px}.dark .ic.codex{background:#23232b;color:#ddd}
+.mid{flex:1;min-width:0}
+.t{font-size:14.5px;font-weight:620;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.1px}
+.p{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.p code{font-family:Menlo,monospace;font-size:11.5px;color:var(--text);opacity:.85}
+.right{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex-shrink:0}
+.time{font-size:11px;color:var(--muted)}
+.pill{font-size:11px;font-weight:650;padding:3px 8px;border-radius:10px;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.pill b{width:6px;height:6px;border-radius:50%;background:currentColor}
+.pill.blocked{background:var(--amberBg);color:var(--amber)}
+.pill.working{background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--blue)}
+.pill.done{background:color-mix(in srgb,var(--green) 13%,transparent);color:var(--green)}
+.pill.idle{background:var(--card2);color:var(--muted)}
+.pill.working b{box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 25%,transparent)}
+.unread{position:absolute;left:-3px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:var(--green)}
+
+/* ---------- detail ---------- */
+.dh{display:flex;align-items:center;gap:10px;padding:4px 14px 10px}
+.back{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--card);box-shadow:var(--shadow);flex-shrink:0}
+.dh .mid .t{font-size:15px}
+.dh .mid .p{font-size:11.5px;margin-top:1px}
+.seg{margin:0 14px 6px;background:var(--card2);border-radius:11px;padding:3px;display:flex;font-size:12.5px;font-weight:600}
+.seg span{flex:1;text-align:center;padding:6px;border-radius:9px;color:var(--muted)}
+.seg .on{background:var(--card);color:var(--text);box-shadow:var(--shadow)}
+.msgs{flex:1;overflow:hidden;padding:8px 16px 0;display:flex;flex-direction:column;gap:10px;font-size:14px;line-height:1.55}
+.div{text-align:center;font-size:11px;color:var(--muted)}
+.me{align-self:flex-end;max-width:82%;background:var(--me);color:var(--meFg);padding:9px 13px;border-radius:18px 18px 5px 18px;font-size:14px}
+.tool{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);padding:7px 11px;background:var(--card);border-radius:12px;box-shadow:var(--shadow);align-self:flex-start}
+.tool code{font-family:Menlo,monospace;font-size:11.5px;color:var(--codeFg)}
+.tool .ok{color:var(--green)}
+.ai p{margin-bottom:4px}
+.ai code{font-family:Menlo,monospace;font-size:12px;background:var(--code);color:var(--codeFg);padding:1px 5px;border-radius:5px}
+.ai ul{padding-left:18px}
+.ai li{margin:1px 0}
+.sheet{background:var(--sheet);border-radius:24px 24px 0 0;padding:10px 16px 12px;box-shadow:0 -8px 30px rgba(0,0,0,.12);border-top:1px solid var(--line)}
+.grab{width:36px;height:4px;border-radius:2px;background:var(--line);margin:0 auto 10px}
+.ask-h{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700}
+.ask-h .dotA{width:22px;height:22px;border-radius:7px;background:var(--amberBg);color:var(--amber);display:grid;place-items:center;font-size:13px}
+.ask-s{font-size:12px;color:var(--muted);margin:3px 0 8px 30px}
+.cmd{font-family:Menlo,monospace;font-size:12.5px;background:var(--code);color:var(--codeFg);padding:9px 11px;border-radius:10px;margin-bottom:10px;border:1px solid var(--line)}
+.cmd span{color:var(--muted)}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.btn{border-radius:13px;padding:11px 0;text-align:center;font-size:13.5px;font-weight:650}
+.btn.pri{background:var(--accent);color:var(--accentFg);grid-column:span 2}
+.btn.sec{background:var(--card2);color:var(--text)}
+.btn.dan{background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--red)}
+.comp{display:flex;align-items:center;gap:8px;padding:10px 12px 22px;background:var(--bg)}
+.field{flex:1;background:var(--card);border-radius:22px;padding:10px 14px;font-size:13.5px;color:var(--muted);box-shadow:var(--shadow)}
+.send{width:38px;height:38px;border-radius:50%;background:var(--accent);display:grid;place-items:center;flex-shrink:0}
+.stop{width:38px;height:38px;border-radius:50%;background:var(--card);box-shadow:var(--shadow);display:grid;place-items:center;flex-shrink:0}
+.cap{width:320px;font-size:13px;line-height:1.6;color:#444;margin-top:12px}
+.col{display:flex;flex-direction:column;align-items:center}
+.home{width:110px;height:4px;border-radius:2px;background:var(--text);opacity:.85;position:absolute;bottom:7px;left:50%;transform:translateX(-50%)}
+
+.ic{position:relative}
+.sd{position:absolute;right:-3px;bottom:-3px;width:12px;height:12px;border-radius:50%;border:2.5px solid var(--card)}
+.sd.blocked{background:var(--amber)}.sd.working{background:var(--blue)}.sd.done{background:var(--green)}.sd.idle{background:var(--gray)}
+.tr{display:flex;align-items:baseline;gap:8px}.tr .t{flex:1;min-width:0}
+.st{font-weight:650}.st.blocked{color:var(--amber)}.st.working{color:var(--blue)}.st.done{color:var(--green)}.st.idle{color:var(--muted);font-weight:500}
+.item.unseen .t::after{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);margin-left:6px;vertical-align:middle}
+</style></head>
+<body>
+<h1>方案 C · 两种视觉方向</h1>
+<div class="sub">每个方向两屏：左边是首页（所有 agent 一览），右边是点进去之后的对话页（这里演示的是 agent 停下来等你确认的状态）。</div>
+
+<!-- ================= LIGHT ================= -->
+<div class="rowtitle">方向 1 · 浅色 <span>干净、偏 iOS 原生的感觉，白天户外看得清</span></div>
+<div class="row">
+<div class="col"><div class="phone light"><div class="screen">
+  <div class="sb"><span>9:41</span><div class="isl"></div><i>5G ▮▮</i></div>
+  <div class="lh"><div><h2>Agents</h2><div class="conn"><b></b>my-workstation · 已连接</div></div>
+    <div class="avatar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></div></div>
+  <div class="chips"><span class="chip on">全部<em>5</em></span><span class="chip">等你<em>1</em></span><span class="chip">进行中<em>2</em></span><span class="chip">已完成<em>1</em></span></div>
+  <div class="ws"><span>my-project</span><span>5</span></div>
+  <div class="list">
+    <div class="item blocked"><div class="ic claude">✳<span class="sd blocked"></span></div><div class="mid"><div class="tr"><div class="t">修复登录页布局错位</div><span class="time">刚刚</span></div><div class="p"><span class="st blocked">等你确认</span> · 想运行 <code>rm -rf dist</code></div></div></div>
+    <div class="item"><div class="ic codex">›_<span class="sd working"></span></div><div class="mid"><div class="tr"><div class="t">重构配置加载模块</div><span class="time">4 分钟</span></div><div class="p"><span class="st working">进行中</span> · 读取 src/config.ts…</div></div></div>
+    <div class="item unseen"><div class="ic claude">✳<span class="sd done"></span></div><div class="mid"><div class="tr"><div class="t">升级依赖并跑全量测试</div><span class="time">12 分钟前</span></div><div class="p"><span class="st done">完成</span> · 214 个测试全部通过，详见…</div></div></div>
+    <div class="item"><div class="ic claude">✳<span class="sd idle"></span></div><div class="mid"><div class="tr"><div class="t">补充 API 文档</div><span class="time">1 小时前</span></div><div class="p"><span class="st idle">空闲</span> · 文档已更新，见 docs/api.md</div></div></div>
+    <div class="item"><div class="ic claude">✳<span class="sd working"></span></div><div class="mid"><div class="tr"><div class="t">herdr 手机端网页版</div><span class="time">22 分钟</span></div><div class="p"><span class="st working">进行中</span> · 正在整理需求…</div></div></div>
+  </div>
+  <div class="ws" style="margin-top:12px"><span>infra</span><span>0</span></div>
+  <div style="padding:0 22px;font-size:12px;color:var(--muted)">没有 agent</div>
+  <div class="home"></div>
+</div></div></div>
+
+<div class="col"><div class="phone light"><div class="screen">
+  <div class="sb"><span>9:41</span><div class="isl"></div><i>5G ▮▮</i></div>
+  <div class="dh"><div class="back"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 18l-6-6 6-6"/></svg></div>
+    <div class="mid"><div class="t">修复登录页布局错位</div><div class="p">Claude · my-project</div></div><span class="pill blocked"><b></b>等你确认</span></div>
+  <div class="seg"><span class="on">对话</span><span>终端</span></div>
+  <div class="msgs">
+    <div class="div">今天 13:52</div>
+    <div class="me">把旧的构建产物清掉，重新跑一遍端到端测试</div>
+    <div class="tool"><span>▸</span>读取了 3 个文件 <code>README.md</code> 等</div>
+    <div class="ai"><p>好的。先清理 <code>dist/</code>，再按 README 的步骤跑端到端测试：</p>
+      <ul><li>重新构建前端</li><li>跑 Playwright 测试，约 5 分钟</li></ul></div>
+  </div>
+  <div class="sheet"><div class="grab"></div>
+    <div class="ask-h"><span class="dotA">!</span>需要你确认</div>
+    <div class="ask-s">Claude 想运行一条命令</div>
+    <div class="cmd"><span>$</span> rm -rf dist</div>
+    <div class="btns"><div class="btn pri">允许</div><div class="btn sec">本会话都允许</div><div class="btn dan">拒绝</div></div>
+  </div>
+  <div class="comp" style="padding-top:8px"><div class="field">或者告诉 Claude 换个做法…</div><div class="send"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6"><path d="M12 19V5M5 12l7-7 7 7"/></svg></div></div>
+  <div class="home"></div>
+</div></div></div>
+</div>
+
+<!-- ================= DARK ================= -->
+<div class="rowtitle" style="margin-top:26px">方向 2 · 深色 <span>和终端、herdr 的气质一致，晚上看不刺眼</span></div>
+<div class="row">
+<div class="col"><div class="phone dark"><div class="screen">
+  <div class="sb"><span>9:41</span><div class="isl"></div><i>5G ▮▮</i></div>
+  <div class="lh"><div><h2>Agents</h2><div class="conn"><b></b>my-workstation · 已连接</div></div>
+    <div class="avatar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="9"/></svg></div></div>
+  <div class="chips"><span class="chip on">全部<em>5</em></span><span class="chip">等你<em>1</em></span><span class="chip">进行中<em>2</em></span><span class="chip">已完成<em>1</em></span></div>
+  <div class="ws"><span>my-project</span><span>5</span></div>
+  <div class="list">
+    <div class="item blocked"><div class="ic claude">✳<span class="sd blocked"></span></div><div class="mid"><div class="tr"><div class="t">修复登录页布局错位</div><span class="time">刚刚</span></div><div class="p"><span class="st blocked">等你确认</span> · 想运行 <code>rm -rf dist</code></div></div></div>
+    <div class="item"><div class="ic codex">›_<span class="sd working"></span></div><div class="mid"><div class="tr"><div class="t">重构配置加载模块</div><span class="time">4 分钟</span></div><div class="p"><span class="st working">进行中</span> · 读取 src/config.ts…</div></div></div>
+    <div class="item unseen"><div class="ic claude">✳<span class="sd done"></span></div><div class="mid"><div class="tr"><div class="t">升级依赖并跑全量测试</div><span class="time">12 分钟前</span></div><div class="p"><span class="st done">完成</span> · 214 个测试全部通过，详见…</div></div></div>
+    <div class="item"><div class="ic claude">✳<span class="sd idle"></span></div><div class="mid"><div class="tr"><div class="t">补充 API 文档</div><span class="time">1 小时前</span></div><div class="p"><span class="st idle">空闲</span> · 文档已更新，见 docs/api.md</div></div></div>
+    <div class="item"><div class="ic claude">✳<span class="sd working"></span></div><div class="mid"><div class="tr"><div class="t">herdr 手机端网页版</div><span class="time">22 分钟</span></div><div class="p"><span class="st working">进行中</span> · 正在整理需求…</div></div></div>
+  </div>
+  <div class="ws" style="margin-top:12px"><span>infra</span><span>0</span></div>
+  <div style="padding:0 22px;font-size:12px;color:var(--muted)">没有 agent</div>
+  <div class="home"></div>
+</div></div></div>
+
+<div class="col"><div class="phone dark"><div class="screen">
+  <div class="sb"><span>9:41</span><div class="isl"></div><i>5G ▮▮</i></div>
+  <div class="dh"><div class="back"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 18l-6-6 6-6"/></svg></div>
+    <div class="mid"><div class="t">修复登录页布局错位</div><div class="p">Claude · my-project</div></div><span class="pill blocked"><b></b>等你确认</span></div>
+  <div class="seg"><span class="on">对话</span><span>终端</span></div>
+  <div class="msgs">
+    <div class="div">今天 13:52</div>
+    <div class="me">把旧的构建产物清掉，重新跑一遍端到端测试</div>
+    <div class="tool"><span>▸</span>读取了 3 个文件 <code>README.md</code> 等</div>
+    <div class="ai"><p>好的。先清理 <code>dist/</code>，再按 README 的步骤跑端到端测试：</p>
+      <ul><li>重新构建前端</li><li>跑 Playwright 测试，约 5 分钟</li></ul></div>
+  </div>
+  <div class="sheet"><div class="grab"></div>
+    <div class="ask-h"><span class="dotA">!</span>需要你确认</div>
+    <div class="ask-s">Claude 想运行一条命令</div>
+    <div class="cmd"><span>$</span> rm -rf dist</div>
+    <div class="btns"><div class="btn pri">允许</div><div class="btn sec">本会话都允许</div><div class="btn dan">拒绝</div></div>
+  </div>
+  <div class="comp" style="padding-top:8px;background:var(--sheet)"><div class="field">或者告诉 Claude 换个做法…</div><div class="send"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6"><path d="M12 19V5M5 12l7-7 7 7"/></svg></div></div>
+  <div class="home"></div>
+</div></div></div>
+</div>
+</body></html>
