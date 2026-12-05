@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildTunnelArgs } from '../../src/server/deploy/tunnel.js';
@@ -154,5 +154,55 @@ describe('deploy rendering', () => {
     expect(check('server {\n  server_name www.example.com;\n}')).toBe('');
     expect(check('server {\n  # server_name example.com;\n}')).toBe('');
     expect(check('server {\n  server_name example.com.evil;\n}')).toBe('');
+  });
+
+  const dedicated = () =>
+    renderServerSetup(
+      testConfig((t) => t.replace('[server]', '[server]\nsite_mode = "dedicated"\ntls_listen = "127.0.0.1:8443"')),
+      { tunnelPublicKey: pub, nginxLocations: 'LOCATIONS', offlineHtml: '' },
+    );
+
+  it('dedicated mode renders its own site', () => {
+    const s = dedicated();
+    for (const want of [
+      "SITE_MODE='dedicated'",
+      'listen 127.0.0.1:8443 ssl http2;',
+      'include /etc/nginx/herdr-web/site.conf;',
+      '/var/www/herdr-web/acme',
+      '/etc/cron.d/herdr-web-cert',
+      '--server letsencrypt',
+      'certbot certonly --webroot',
+      'location = / { return 302 /herdr/; }',
+    ]) expect(s, want).toContain(want);
+  });
+
+  it('dedicated script is valid bash', () => {
+    expect(spawnSync('bash', ['-n'], { input: dedicated() }).status).toBe(0);
+  });
+
+  it('dedicated mode restores on failure', () => {
+    const s = dedicated();
+    expect(s).toMatch(/restore_nginx\(\) \{[^}]*cp -p "\$NGINX_BAK" "\$NGINX_CONF"[^}]*rm -f \/etc\/nginx\/herdr-web\/site\.conf/s);
+    expect(s.match(/nginx -t \|\| \{ restore_nginx; exit 1; \}/g)?.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('moves the include from the shared site to the end of the http block', () => {
+    const s = dedicated();
+    const fns = s.slice(s.indexOf('# BEGIN functions'), s.indexOf('# END functions'));
+    const dir = mkdtempSync(join(tmpdir(), 'hw-site-'));
+    const conf = join(dir, 'nginx.conf');
+    writeFileSync(
+      conf,
+      'events {}\nhttp {\n  server {\n    server_name www.example.com;\n        include /etc/nginx/herdr-web/locations.conf;\n    #location /x {\n  }\n}\n',
+    );
+    const r = spawnSync(
+      'bash',
+      ['-c', `set -euo pipefail\nNGINX_CONF='${conf}'\n${fns}\nremove_shared_include\ninsert_site_include\ninsert_site_include`],
+      { encoding: 'utf8' },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    expect(readFileSync(conf, 'utf8')).toBe(
+      'events {}\nhttp {\n  server {\n    server_name www.example.com;\n    #location /x {\n  }\n    include /etc/nginx/herdr-web/site.conf;\n}\n',
+    );
   });
 });

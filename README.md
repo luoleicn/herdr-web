@@ -50,6 +50,15 @@ node dist/server/cli.js status
 node dist/server/cli.js enroll
 ```
 
+### 独立子域名（推荐）
+
+把 herdr-web 放在单独的子域名（例如 `herdr.example.com`）上，它就和同一域名下的其他网页不同源，那些网页出了问题也碰不到它。做法：
+
+1. 让子域名的 DNS 指向服务器（A 记录；如果有 AAAA 记录也要指向这台服务器），并确保服务器的 80 端口由 nginx 提供（用于签发证书）。
+2. 在 `config.toml` 里把 `public_origin` 设成 `https://herdr.example.com`，在 `[server]` 下设 `site_mode = "dedicated"`；如果 443 前面还有别的分流程序，把 `tls_listen` 设成 nginx 实际监听 TLS 的地址。
+3. 运行 `server-setup --apply`。它会生成独立的 nginx 站点，用服务器上的 acme.sh（没有就用 certbot）签发证书，并写入 `/etc/cron.d/herdr-web-cert`，每天检查一次、快到期时自动续期。已有站点和证书不受影响。
+4. 重启网关后，用 `enroll` 在新地址上重新绑定手机（passkey 绑定的是域名），再用 `revoke` 吊销旧设备。
+
 设备管理：`devices` 列出已绑定设备，`revoke <名称>` 吊销设备并让它的会话立即失效。审计日志在 `~/.local/state/herdr-web/audit.log`。
 
 开发：`npm test`、`npm run typecheck`；提交前钩子会运行 `scripts/check-leaks.sh`（运行一次 `bash scripts/install-hooks.sh` 启用，敏感词清单放在不进仓库的 `private/leak-patterns.txt`）。

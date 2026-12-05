@@ -10,6 +10,12 @@ RP_ID='{{RP_ID}}'
 NGINX_CONF='{{NGINX_CONF}}'
 SSHD_CONF=/etc/ssh/sshd_config
 INCLUDE_LINE='include /etc/nginx/herdr-web/locations.conf;'
+SITE_MODE='{{SITE_MODE}}'
+TLS_LISTEN='{{TLS_LISTEN}}'
+SITE_CONF=/etc/nginx/herdr-web/site.conf
+TLS_DIR=/etc/nginx/herdr-web/tls
+ACME_ROOT=/var/www/herdr-web/acme
+CRON_FILE=/etc/cron.d/herdr-web-cert
 # 备份放在配置目录之外：放在 sites-enabled/ 等目录里会被 include 通配符当成配置加载
 BACKUP_DIR=/var/backups/herdr-web
 install -d -m 700 "$BACKUP_DIR"
@@ -18,6 +24,49 @@ backup() {
   cp -p "$1" "$BACKUP_DIR/$(basename "$1").$TS"
   echo "$BACKUP_DIR/$(basename "$1").$TS"
 }
+
+# BEGIN functions
+# 删除 shared 模式插进已有站点的 include 行。
+remove_shared_include() {
+  sed -i '\#^[[:space:]]*include /etc/nginx/herdr-web/locations\.conf;[[:space:]]*$#d' "$NGINX_CONF"
+}
+
+# 在 http 块的结尾（闭合的 } 之前）插入独立站点的 include。放在末尾是为了不抢占已有站点的默认 server 位置。
+insert_site_include() {
+  local inc='include /etc/nginx/herdr-web/site.conf;'
+  if grep -qF "$inc" "$NGINX_CONF"; then return 0; fi
+  local count tmp
+  count=$(grep -c -E '^[[:space:]]*http[[:space:]]*\{' "$NGINX_CONF" || true)
+  if [ "$count" != 1 ]; then
+    echo "在 $NGINX_CONF 中找到 $count 个 'http {' 行；请手动在 http 块末尾加入 '$inc'" >&2
+    return 1
+  fi
+  tmp=$(mktemp)
+  # mawk 1.3.3 不支持 [[:space:]]，这里用 [ \t]；注释里的花括号不计入层级
+  if ! awk -v inc="    $inc" '
+    {
+      l = $0; sub(/#.*/, "", l)
+      if (state == 0 && l ~ /^[ \t]*http[ \t]*\{/) { state = 1; depth = 0 }
+      if (state == 1) {
+        o = gsub(/\{/, "", l); c = gsub(/\}/, "", l)
+        if (depth + o - c == 0) {
+          if ($0 ~ /^[ \t]*\}[ \t]*$/) { print inc; done = 1 }
+          state = 2
+        }
+        depth += o - c
+      }
+      print
+    }
+    END { exit(done ? 0 : 1) }
+  ' "$NGINX_CONF" > "$tmp"; then
+    rm -f "$tmp"
+    echo "没能定位 $NGINX_CONF 里 http 块的结尾（要求它单独占一行 '}'）；请手动加入 '$inc'" >&2
+    return 1
+  fi
+  cat "$tmp" > "$NGINX_CONF"
+  rm -f "$tmp"
+}
+# END functions
 
 # 旧版本脚本把备份放在配置文件旁边，挪走
 for f in "$SSHD_CONF".herdr-web.bak.* "$NGINX_CONF".herdr-web.bak.*; do
@@ -97,31 +146,123 @@ cat > /var/www/herdr-web/offline.html <<'HERDR_WEB_OFFLINE'
 {{OFFLINE_HTML}}
 HERDR_WEB_OFFLINE
 chmod 644 /etc/nginx/herdr-web/locations.conf /var/www/herdr-web/offline.html
-NGINX_BAK=$(backup "$NGINX_CONF")
-if ! grep -qF "$INCLUDE_LINE" "$NGINX_CONF"; then
-  RP_RE=${RP_ID//./\\.}
-  LINES=$(grep -n -E "^[[:space:]]*server_name([[:space:]]+[^[:space:];#]+)*[[:space:]]+${RP_RE}([[:space:];]|$)" "$NGINX_CONF" | cut -d: -f1 || true)
-  COUNT=$(printf '%s\n' "$LINES" | grep -c . || true)
-  if [ "$COUNT" != 1 ]; then
-    echo "在 $NGINX_CONF 中找到 $COUNT 行包含 $RP_ID 的 server_name；请手动把 '$INCLUDE_LINE' 加进它的 HTTPS server 块" >&2
+if [ "$SITE_MODE" = dedicated ]; then
+  install -d -m 755 "$ACME_ROOT"
+  install -d -m 700 "$TLS_DIR"
+  NGINX_BAK=$(backup "$NGINX_CONF")
+  SITE_BAK=""
+  if [ -f "$SITE_CONF" ]; then SITE_BAK=$(backup "$SITE_CONF"); fi
+  restore_nginx() {
+    cp -p "$NGINX_BAK" "$NGINX_CONF"
+    rm -f /etc/nginx/herdr-web/site.conf
+    if [ -n "$SITE_BAK" ]; then cp -p "$SITE_BAK" "$SITE_CONF"; fi
+    if nginx -t >/dev/null 2>&1; then systemctl reload nginx; fi
+    echo "已恢复 $NGINX_CONF" >&2
+  }
+  write_site() {
+    {
+      cat <<'HERDR_WEB_SITE_HTTP'
+{{SITE_HTTP}}
+HERDR_WEB_SITE_HTTP
+      if [ "$1" = yes ]; then
+        cat <<'HERDR_WEB_SITE_TLS'
+{{SITE_TLS}}
+HERDR_WEB_SITE_TLS
+      fi
+    } > "$SITE_CONF"
+    chmod 644 "$SITE_CONF"
+  }
+
+  # 阶段一：先只开 80 端口（证书验证用），证书已有时一并写 TLS 部分
+  remove_shared_include
+  insert_site_include || { restore_nginx; exit 1; }
+  if [ -s "$TLS_DIR/fullchain.pem" ] && [ -s "$TLS_DIR/key.pem" ]; then HAVE_CERT=yes; else HAVE_CERT=no; fi
+  write_site "$HAVE_CERT"
+  nginx -t || { restore_nginx; exit 1; }
+  systemctl reload nginx
+
+  # 签发证书（webroot 验证），并写只续这一张证书的 cron 任务
+  ACME_SH=""
+  for a in /root/.acme.sh/acme.sh "$HOME/.acme.sh/acme.sh" "$(command -v acme.sh || true)"; do
+    if [ -n "$a" ] && [ -x "$a" ]; then ACME_SH=$a; break; fi
+  done
+  if [ -n "$ACME_SH" ]; then
+    ACME_HOME=$(dirname "$ACME_SH")
+    if [ "$HAVE_CERT" = no ]; then
+      "$ACME_SH" --home "$ACME_HOME" --issue -d "$RP_ID" -w "$ACME_ROOT" --server letsencrypt --keylength ec-256 \
+        || [ $? -eq 2 ] || { echo "签发证书失败" >&2; restore_nginx; exit 1; }
+      "$ACME_SH" --home "$ACME_HOME" --install-cert -d "$RP_ID" --ecc \
+        --key-file "$TLS_DIR/key.pem" --fullchain-file "$TLS_DIR/fullchain.pem" \
+        --reloadcmd "systemctl reload nginx" || { echo "安装证书失败" >&2; restore_nginx; exit 1; }
+    fi
+    RENEW_CMD="\"$ACME_SH\" --home \"$ACME_HOME\" --renew -d $RP_ID --ecc"
+  elif command -v certbot >/dev/null 2>&1; then
+    if [ "$HAVE_CERT" = no ]; then
+      certbot certonly --webroot -w "$ACME_ROOT" -d "$RP_ID" --non-interactive --agree-tos \
+        --register-unsafely-without-email --server https://acme-v02.api.letsencrypt.org/directory \
+        --deploy-hook "systemctl reload nginx" || { echo "签发证书失败" >&2; restore_nginx; exit 1; }
+      ln -sf "/etc/letsencrypt/live/$RP_ID/fullchain.pem" "$TLS_DIR/fullchain.pem"
+      ln -sf "/etc/letsencrypt/live/$RP_ID/privkey.pem" "$TLS_DIR/key.pem"
+    fi
+    RENEW_CMD="$(command -v certbot) renew --cert-name $RP_ID --quiet"
+  else
+    echo "需要 acme.sh 或 certbot 来签发证书" >&2
+    restore_nginx
     exit 1
   fi
-  TMP=$(mktemp)
-  awk -v n="$LINES" -v inc="        $INCLUDE_LINE" '{ print } NR == n { print inc }' "$NGINX_CONF" > "$TMP"
-  cat "$TMP" > "$NGINX_CONF"
-  rm -f "$TMP"
+  cat > "$CRON_FILE" <<HERDR_WEB_CRON
+# herdr-web：每天检查一次 $RP_ID 的证书，快到期时自动续期并重载 nginx
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+41 3 * * * root $RENEW_CMD > /dev/null 2>&1
+HERDR_WEB_CRON
+  chmod 644 "$CRON_FILE"
+
+  # 阶段二：写完整站点
+  write_site yes
+  nginx -t || { restore_nginx; exit 1; }
+  systemctl reload nginx
+else
+  NGINX_BAK=$(backup "$NGINX_CONF")
+  if ! grep -qF "$INCLUDE_LINE" "$NGINX_CONF"; then
+    RP_RE=${RP_ID//./\\.}
+    LINES=$(grep -n -E "^[[:space:]]*server_name([[:space:]]+[^[:space:];#]+)*[[:space:]]+${RP_RE}([[:space:];]|$)" "$NGINX_CONF" | cut -d: -f1 || true)
+    COUNT=$(printf '%s\n' "$LINES" | grep -c . || true)
+    if [ "$COUNT" != 1 ]; then
+      echo "在 $NGINX_CONF 中找到 $COUNT 行包含 $RP_ID 的 server_name；请手动把 '$INCLUDE_LINE' 加进它的 HTTPS server 块" >&2
+      exit 1
+    fi
+    TMP=$(mktemp)
+    awk -v n="$LINES" -v inc="        $INCLUDE_LINE" '{ print } NR == n { print inc }' "$NGINX_CONF" > "$TMP"
+    cat "$TMP" > "$NGINX_CONF"
+    rm -f "$TMP"
+  fi
+  if ! nginx -t; then
+    cp -p "$NGINX_BAK" "$NGINX_CONF"
+    echo "nginx -t 失败，已恢复 $NGINX_CONF" >&2
+    exit 1
+  fi
+  systemctl reload nginx
 fi
-if ! nginx -t; then
-  cp -p "$NGINX_BAK" "$NGINX_CONF"
-  echo "nginx -t 失败，已恢复 $NGINX_CONF" >&2
-  exit 1
-fi
-systemctl reload nginx
 
 echo "== 4/4 自检"
 CODE=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $RP_ID" http://127.0.0.1/herdr/ || true)
 if [ "$CODE" != 301 ]; then
   echo "明文 HTTP 访问 /herdr/ 应返回 301，实际为 $CODE" >&2
   exit 1
+fi
+if [ "$SITE_MODE" = dedicated ]; then
+  case "$TLS_LISTEN" in
+    *:*) TLS_HOST=${TLS_LISTEN%:*}; TLS_PORT=${TLS_LISTEN##*:} ;;
+    *) TLS_HOST=127.0.0.1; TLS_PORT=$TLS_LISTEN ;;
+  esac
+  CODE=$(curl -s -o /dev/null -w '%{http_code}' --resolve "$RP_ID:$TLS_PORT:$TLS_HOST" "https://$RP_ID:$TLS_PORT/herdr/healthz" || true)
+  case "$CODE" in
+    200|503) ;;
+    *)
+      echo "经 https 访问 /herdr/healthz 失败（$CODE）：证书或站点配置有问题" >&2
+      exit 1
+      ;;
+  esac
 fi
 echo "herdr-web 服务器配置完成（备份在 $BACKUP_DIR）"

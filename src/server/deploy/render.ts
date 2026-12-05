@@ -73,6 +73,10 @@ export function renderServerSetup(
     TUNNEL_PUBKEY: key,
     NGINX_LOCATIONS: p.nginxLocations.trimEnd(),
     OFFLINE_HTML: p.offlineHtml.trimEnd(),
+    SITE_MODE: c.server.siteMode,
+    TLS_LISTEN: c.server.tlsListen,
+    SITE_HTTP: fill(template('nginx-site-http.conf.tmpl'), { RP_ID: c.rpId }).trimEnd(),
+    SITE_TLS: fill(template('nginx-site-tls.conf.tmpl'), { RP_ID: c.rpId, TLS_LISTEN: c.server.tlsListen }).trimEnd(),
   });
 }
 
