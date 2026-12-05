@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyPluginAsync } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
+import fastifyCookie from '@fastify/cookie';
 import type { Config } from '../config.js';
 import { applySecurity } from './security.js';
 
@@ -16,6 +17,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
   const app = Fastify({ logger: false, trustProxy: false, bodyLimit: 64 * 1024 });
 
   applySecurity(app, config);
+  await app.register(fastifyCookie);
   await app.register(fastifyWebsocket);
 
   app.get(base, async (_req, reply) => reply.code(301).redirect(`${base}/`));

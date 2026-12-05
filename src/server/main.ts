@@ -1,8 +1,15 @@
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { Config } from './config.js';
 import { buildApp } from './http/app.js';
+import { authRoutes } from './http/auth-routes.js';
+import { AuditLog } from './audit.js';
+import { DeviceStore } from './auth/devices.js';
+import { EnrollCodes } from './auth/enroll.js';
+import { TokenBucket } from './auth/ratelimit.js';
+import { SessionStore } from './auth/sessions.js';
+import { simpleWebAuthnVerifier } from './auth/webauthn.js';
 
 const root = resolve(import.meta.dirname, '../..');
 
@@ -11,8 +18,22 @@ export function resolveStaticDir(): string {
   return existsSync(resolve(web, 'index.html')) ? web : resolve(root, 'static-check');
 }
 
+export function buildDeps(config: Config) {
+  const data = config.paths.dataDir;
+  return {
+    config,
+    devices: new DeviceStore(join(data, 'devices.json')),
+    sessions: new SessionStore(join(data, 'sessions.json')),
+    enroll: new EnrollCodes(join(data, 'enroll.json')),
+    limiter: new TokenBucket({ capacity: 10, refillPerMs: 10 / 60_000 }),
+    audit: new AuditLog(join(config.paths.stateDir, 'audit.log')),
+    verifier: simpleWebAuthnVerifier(),
+  };
+}
+
 export async function startServer(config: Config): Promise<FastifyInstance> {
-  const app = await buildApp({ config, staticDir: resolveStaticDir() });
+  const deps = buildDeps(config);
+  const app = await buildApp({ config, staticDir: resolveStaticDir(), plugins: [authRoutes(deps)] });
   await app.listen({ host: config.gateway.host, port: config.gateway.port });
   return app;
 }

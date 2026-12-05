@@ -1,0 +1,146 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import { buildApp } from '../../src/server/http/app.js';
+import { authRoutes } from '../../src/server/http/auth-routes.js';
+import { testConfig } from '../helpers/config.js';
+import { authDeps, staticDir, loginCookie, ORIGIN } from '../helpers/auth.js';
+
+let app: FastifyInstance | null = null;
+afterEach(async () => {
+  await app?.close();
+  app = null;
+});
+
+async function setup() {
+  const config = testConfig();
+  const deps = authDeps(config);
+  app = await buildApp({ config, staticDir: staticDir(), plugins: [authRoutes(deps)] });
+  return { app, deps, config };
+}
+
+function cookieAttrs(header: string | string[] | undefined): { value: string; attrs: string[] } {
+  const raw = Array.isArray(header) ? header[0]! : header!;
+  const [first, ...rest] = raw.split('; ');
+  return { value: first!, attrs: rest.sort() };
+}
+
+const post = (url: string, payload: object, headers: Record<string, string> = ORIGIN) => ({
+  method: 'POST' as const,
+  url,
+  payload,
+  headers,
+});
+
+function auditActions(stateDir: string): string[] {
+  try {
+    return readFileSync(join(stateDir, 'audit.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l).action);
+  } catch {
+    return [];
+  }
+}
+
+describe('auth routes', () => {
+  it('enroll flow sets cookie', async () => {
+    const { app, deps, config } = await setup();
+    const code = deps.enroll.issue(Date.now());
+    const r1 = await app.inject(post('/herdr/api/auth/enroll/options', { code, deviceName: '我的手机' }));
+    expect(r1.statusCode).toBe(200);
+    expect(r1.json()).toEqual({ options: { challenge: 'reg-chal' } });
+    const r2 = await app.inject(post('/herdr/api/auth/enroll/verify', { code, response: { ok: true } }));
+    expect(r2.statusCode).toBe(200);
+    const c = cookieAttrs(r2.headers['set-cookie']);
+    expect(c.value).toMatch(/^hw_session=[A-Za-z0-9_-]{43}$/);
+    expect(c.attrs).toEqual(['HttpOnly', 'Max-Age=2592000', 'Path=/herdr', 'SameSite=Strict', 'Secure']);
+    expect(deps.devices.list()).toHaveLength(1);
+    expect(deps.devices.list()[0]!.name).toBe('我的手机');
+    expect(deps.enroll.check(code, Date.now())).toBe('none');
+    expect(auditActions(config.paths.stateDir)).toContain('enroll');
+  });
+
+  it('enroll wrong code', async () => {
+    const { app, deps } = await setup();
+    deps.enroll.issue(Date.now());
+    for (let i = 0; i < 5; i++) {
+      const r = await app.inject(post('/herdr/api/auth/enroll/options', { code: '0000-0000', deviceName: 'x' }));
+      expect(r.json()).toEqual({ error: 'bad_code' });
+    }
+    const r = await app.inject(post('/herdr/api/auth/enroll/options', { code: '0000-0000', deviceName: 'x' }));
+    expect(r.statusCode).toBe(400);
+    expect(r.json()).toEqual({ error: 'code_locked' });
+  });
+
+  it('bad origin', async () => {
+    const { app } = await setup();
+    const r = await app.inject(
+      post('/herdr/api/auth/login/options', {}, { origin: 'https://evil.test', host: 'example.com' }),
+    );
+    expect(r.statusCode).toBe(403);
+    expect(r.json()).toEqual({ error: 'bad_origin' });
+    const r2 = await app.inject(post('/herdr/api/auth/login/options', {}, { host: 'example.com' }));
+    expect(r2.statusCode).toBe(403);
+  });
+
+  it('login flow', async () => {
+    const { app, deps, config } = await setup();
+    deps.devices.add({ id: 'cred-1', name: '我的手机', publicKey: 'pk', counter: 0, createdAt: 1 });
+    const r1 = await app.inject(post('/herdr/api/auth/login/options', {}));
+    const { challengeId, options } = r1.json();
+    expect(options).toEqual({ challenge: 'auth-chal' });
+    const r2 = await app.inject(
+      post('/herdr/api/auth/login/verify', { challengeId, response: { id: 'cred-1', ok: true } }),
+    );
+    expect(r2.statusCode).toBe(200);
+    expect(cookieAttrs(r2.headers['set-cookie']).value).toMatch(/^hw_session=/);
+    expect(deps.devices.get('cred-1')!.counter).toBe(9);
+    expect(auditActions(config.paths.stateDir)).toContain('login');
+  });
+
+  it('login failures', async () => {
+    const { app, deps } = await setup();
+    deps.devices.add({ id: 'cred-1', name: '我的手机', publicKey: 'pk', counter: 0, createdAt: 1 });
+    const bad = await app.inject(post('/herdr/api/auth/login/verify', { challengeId: 'nope', response: { id: 'cred-1', ok: true } }));
+    expect(bad.json()).toEqual({ error: 'bad_challenge' });
+    const { challengeId } = (await app.inject(post('/herdr/api/auth/login/options', {}))).json();
+    const unknown = await app.inject(post('/herdr/api/auth/login/verify', { challengeId, response: { id: 'x', ok: true } }));
+    expect(unknown.json()).toEqual({ error: 'unknown_device' });
+    const { challengeId: c2 } = (await app.inject(post('/herdr/api/auth/login/options', {}))).json();
+    const failed = await app.inject(post('/herdr/api/auth/login/verify', { challengeId: c2, response: { id: 'cred-1', ok: false } }));
+    expect(failed.json()).toEqual({ error: 'verify_failed' });
+  });
+
+  it('rate limited', async () => {
+    const { app } = await setup();
+    const codes: number[] = [];
+    for (let i = 0; i < 11; i++) codes.push((await app.inject(post('/herdr/api/auth/login/options', {}))).statusCode);
+    expect(codes.slice(0, 10).every((c) => c === 200)).toBe(true);
+    expect(codes[10]).toBe(429);
+  });
+
+  it('me', async () => {
+    const { app, deps } = await setup();
+    const anon = await app.inject({ url: '/herdr/api/me', headers: { host: 'example.com' } });
+    expect(anon.json()).toEqual({ authenticated: false, displayName: 'my-workstation' });
+    const cookie = loginCookie(deps);
+    const me = await app.inject({ url: '/herdr/api/me', headers: { host: 'example.com', cookie } });
+    expect(me.json()).toEqual({ authenticated: true, deviceName: '我的手机', displayName: 'my-workstation' });
+  });
+
+  it('revoked device is logged out', async () => {
+    const { app, deps } = await setup();
+    const cookie = loginCookie(deps);
+    deps.devices.remove('我的手机');
+    const me = await app.inject({ url: '/herdr/api/me', headers: { host: 'example.com', cookie } });
+    expect(me.json().authenticated).toBe(false);
+  });
+
+  it('logout', async () => {
+    const { app, deps } = await setup();
+    const cookie = loginCookie(deps);
+    const r = await app.inject({ method: 'POST', url: '/herdr/api/auth/logout', payload: {}, headers: { ...ORIGIN, cookie } });
+    expect(r.json()).toEqual({ ok: true });
+    const me = await app.inject({ url: '/herdr/api/me', headers: { host: 'example.com', cookie } });
+    expect(me.json().authenticated).toBe(false);
+  });
+});
