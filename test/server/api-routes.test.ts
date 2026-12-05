@@ -1,0 +1,205 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import { buildApp } from '../../src/server/http/app.js';
+import { apiRoutes } from '../../src/server/http/api-routes.js';
+import { AgentService } from '../../src/server/agents/service.js';
+import { SeenStore } from '../../src/server/agents/seen.js';
+import { HerdrClient } from '../../src/server/herdr/client.js';
+import type { RawAgent } from '../../src/server/herdr/types.js';
+import { startFakeHerdr, type FakeHerdr } from '../helpers/fakeHerdr.js';
+import { testConfig } from '../helpers/config.js';
+import { authDeps, loginCookie, staticDir, ORIGIN } from '../helpers/auth.js';
+import { prompt, reply } from '../helpers/claudeGen.js';
+
+let app: FastifyInstance | null = null;
+let fake: FakeHerdr | null = null;
+afterEach(async () => {
+  await app?.close();
+  await fake?.close();
+  app = null;
+  fake = null;
+});
+
+const claudeScreen = readFileSync(resolve(import.meta.dirname, '../fixtures/screens/claude-bash.txt'), 'utf8');
+
+function agent(p: Partial<RawAgent> & { pane_id: string }): RawAgent {
+  return {
+    workspace_id: 'w1', tab_id: 'w1:t1', agent: 'claude', agent_status: 'idle', cwd: '/repo/p',
+    revision: 1, state_change_seq: 1, ...p,
+  };
+}
+
+async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unknown> = {}) {
+  const config = testConfig();
+  const projects = mkdtempSync(join(tmpdir(), 'hw-proj-'));
+  mkdirSync(join(projects, '-repo-p'));
+  writeFileSync(join(projects, '-repo-p', 'sess-1.jsonl'), [prompt('你好'), reply('你好！')].join('\n') + '\n');
+  config.paths.claudeProjects = projects;
+  config.paths.codexSessions = mkdtempSync(join(tmpdir(), 'hw-codex-'));
+  const state = { agents };
+  fake = await startFakeHerdr({
+    'session.snapshot': () => ({ type: 'session_snapshot', snapshot: { version: '0.9.5', protocol: 22 } }),
+    'workspace.list': () => ({ type: 'workspace_list', workspaces: [{ workspace_id: 'w1', number: 1, label: 'p' }] }),
+    'agent.list': () => ({ type: 'agent_list', agents: state.agents }),
+    'pane.read': (p: { source: string }) => ({
+      type: 'pane_read',
+      read: { text: p.source === 'visible' ? claudeScreen : '\u001b[31mred\u001b[0m', revision: 7, truncated: false },
+    }),
+    'pane.process_info': () => ({ process_info: { foreground_processes: [] } }),
+    'agent.prompt': () => ({ type: 'agent_prompt' }),
+    'agent.send_keys': () => ({ type: 'agent_send_keys' }),
+    'pane.send_text': () => ({ type: 'pane_send_text' }),
+    'agent.wait': () => ({ type: 'agent_wait', agent_status: 'idle' }),
+    ...extra,
+  });
+  const herdr = new HerdrClient({ socketPath: fake.socketPath, timeoutMs: 1000 });
+  const auth = authDeps(config);
+  const agentsSvc = new AgentService({ herdr, config, seen: new SeenStore(join(config.paths.dataDir, 'seen.json')) });
+  app = await buildApp({
+    config,
+    staticDir: staticDir(),
+    plugins: [apiRoutes({ agents: agentsSvc, herdr, audit: auth.audit, config, sessions: auth.sessions, devices: auth.devices })],
+  });
+  const cookie = loginCookie(auth);
+  return { app, state, cookie, config };
+}
+
+const W = (cookie: string) => ({ ...ORIGIN, cookie });
+const P = '/herdr/api/agents/w1%3Ap1';
+const audit = (stateDir: string) =>
+  readFileSync(join(stateDir, 'audit.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+const sent = (method: string) => fake!.calls.filter((c) => c.method === method);
+
+describe('agent api', () => {
+  it('requires session', async () => {
+    const { app } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const r = await app.inject({ url: '/herdr/api/agents', headers: { host: 'example.com' } });
+    expect(r.statusCode).toBe(401);
+    expect(r.headers['cache-control']).toBe('no-store');
+  });
+
+  it('requires origin on writes', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: 'x' }, headers: { host: 'example.com', cookie } });
+    expect(r.statusCode).toBe(403);
+  });
+
+  it('lists agents', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind: 'id', value: 'sess-1' } })]);
+    const r = await app.inject({ url: '/herdr/api/agents', headers: W(cookie) });
+    expect(r.json().herdr).toBe('ok');
+    expect(r.json().groups[0].agents[0]).toMatchObject({ paneId: 'w1:p1', chatMode: 'chat', preview: '你好！' });
+  });
+
+  it('prompt sends agent.prompt', async () => {
+    const { app, cookie, config } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '继续' }, headers: W(cookie) });
+    expect(r.json()).toEqual({ ok: true });
+    expect(sent('agent.prompt')[0]!.params).toEqual({ target: 'w1:p1', text: '继续' });
+    expect(audit(config.paths.stateDir).at(-1)).toMatchObject({ action: 'prompt', paneId: 'w1:p1', detail: '继续' });
+  });
+
+  it('rejects non-agent pane', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const r = await app.inject({ method: 'POST', url: '/herdr/api/agents/w1%3Ap9/text', payload: { text: 'ls' }, headers: W(cookie) });
+    expect(r.statusCode).toBe(409);
+    expect(r.json()).toEqual({ error: 'not_agent_pane' });
+    expect(sent('pane.send_text')).toHaveLength(0);
+  });
+
+  it('re-checks occupancy at write time', async () => {
+    const { app, cookie, state } = await setup([agent({ pane_id: 'w1:p1' })]);
+    expect((await app.inject({ url: '/herdr/api/agents', headers: W(cookie) })).statusCode).toBe(200);
+    state.agents = [];
+    const r = await app.inject({ method: 'POST', url: `${P}/text`, payload: { text: 'rm -rf /' }, headers: W(cookie) });
+    expect(r.statusCode).toBe(409);
+    expect(sent('pane.send_text')).toHaveLength(0);
+  });
+
+  it('bad key', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const bad = await app.inject({ method: 'POST', url: `${P}/keys`, payload: { keys: ['F12'] }, headers: W(cookie) });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toEqual({ error: 'bad_key' });
+    const ok = await app.inject({ method: 'POST', url: `${P}/keys`, payload: { keys: ['ShiftTab', '1'] }, headers: W(cookie) });
+    expect(ok.json()).toEqual({ ok: true });
+    expect(sent('agent.send_keys')[0]!.params).toEqual({ target: 'w1:p1', keys: ['shift+tab', '1'] });
+  });
+
+  it('blocked prompt', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1' })], {
+      'agent.prompt': () => ({ error: { code: 'agent_blocked', message: 'blocked' } }),
+    });
+    const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: 'x' }, headers: W(cookie) });
+    expect(r.statusCode).toBe(409);
+    expect(r.json()).toEqual({ error: 'agent_blocked' });
+  });
+
+  it('reject sequence', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })]);
+    const r = await app.inject({ method: 'POST', url: `${P}/reject`, payload: { text: '换成 git clean' }, headers: W(cookie) });
+    expect(r.json()).toEqual({ ok: true });
+    const seq = fake!.calls.map((c) => c.method).filter((m) => m.startsWith('agent.') && m !== 'agent.list');
+    expect(seq).toEqual(['agent.send_keys', 'agent.wait', 'agent.prompt']);
+    expect(sent('agent.send_keys')[0]!.params.keys).toEqual(['esc']);
+    expect(sent('agent.wait')[0]!.params).toEqual({ target: 'w1:p1', until: ['idle', 'done'], timeout_ms: 10000 });
+  });
+
+  it('reject timeout', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], {
+      'agent.wait': () => ({ error: { code: 'timeout', message: 'timed out' } }),
+    });
+    const r = await app.inject({ method: 'POST', url: `${P}/reject`, payload: { text: 'x' }, headers: W(cookie) });
+    expect(r.statusCode).toBe(504);
+    expect(r.json()).toEqual({ error: 'agent_not_ready' });
+    expect(sent('agent.prompt')).toHaveLength(0);
+  });
+
+  it('chat page and terminal-only', async () => {
+    const { app, cookie } = await setup([
+      agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind: 'id', value: 'sess-1' } }),
+      agent({ pane_id: 'w1:p2', agent: 'codex' }),
+      agent({ pane_id: 'w1:p3', agent: 'codex' }),
+    ]);
+    const chat = await app.inject({ url: `${P}/chat`, headers: W(cookie) });
+    expect(chat.json()).toMatchObject({ mode: 'chat', before: null });
+    expect(chat.json().items.map((i: { kind: string }) => i.kind)).toEqual(['user', 'assistant']);
+    const term = await app.inject({ url: '/herdr/api/agents/w1%3Ap2/chat', headers: W(cookie) });
+    expect(term.json()).toEqual({ mode: 'terminal', reason: '同一目录下有多个 Codex，无法确定对话记录' });
+    const bad = await app.inject({ url: `${P}/chat?before=abc`, headers: W(cookie) });
+    expect(bad.statusCode).toBe(400);
+  });
+
+  it('screen with dialog', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })]);
+    const r = await app.inject({ url: `${P}/screen`, headers: W(cookie) });
+    expect(r.json()).toMatchObject({ paneId: 'w1:p1', revision: 7, text: '\u001b[31mred\u001b[0m' });
+    expect(r.json().dialog.options).toHaveLength(3);
+    const read = sent('pane.read').find((c) => c.params.source === 'recent_unwrapped')!;
+    expect(read.params).toEqual({ pane_id: 'w1:p1', source: 'recent_unwrapped', format: 'ansi', strip_ansi: false, lines: 400 });
+  });
+
+  it('herdr down', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
+    await fake!.close();
+    fake = null;
+    const list = await app.inject({ url: '/herdr/api/agents', headers: W(cookie) });
+    expect(list.statusCode).toBe(200);
+    expect(list.json().herdr).toBe('unavailable');
+    const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: 'x' }, headers: W(cookie) });
+    expect(r.statusCode).toBe(503);
+    expect(r.json()).toEqual({ error: 'herdr_unavailable' });
+  });
+
+  it('never focuses', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })]);
+    await app.inject({ url: '/herdr/api/agents', headers: W(cookie) });
+    await app.inject({ url: `${P}/screen`, headers: W(cookie) });
+    await app.inject({ url: `${P}/chat`, headers: W(cookie) });
+    await app.inject({ method: 'POST', url: `${P}/keys`, payload: { keys: ['1'] }, headers: W(cookie) });
+    expect(fake!.calls.some((c) => c.method.endsWith('.focus'))).toBe(false);
+  });
+});

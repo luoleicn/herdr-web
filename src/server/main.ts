@@ -10,6 +10,10 @@ import { EnrollCodes } from './auth/enroll.js';
 import { TokenBucket } from './auth/ratelimit.js';
 import { SessionStore } from './auth/sessions.js';
 import { simpleWebAuthnVerifier } from './auth/webauthn.js';
+import { apiRoutes } from './http/api-routes.js';
+import { AgentService } from './agents/service.js';
+import { SeenStore } from './agents/seen.js';
+import { HerdrClient } from './herdr/client.js';
 
 const root = resolve(import.meta.dirname, '../..');
 
@@ -20,8 +24,11 @@ export function resolveStaticDir(): string {
 
 export function buildDeps(config: Config) {
   const data = config.paths.dataDir;
+  const herdr = new HerdrClient({ socketPath: config.herdr.socket });
   return {
     config,
+    herdr,
+    agents: new AgentService({ herdr, config, seen: new SeenStore(join(data, 'seen.json')) }),
     devices: new DeviceStore(join(data, 'devices.json')),
     sessions: new SessionStore(join(data, 'sessions.json')),
     enroll: new EnrollCodes(join(data, 'enroll.json')),
@@ -33,7 +40,7 @@ export function buildDeps(config: Config) {
 
 export async function startServer(config: Config): Promise<FastifyInstance> {
   const deps = buildDeps(config);
-  const app = await buildApp({ config, staticDir: resolveStaticDir(), plugins: [authRoutes(deps)] });
+  const app = await buildApp({ config, staticDir: resolveStaticDir(), plugins: [authRoutes(deps), apiRoutes(deps)] });
   await app.listen({ host: config.gateway.host, port: config.gateway.port });
   return app;
 }
