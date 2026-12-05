@@ -1,12 +1,12 @@
 # herdr-web
 
-**An unofficial mobile web client for [herdr](https://herdr.dev)** — check on your coding agents and talk to them from your phone's browser.
+**简体中文** · [English](README.en.md)
 
 [herdr](https://herdr.dev) 的**非官方**手机网页端：离开电脑时，用手机浏览器随时查看 herdr 里各个编程 agent（Claude Code、Codex 等）的进展，并和它们对话。
 
 > 状态：**v1 开发完成，真机验收中**。设计文档见 [`docs/superpowers/specs/2026-12-05-herdr-web-design.md`](docs/superpowers/specs/2026-12-05-herdr-web-design.md)，实施计划见 [`docs/superpowers/plans/2026-12-05-herdr-web.md`](docs/superpowers/plans/2026-12-05-herdr-web.md)。
 
-![UI mockup](docs/superpowers/specs/assets/2026-12-05-herdr-web-ui-mockup.png)
+![手机端界面设计稿](docs/superpowers/specs/assets/2026-12-05-herdr-web-ui-mockup.png)
 
 ## 设计要点
 
@@ -16,7 +16,7 @@
   - 通过 SSH 反向隧道连到你的公网服务器，隧道端口只绑在服务器的回环地址上。
   - 用 passkey（Face ID / 指纹）登录。
   - 网关只放行白名单操作：读状态、读对话、发消息、处理确认框、中断。
-- **不给公网服务器加负担**：服务器上只加一段 nginx 转发配置，不跑应用，也不存任何数据。
+- **不给公网服务器加负担**：公网服务器复用 nginx 和 SSH。应用、对话记录和应用状态都留在工作站。
 - **按需传输**：页面一进后台就断开，只传变化的部分。
 
 ```
@@ -27,7 +27,8 @@
 
 ## 安装与部署
 
-前提：
+前提条件
+
 - 工作站上已在运行 herdr（协议 22），并安装了 Node ≥ 22、OpenSSH 客户端和 systemd 用户服务。
 - 公网服务器已安装 Bash、nginx、OpenSSH 服务和 curl，你能以管理员身份 SSH 登录。独立站点还需要 acme.sh 或 certbot，以及正在运行的 cron。
 
@@ -61,7 +62,11 @@ node dist/server/cli.js enroll
 3. 运行 `server-setup --apply`。它会生成独立的 nginx 站点，用服务器上的 acme.sh 或 certbot 签发证书，每天检查这一张证书并在续期后重载 nginx。支持 `/etc/cron.d` 的系统写入 `/etc/cron.d/herdr-web-cert`，使用 daily run-parts 的系统写入 `/etc/periodic/daily/herdr-web-cert`。
 4. 重启网关后，用 `enroll` 在新地址上重新绑定手机（passkey 绑定的是域名），再用 `revoke` 吊销旧设备。
 
-设备管理：`devices` 列出已绑定设备，`revoke <名称>` 吊销设备并让它的会话立即失效。审计日志在 `~/.local/state/herdr-web/audit.log`。
+### 设备管理
+
+`devices` 列出已绑定设备，`revoke <名称>` 吊销设备并让它的会话立即失效。审计日志在 `~/.local/state/herdr-web/audit.log`。
+
+## 开发
 
 开发可运行 `npm test` 和 `npm run typecheck`。运行一次 `bash scripts/install-hooks.sh` 启用 Git 钩子。暂存内容和提交信息检查也使用 `private/leak-patterns.txt` 中的本地敏感词。推送前会用内置规则检查即将上传的 Git 对象。命中时只报告来源类型。
 
@@ -73,16 +78,14 @@ node dist/server/cli.js enroll
 
 ## 配置原则
 
-所有和部署有关的信息都只放在不进仓库的本地配置里，默认是 `~/.config/herdr-web/config.toml`，仓库只提供带占位符的示例配置。这些信息包括域名、服务器地址、端口、账号名。
+所有和部署有关的信息都只放在不进仓库的本地配置里，默认是 `~/.config/herdr-web/config.toml`。域名、服务器地址、端口和账号名可参考带占位符的 [config.example.toml](config.example.toml)。
 
-## License
+## 许可证
 
 [MIT](LICENSE)
 
-herdr-web is not affiliated with or endorsed by the herdr project.
+herdr-web 与 herdr 官方项目无隶属关系，也未获得其认可。
 
 ## 商标
 
 `src/web/assets/` 里的产品图标（Claude Code、Codex、Antigravity）及相关名称是各自所有者（Anthropic、OpenAI、Google）的商标，仅用于在列表中标明 agent 类型。这些图标**不在 MIT 许可范围内**，其使用受各所有者的商标和品牌规范约束。herdr-web 与这些公司没有任何关联，也未获得其认可。
-
-The product icons in `src/web/assets/` (Claude Code, Codex, Antigravity) and the related names are trademarks of their respective owners (Anthropic, OpenAI, Google) and are used only to identify agent types. They are **not covered by the MIT license**; their use is subject to each owner's trademark and brand guidelines. herdr-web is not affiliated with or endorsed by these companies.
