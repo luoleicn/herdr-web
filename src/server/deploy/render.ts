@@ -23,8 +23,8 @@ export function readOfflineHtml(): string {
   return template('offline.html');
 }
 
-/** 需要 WebSocket 升级的路径。echo 只在部署检查阶段使用（Task 20 移除）。 */
-export const WS_PATHS = ['/herdr/api/live', '/herdr/api/echo'];
+/** 需要 WebSocket 升级的路径。 */
+export const WS_PATHS = ['/herdr/api/live'];
 
 function wsLocation(path: string, remotePort: number): string {
   return [

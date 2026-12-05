@@ -20,7 +20,8 @@ const root = resolve(import.meta.dirname, '../..');
 
 export function resolveStaticDir(): string {
   const web = resolve(root, 'dist/web');
-  return existsSync(resolve(web, 'index.html')) ? web : resolve(root, 'static-check');
+  if (!existsSync(resolve(web, 'index.html'))) throw new Error('找不到前端构建产物 dist/web，请先运行 npm run build');
+  return web;
 }
 
 export function buildDeps(config: Config) {

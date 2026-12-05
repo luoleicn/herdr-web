@@ -30,7 +30,6 @@ describe('config', () => {
     expect(isAbsolute(c.paths.dataDir)).toBe(true);
     expect(c.paths.dataDir).toBe(join(homedir(), '.config/herdr-web'));
     expect(c.herdr.socket).toBe(join(homedir(), '.config/herdr/herdr.sock'));
-    expect(c.debug.wsEcho).toBe(false);
   });
 
   it('rejects non-https origin except localhost', () => {
@@ -46,11 +45,10 @@ describe('config', () => {
     expect(() => loadConfig(writeTmp(noHost))).toThrow(/server\.host/);
   });
 
-  it('uses defaults for paths and debug', () => {
+  it('uses defaults for paths', () => {
     const minimal = example.replace(/\[paths\][\s\S]*$/, '');
     const c = loadConfig(writeTmp(minimal));
     expect(c.paths.stateDir).toBe(join(homedir(), '.local/state/herdr-web'));
-    expect(c.debug.wsEcho).toBe(false);
   });
 
   it('env override', () => {
@@ -58,6 +56,10 @@ describe('config', () => {
     expect(defaultConfigPath()).toBe('/tmp/x.toml');
     delete process.env.HERDR_WEB_CONFIG;
     expect(defaultConfigPath()).toBe(join(homedir(), '.config/herdr-web/config.toml'));
+  });
+
+  it('has no debug section', () => {
+    expect(loadConfig(writeTmp(example))).not.toHaveProperty('debug');
   });
 
   it('expands home', () => {

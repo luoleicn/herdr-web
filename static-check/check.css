@@ -1,3 +1,0 @@
-body { font: 18px/1.6 -apple-system, "PingFang SC", sans-serif; padding: 24px; }
-.muted { color: #888; font-size: 14px; }
-@media (prefers-color-scheme: dark) { body { background: #0b0b0f; color: #ededf2; } }

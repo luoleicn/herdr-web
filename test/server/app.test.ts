@@ -66,32 +66,9 @@ describe('gateway app', () => {
     expect(r.statusCode).toBe(404);
   });
 
-  async function echo(wsEcho: boolean): Promise<string> {
-    const config = testConfig((t) => t.replace('ws_echo = false', `ws_echo = ${wsEcho}`));
-    app = await buildApp({ config, staticDir: staticDir() });
-    await app.ready();
-    const attempt = (async () => {
-      try {
-        const ws = await app!.injectWS('/herdr/api/echo', { headers: { host: 'localhost:8080' } });
-        return await new Promise<string>((resolve) => {
-          ws.on('message', (d) => {
-            resolve(String(d));
-            ws.terminate();
-          });
-          ws.send('hi');
-        });
-      } catch {
-        return 'error';
-      }
-    })();
-    const timeout = new Promise<string>((resolve) => setTimeout(() => resolve('timeout'), 1000));
-    return Promise.race([attempt, timeout]);
-  }
-
-  it('echo route only when enabled', async () => {
-    expect(await echo(false)).toMatch(/^(error|timeout)$/);
-    await app?.close();
-    app = null;
-    expect(await echo(true)).toBe('hi');
+  it('has no echo route', async () => {
+    app = await buildApp({ config: testConfig(), staticDir: staticDir() });
+    const r = await app.inject({ url: '/herdr/api/echo', headers: { host: 'example.com' } });
+    expect(r.statusCode).toBe(404);
   });
 });
