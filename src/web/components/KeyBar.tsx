@@ -11,11 +11,22 @@ const KEYS: Array<[ClientKey, string]> = [
   ['CtrlC', 'Ctrl-C'],
 ];
 
-export function KeyBar(props: { onKey(k: ClientKey): void }) {
+const MENU_KEYS: Array<[ClientKey, string]> = [
+  ['Esc', 'Esc'],
+  ['Left', '←'],
+  ['Up', '↑'],
+  ['Down', '↓'],
+  ['Right', '→'],
+  ['Tab', 'Tab'],
+  ['Enter', '回车'],
+  ['CtrlC', 'Ctrl-C'],
+];
+
+export function KeyBar(props: { menu?: boolean; onKey(k: ClientKey): void }) {
   return (
     <div class="keys">
-      {KEYS.map(([k, label]) => (
-        <button class="key" onClick={() => props.onKey(k)}>
+      {(props.menu ? MENU_KEYS : KEYS).map(([k, label]) => (
+        <button key={k} class="key" onClick={() => props.onKey(k)}>
           {label}
         </button>
       ))}

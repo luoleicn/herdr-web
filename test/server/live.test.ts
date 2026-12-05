@@ -174,6 +174,23 @@ describe('live hub', () => {
     expect(of(msgs, 'screen')[0]!.snapshot).toMatchObject({ paneId: 'w1:p1', text: 'screen', revision: 1, dialog: null });
   });
 
+  it('streams visible command menus alongside ordinary terminal watches', async () => {
+    const { cookie, state } = await setup([agent({ pane_id: 'w1:p1' })]);
+    state.visible = 'Select Model\n› Model A\n  Model B';
+    const terminal = await connect(cookie);
+    const command = await connect(cookie);
+    terminal.ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: true }));
+    command.ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: true, viewport: true }));
+    await until(() => of(terminal.msgs, 'screen').length === 1 && of(command.msgs, 'screen').length === 1);
+    expect(of(terminal.msgs, 'screen')[0]!.snapshot.text).toBe('screen');
+    expect(of(command.msgs, 'screen')[0]!.snapshot).toMatchObject({ text: state.visible, viewport: true });
+
+    state.visible = 'Select Model\n  Model A\n› Model B';
+    state.revision++;
+    await until(() => of(command.msgs, 'screen').length === 2);
+    expect(of(command.msgs, 'screen')[1]!.snapshot.text).toBe(state.visible);
+  });
+
   it('blocked pushes dialog', async () => {
     const { cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })]);
     const { ws, msgs } = await connect(cookie);

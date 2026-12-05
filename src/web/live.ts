@@ -13,7 +13,7 @@ export interface LiveOptions {
 }
 
 export interface LiveHandle {
-  watch(paneId: string | null, terminal: boolean, cursor?: () => ChatCursor | null): void;
+  watch(paneId: string | null, terminal: boolean, cursor?: () => ChatCursor | null, viewport?: boolean): void;
   touch(): void;
   resume(): void;
   close(): void;
@@ -29,7 +29,7 @@ export function createLive(o: LiveOptions): LiveHandle {
 
   let ws: WebSocket | null = null;
   let state: LiveState | null = null;
-  let subscription: { paneId: string | null; terminal: boolean; cursor?: () => ChatCursor | null } | null = null;
+  let subscription: { paneId: string | null; terminal: boolean; cursor?: () => ChatCursor | null; viewport?: boolean } | null = null;
   let attempt = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -49,8 +49,8 @@ export function createLive(o: LiveOptions): LiveHandle {
 
   function sendWatch() {
     if (!subscription || ws?.readyState !== 1) return;
-    const { paneId, terminal, cursor } = subscription;
-    send({ type: 'watch', paneId, terminal, ...cursor?.() });
+    const { paneId, terminal, cursor, viewport } = subscription;
+    send({ type: 'watch', paneId, terminal, ...(viewport ? { viewport: true } : {}), ...cursor?.() });
   }
 
   function clearTimers() {
@@ -124,8 +124,8 @@ export function createLive(o: LiveOptions): LiveHandle {
   else connect();
 
   return {
-    watch(paneId, terminal, cursor) {
-      subscription = { paneId, terminal, cursor };
+    watch(paneId, terminal, cursor, viewport) {
+      subscription = { paneId, terminal, cursor, viewport };
       sendWatch();
     },
     touch() {

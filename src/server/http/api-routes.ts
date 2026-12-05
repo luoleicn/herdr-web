@@ -108,9 +108,9 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       return { ...page, agentId: r.agentId };
     });
 
-    app.get<PaneParams>('/api/agents/:paneId/screen', async (req) => {
+    app.get<PaneParams & { Querystring: { view?: string } }>('/api/agents/:paneId/screen', async (req) => {
       const raw = await assertAgentPane(d.agents, req.params.paneId);
-      return readScreen(d.herdr, raw);
+      return readScreen(d.herdr, raw, req.query.view === 'visible');
     });
 
     app.post<PaneParams & { Body: { text?: unknown } }>('/api/agents/:paneId/prompt', (req) => write(req, 'prompt', async () => {

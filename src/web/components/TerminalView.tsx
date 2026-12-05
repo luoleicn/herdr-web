@@ -2,17 +2,20 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ClientKey, ScreenSnapshot } from '../../shared/types';
 import { agentTargetError } from '../api';
 import { renderAnsi } from '../ansi';
+import { slashCommand } from '../slash-command';
 import { KeyBar } from './KeyBar';
 
 export function TerminalView(props: {
   snapshot: ScreenSnapshot | null;
   note?: string;
+  command?: string;
   onKey(k: ClientKey): Promise<void>;
   onText(t: string): Promise<void>;
 }) {
   const screenRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
 
   useLayoutEffect(() => {
@@ -26,13 +29,16 @@ export function TerminalView(props: {
 
   async function send() {
     const t = text;
-    if (!t) return;
+    if (!t || sending) return;
+    setSending(true);
     setError('');
     try {
       await props.onText(t);
       setText('');
     } catch (err) {
       setError(agentTargetError(err) ?? '发送失败，请重试');
+    } finally {
+      setSending(false);
     }
   }
 
@@ -49,10 +55,11 @@ export function TerminalView(props: {
     <>
       <div class="term-box" ref={boxRef}>
         {props.note && <div class="div">{props.note}</div>}
-        {props.snapshot ? <div class="term" ref={screenRef} /> : <div class="div">加载中…</div>}
+        {props.snapshot ? <div class={`term${props.snapshot.viewport ? ' viewport' : ''}`} ref={screenRef} /> : <div class="div">加载中…</div>}
       </div>
       <div class="comp-wrap">
-        <KeyBar onKey={(key) => void sendKey(key)} />
+        {props.command && <div class="term-hint">{props.command} · ↑ ↓ 选择，回车确认，Esc 取消</div>}
+        <KeyBar menu={Boolean(props.command)} onKey={(key) => void sendKey(key)} />
         {error && <div class="comp-error" role="alert">{error}</div>}
         <div class="comp">
           <input
@@ -63,8 +70,14 @@ export function TerminalView(props: {
             spellcheck={false}
             value={text}
             onInput={(e) => setText((e.target as HTMLInputElement).value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.isComposing && slashCommand(text)) {
+                e.preventDefault();
+                void send();
+              }
+            }}
           />
-          <button class="send" aria-label="发送文字" disabled={!text} onClick={() => void send()}>
+          <button class="send" aria-label="发送文字" disabled={sending || !text} onClick={() => void send()}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
               <path d="M12 19V5M5 12l7-7 7 7" />
             </svg>

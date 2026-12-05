@@ -1,5 +1,6 @@
 import { useRef, useState } from 'preact/hooks';
 import { agentTargetError, ApiError } from '../api';
+import { slashCommand } from '../slash-command';
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError && e.code === 'agent_blocked') return 'agent 在等你确认，先处理上面的确认卡片';
@@ -19,6 +20,7 @@ export function Composer(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const ref = useRef<HTMLTextAreaElement>(null);
+  const slash = text.trimStart().startsWith('/');
 
   function grow() {
     const el = ref.current;
@@ -66,13 +68,15 @@ export function Composer(props: {
           class="field-in"
           rows={1}
           placeholder={props.placeholder}
+          autoCapitalize={slash ? 'off' : undefined}
+          autoCorrect={slash ? 'off' : undefined}
           value={text}
           onInput={(e) => {
             setText((e.target as HTMLTextAreaElement).value);
             grow();
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+            if (e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (!e.shiftKey && slashCommand(text)))) {
               e.preventDefault();
               void send();
             }
