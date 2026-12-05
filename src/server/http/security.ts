@@ -3,16 +3,20 @@ import type { Config } from '../config.js';
 
 export function allowedHosts(config: Config): Set<string> {
   const p = config.gateway.port;
-  return new Set([config.rpId, `127.0.0.1:${p}`, `localhost:${p}`]);
+  const origin = new URL(config.publicOrigin);
+  const defaultPort = origin.protocol === 'https:' ? '443' : '80';
+  return new Set([origin.host, `${origin.hostname}:${origin.port || defaultPort}`, `127.0.0.1:${p}`, `localhost:${p}`]);
 }
 
 export function contentSecurityPolicy(config: Config): string {
+  const live = new URL(config.publicOrigin);
+  live.protocol = live.protocol === 'https:' ? 'wss:' : 'ws:';
   return [
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self'",
     "img-src 'self' data:",
-    `connect-src 'self' wss://${config.rpId}`,
+    `connect-src 'self' ${live.origin}`,
     "frame-ancestors 'none'",
     "base-uri 'none'",
     "form-action 'self'",
@@ -24,7 +28,7 @@ export function applySecurity(app: FastifyInstance, config: Config): void {
   const hosts = allowedHosts(config);
   const csp = contentSecurityPolicy(config);
   app.addHook('onRequest', async (req, reply) => {
-    const host = req.headers.host ?? '';
+    const host = req.headers.host?.toLowerCase() ?? '';
     if (!hosts.has(host)) {
       return reply.code(400).send({ error: 'bad_host' });
     }

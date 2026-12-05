@@ -16,9 +16,9 @@ SITE_CONF=/etc/nginx/herdr-web/site.conf
 TLS_DIR=/etc/nginx/herdr-web/tls
 ACME_ROOT=/var/www/herdr-web/acme
 CRON_FILE=/etc/cron.d/herdr-web-cert
+DAILY_FILE=/etc/periodic/daily/herdr-web-cert
 # 备份放在配置目录之外：放在 sites-enabled/ 等目录里会被 include 通配符当成配置加载
 BACKUP_DIR=/var/backups/herdr-web
-install -d -m 700 "$BACKUP_DIR"
 
 backup() {
   cp -p "$1" "$BACKUP_DIR/$(basename "$1").$TS"
@@ -26,6 +26,55 @@ backup() {
 }
 
 # BEGIN functions
+reload_sshd() {
+  if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl reload ssh 2>/dev/null || systemctl reload sshd
+  elif command -v rc-service >/dev/null 2>&1; then
+    rc-service sshd reload 2>/dev/null || rc-service ssh reload
+  elif command -v service >/dev/null 2>&1; then
+    service ssh reload 2>/dev/null || service sshd reload
+  else
+    echo '找不到可重载 OpenSSH 的服务管理器' >&2
+    return 1
+  fi
+}
+
+cron_style() {
+  if [ -d /etc/cron.d ]; then
+    if command -v cron >/dev/null 2>&1; then
+      echo cron.d
+      return
+    fi
+    if command -v crond >/dev/null 2>&1 && [[ "$(crond --help 2>&1 || true)" != *BusyBox* ]]; then
+      echo cron.d
+      return
+    fi
+  fi
+  if [ -d /etc/periodic/daily ] && command -v crontab >/dev/null 2>&1 &&
+       crontab -l 2>/dev/null | awk '!/^[[:space:]]*#/ && /run-parts[[:space:]]+\/etc\/periodic\/daily([[:space:]]|$)/ { found=1 } END { exit !found }'; then
+    echo periodic
+  else
+    echo '需要已配置的 cron.d 或 daily run-parts 才能安排证书续期' >&2
+    return 1
+  fi
+}
+
+nginx_http2() {
+  local details version major minor patch
+  details=$(nginx -V 2>&1) || return 1
+  HTTP2_LISTEN=''
+  HTTP2_DIRECTIVE=''
+  if [[ "$details" == *--with-http_v2_module* ]]; then
+    version=$(printf '%s\n' "$details" | sed -n 's|^nginx version: [^/]*/\([0-9]*\.[0-9]*\.[0-9]*\).*|\1|p')
+    IFS=. read -r major minor patch <<< "$version"
+    if (( ${major:-0} > 1 || (${major:-0} == 1 && (${minor:-0} > 25 || (${minor:-0} == 25 && ${patch:-0} >= 1))) )); then
+      HTTP2_DIRECTIVE='    http2 on;'
+    else
+      HTTP2_LISTEN=' http2'
+    fi
+  fi
+}
+
 # 删除 shared 模式插进已有站点的 include 行。
 remove_shared_include() {
   sed -i '\#^[[:space:]]*include /etc/nginx/herdr-web/locations\.conf;[[:space:]]*$#d' "$NGINX_CONF"
@@ -68,6 +117,23 @@ insert_site_include() {
 }
 # END functions
 
+if [ "$SITE_MODE" = dedicated ]; then
+  CRON_STYLE=$(cron_style) || exit 1
+  nginx_http2
+  printf -v NGINX_RELOAD '%q -s reload' "$(command -v nginx)"
+fi
+NOLOGIN=$(command -v nologin || true)
+if [ -z "$NOLOGIN" ]; then
+  for path in /usr/sbin/nologin /sbin/nologin /usr/bin/false /bin/false; do
+    if [ -x "$path" ]; then NOLOGIN=$path; break; fi
+  done
+fi
+if [ ! -x "$NOLOGIN" ]; then
+  echo '找不到拒绝登录的 shell' >&2
+  exit 1
+fi
+install -d -m 700 "$BACKUP_DIR"
+
 # 旧版本脚本把备份放在配置文件旁边，挪走
 for f in "$SSHD_CONF".herdr-web.bak.* "$NGINX_CONF".herdr-web.bak.*; do
   [ -e "$f" ] && mv "$f" "$BACKUP_DIR/"
@@ -84,7 +150,11 @@ if id "$TUNNEL_USER" >/dev/null 2>&1; then
       ;;
   esac
 else
-  useradd -r -m -s /usr/sbin/nologin "$TUNNEL_USER"
+  if command -v useradd >/dev/null 2>&1; then
+    useradd -r -m -s "$NOLOGIN" "$TUNNEL_USER"
+  else
+    adduser -S -D -s "$NOLOGIN" "$TUNNEL_USER"
+  fi
 fi
 TUNNEL_HOME=$(getent passwd "$TUNNEL_USER" | cut -d: -f6)
 TUNNEL_GROUP=$(id -gn "$TUNNEL_USER")
@@ -122,7 +192,7 @@ fi
   echo '    X11Forwarding no'
   echo '    AllowAgentForwarding no'
   echo '    PasswordAuthentication no'
-  echo '    ForceCommand /usr/sbin/nologin'
+  printf '    ForceCommand %s\n' "$NOLOGIN"
   echo '    ClientAliveInterval 30'
   echo '    ClientAliveCountMax 3'
   if [ "${SSH_MAJ:-0}" -gt 7 ] || { [ "${SSH_MAJ:-0}" -eq 7 ] && [ "${SSH_MIN:-0}" -ge 8 ]; }; then
@@ -135,7 +205,12 @@ if ! sshd -t; then
   echo "sshd -t 失败，已恢复 $SSHD_CONF" >&2
   exit 1
 fi
-systemctl reload ssh 2>/dev/null || systemctl reload sshd
+if ! reload_sshd; then
+  cp -p "$SSHD_BAK" "$SSHD_CONF"
+  reload_sshd || true
+  echo '无法重载 OpenSSH，已恢复配置' >&2
+  exit 1
+fi
 
 echo "== 3/4 nginx"
 install -d -m 755 /etc/nginx/herdr-web /var/www/herdr-web
@@ -156,7 +231,7 @@ if [ "$SITE_MODE" = dedicated ]; then
     cp -p "$NGINX_BAK" "$NGINX_CONF"
     rm -f /etc/nginx/herdr-web/site.conf
     if [ -n "$SITE_BAK" ]; then cp -p "$SITE_BAK" "$SITE_CONF"; fi
-    if nginx -t >/dev/null 2>&1; then systemctl reload nginx; fi
+    if nginx -t >/dev/null 2>&1; then nginx -s reload || true; fi
     echo "已恢复 $NGINX_CONF" >&2
   }
   write_site() {
@@ -165,7 +240,7 @@ if [ "$SITE_MODE" = dedicated ]; then
 {{SITE_HTTP}}
 HERDR_WEB_SITE_HTTP
       if [ "$1" = yes ]; then
-        cat <<'HERDR_WEB_SITE_TLS'
+        sed -e "s/@HTTP2_LISTEN@/$HTTP2_LISTEN/" -e "s/@HTTP2_DIRECTIVE@/$HTTP2_DIRECTIVE/" <<'HERDR_WEB_SITE_TLS'
 {{SITE_TLS}}
 HERDR_WEB_SITE_TLS
       fi
@@ -179,11 +254,11 @@ HERDR_WEB_SITE_TLS
   if [ -s "$TLS_DIR/fullchain.pem" ] && [ -s "$TLS_DIR/key.pem" ]; then HAVE_CERT=yes; else HAVE_CERT=no; fi
   write_site "$HAVE_CERT"
   nginx -t || { restore_nginx; exit 1; }
-  systemctl reload nginx
+  nginx -s reload || { restore_nginx; exit 1; }
 
   # 签发证书（webroot 验证），并写只续这一张证书的 cron 任务
   ACME_SH=""
-  for a in /root/.acme.sh/acme.sh "$HOME/.acme.sh/acme.sh" "$(command -v acme.sh || true)"; do
+  for a in /root/.acme.sh/acme.sh "${HOME:-/root}/.acme.sh/acme.sh" "$(command -v acme.sh || true)"; do
     if [ -n "$a" ] && [ -x "$a" ]; then ACME_SH=$a; break; fi
   done
   if [ -n "$ACME_SH" ]; then
@@ -193,35 +268,27 @@ HERDR_WEB_SITE_TLS
         || [ $? -eq 2 ] || { echo "签发证书失败" >&2; restore_nginx; exit 1; }
       "$ACME_SH" --home "$ACME_HOME" --install-cert -d "$RP_ID" --ecc \
         --key-file "$TLS_DIR/key.pem" --fullchain-file "$TLS_DIR/fullchain.pem" \
-        --reloadcmd "systemctl reload nginx" || { echo "安装证书失败" >&2; restore_nginx; exit 1; }
+        --reloadcmd "$NGINX_RELOAD" || { echo "安装证书失败" >&2; restore_nginx; exit 1; }
     fi
-    RENEW_CMD="\"$ACME_SH\" --home \"$ACME_HOME\" --renew -d $RP_ID --ecc"
+    renew=("$ACME_SH" --home "$ACME_HOME" --renew -d "$RP_ID" --ecc)
   elif command -v certbot >/dev/null 2>&1; then
     if [ "$HAVE_CERT" = no ]; then
       certbot certonly --webroot -w "$ACME_ROOT" -d "$RP_ID" --non-interactive --agree-tos \
         --register-unsafely-without-email --server https://acme-v02.api.letsencrypt.org/directory \
-        --deploy-hook "systemctl reload nginx" || { echo "签发证书失败" >&2; restore_nginx; exit 1; }
+        --deploy-hook "$NGINX_RELOAD" || { echo "签发证书失败" >&2; restore_nginx; exit 1; }
       ln -sf "/etc/letsencrypt/live/$RP_ID/fullchain.pem" "$TLS_DIR/fullchain.pem"
       ln -sf "/etc/letsencrypt/live/$RP_ID/privkey.pem" "$TLS_DIR/key.pem"
     fi
-    RENEW_CMD="$(command -v certbot) renew --cert-name $RP_ID --quiet"
+    renew=("$(command -v certbot)" renew --cert-name "$RP_ID" --quiet --deploy-hook "$NGINX_RELOAD")
   else
     echo "需要 acme.sh 或 certbot 来签发证书" >&2
     restore_nginx
     exit 1
   fi
-  cat > "$CRON_FILE" <<HERDR_WEB_CRON
-# herdr-web：每天检查一次 $RP_ID 的证书，快到期时自动续期并重载 nginx
-SHELL=/bin/sh
-PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
-41 3 * * * root $RENEW_CMD > /dev/null 2>&1
-HERDR_WEB_CRON
-  chmod 644 "$CRON_FILE"
-
   # 阶段二：写完整站点
   write_site yes
   nginx -t || { restore_nginx; exit 1; }
-  systemctl reload nginx
+  nginx -s reload || { restore_nginx; exit 1; }
 else
   NGINX_BAK=$(backup "$NGINX_CONF")
   if ! grep -qF "$INCLUDE_LINE" "$NGINX_CONF"; then
@@ -242,13 +309,18 @@ else
     echo "nginx -t 失败，已恢复 $NGINX_CONF" >&2
     exit 1
   fi
-  systemctl reload nginx
+  if ! nginx -s reload; then
+    cp -p "$NGINX_BAK" "$NGINX_CONF"
+    nginx -s reload || true
+    exit 1
+  fi
 fi
 
 echo "== 4/4 自检"
 CODE=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $RP_ID" http://127.0.0.1/herdr/ || true)
 if [ "$CODE" != 301 ]; then
   echo "明文 HTTP 访问 /herdr/ 应返回 301，实际为 $CODE" >&2
+  if [ "$SITE_MODE" = dedicated ]; then restore_nginx; fi
   exit 1
 fi
 if [ "$SITE_MODE" = dedicated ]; then
@@ -266,7 +338,26 @@ if [ "$SITE_MODE" = dedicated ]; then
   done
   if [ "$CODE" != 302 ]; then
     echo "经 https 访问站点根路径应返回 302，实际为 $CODE：证书或站点配置有问题" >&2
+    restore_nginx
     exit 1
+  fi
+  RENEW_SCRIPT=/etc/nginx/herdr-web/renew-cert
+  RENEW_TMP=$(mktemp)
+  {
+    printf '#!/usr/bin/env bash\nPATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin\nexec '
+    printf '%q ' "${renew[@]}"
+    printf '\n'
+  } > "$RENEW_TMP"
+  install -m 700 "$RENEW_TMP" "$RENEW_SCRIPT"
+  rm -f "$RENEW_TMP"
+  if [ "$CRON_STYLE" = cron.d ]; then
+    CRON_TMP=$(mktemp)
+    printf '41 3 * * * root %s > /dev/null 2>&1\n' "$RENEW_SCRIPT" > "$CRON_TMP"
+    install -m 644 "$CRON_TMP" "$CRON_FILE"
+    rm -f "$CRON_TMP" "$DAILY_FILE"
+  else
+    install -m 700 "$RENEW_SCRIPT" "$DAILY_FILE"
+    rm -f "$CRON_FILE"
   fi
 fi
 echo "herdr-web 服务器配置完成（备份在 $BACKUP_DIR）"

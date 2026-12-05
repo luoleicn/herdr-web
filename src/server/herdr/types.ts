@@ -17,6 +17,7 @@ export interface RawAgent {
   pane_id: string;
   workspace_id: string;
   tab_id: string;
+  terminal_id?: string;
   agent: string;
   agent_status: AgentStatus;
   agent_session?: { agent: string; kind: 'id' | 'path'; value: string };
@@ -44,7 +45,11 @@ export interface WorkspaceListResult { type: 'workspace_list'; workspaces: RawWo
 export interface PaneReadResult { type: 'pane_read'; read: RawPaneRead }
 export interface SnapshotResult { type: 'session_snapshot'; snapshot: { version: string; protocol: number } }
 export interface ProcessInfoResult {
-  process_info: { foreground_processes: Array<{ pid: number; name: string; argv: string[] }> };
+  process_info: {
+    shell_pid?: number | null;
+    foreground_process_group_id?: number | null;
+    foreground_processes: Array<{ pid: number; name: string; argv: string[] }>;
+  };
 }
 
 export class HerdrShapeError extends Error {

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { isIPv4 } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
@@ -75,9 +76,10 @@ function siteMode(t: Table): 'shared' | 'dedicated' {
   throw new Error('config: server.site_mode must be "shared" or "dedicated"');
 }
 
-function tlsListen(t: Table): string {
-  const v = t.tls_listen ?? '443';
-  if (typeof v === 'string' && /^(\d{1,3}(\.\d{1,3}){3}:)?\d{1,5}$/.test(v)) return v;
+function tlsListen(t: Table, publicOrigin: string): string {
+  const v = t.tls_listen ?? (new URL(publicOrigin).port || '443');
+  const match = typeof v === 'string' ? /^(?:(\d{1,3}(?:\.\d{1,3}){3}):)?(\d{1,5})$/.exec(v) : null;
+  if (match && (!match[1] || isIPv4(match[1])) && Number(match[2]) > 0 && Number(match[2]) <= 65535) return v as string;
   throw new Error('config: invalid server.tls_listen (e.g. "443" or "127.0.0.1:8443")');
 }
 
@@ -104,7 +106,7 @@ export function loadConfig(path: string = defaultConfigPath()): Config {
       remotePort: port(server, 'remote_port', 'server.remote_port'),
       nginxConf: str(server, 'nginx_conf', 'server.nginx_conf'),
       siteMode: siteMode(server),
-      tlsListen: tlsListen(server),
+      tlsListen: tlsListen(server, origin),
     },
     paths: {
       dataDir: expandHome(str(paths, 'data_dir', 'paths.data_dir', '~/.config/herdr-web')),

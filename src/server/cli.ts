@@ -124,7 +124,6 @@ function cmdInstallServices(io: CliIO): number {
     return 1;
   }
   const lines = known.split('\n').filter((l) => l && !l.startsWith('#'));
-  writeFileSync(knownHostsPath, lines.join('\n') + '\n', { mode: 0o600 });
 
   const sshPath = sh('sh', ['-c', 'command -v ssh']).trim();
   const units = renderUnits(c, {
@@ -134,6 +133,17 @@ function cmdInstallServices(io: CliIO): number {
     keyPath,
     knownHostsPath,
   });
+  try {
+    const uid = process.getuid?.();
+    if (uid === undefined) throw new Error('systemd user services require a Unix user');
+    if (sh('loginctl', ['show-user', String(uid), '--property=Linger', '--value']).trim() !== 'yes') {
+      sh('loginctl', ['enable-linger', String(uid)]);
+    }
+  } catch {
+    io.stderr('未能启用开机自启，请让管理员为当前工作站用户运行 loginctl enable-linger，再重试安装。\n');
+    return 1;
+  }
+  writeFileSync(knownHostsPath, lines.join('\n') + '\n', { mode: 0o600 });
   const unitDir = join(homedir(), '.config/systemd/user');
   mkdirSync(unitDir, { recursive: true });
   writeFileSync(join(unitDir, 'herdr-web.service'), units.gateway);

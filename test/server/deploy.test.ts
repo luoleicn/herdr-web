@@ -28,17 +28,17 @@ function setupScript(): string {
 describe('deploy rendering', () => {
   it('tunnel args exact', () => {
     expect(buildTunnelArgs(testConfig(), { keyPath: key, knownHostsPath: kh })).toEqual([
-      '-N', '-T', '-i', key, '-p', '22', '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
+      '-N', '-T', '-o', `IdentityFile="${key}"`, '-p', '22', '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
       '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3',
-      '-o', 'StrictHostKeyChecking=yes', '-o', `UserKnownHostsFile=${kh}`,
+      '-o', 'StrictHostKeyChecking=yes', '-o', `UserKnownHostsFile="${kh}"`,
       '-R', '127.0.0.1:18080:127.0.0.1:8080', 'herdrtun@203.0.113.10',
     ]);
   });
 
   it('nginx locations', () => {
     const n = renderNginxLocations(testConfig());
-    expect(n).toContain('location = /herdr { return 301 /herdr/; }');
-    expect(n).toContain('if ($scheme = http) { return 301 https://$host$request_uri; }');
+    expect(n).toContain('location = /herdr { return 301 https://example.com/herdr/; }');
+    expect(n).toContain('if ($scheme = http) { return 301 https://example.com$request_uri; }');
     const main = n.slice(n.indexOf('location ^~ /herdr/ {'));
     expect(main).toContain('proxy_pass http://127.0.0.1:18080;');
     expect(main).toContain('proxy_buffering off;');
@@ -47,7 +47,7 @@ describe('deploy rendering', () => {
     expect(live).toContain('proxy_set_header Upgrade $http_upgrade;');
     expect(live).toContain('proxy_set_header Connection "upgrade";');
     expect(live).toContain('proxy_read_timeout 3600s;');
-    expect(live).toContain('if ($scheme = http) { return 301 https://$host$request_uri; }');
+    expect(live).toContain('if ($scheme = http) { return 301 https://example.com$request_uri; }');
     expect(n).not.toContain('/herdr/api/echo');
     expect(n).toContain('location @herdr_offline {');
     expect(n).toContain('root /var/www/herdr-web;');
@@ -70,7 +70,9 @@ describe('deploy rendering', () => {
       'AllowStreamLocalForwarding no',
       'PermitTunnel no',
       'GatewayPorts no',
-      'ForceCommand /usr/sbin/nologin',
+      'ForceCommand %s',
+      'rc-service sshd reload',
+      'adduser -S -D',
       '*/nologin|*/false)',
       `restrict,port-forwarding ${pub}`,
       'Match User $TUNNEL_USER',
@@ -101,10 +103,9 @@ describe('deploy rendering', () => {
       keyPath: key,
       knownHostsPath: kh,
     });
-    expect(u.gateway).toContain('ExecStart=/env/bin/node /repo/dist/server/cli.js serve');
+    expect(u.gateway).toContain('ExecStart=":/env/bin/node" "/repo/dist/server/cli.js" serve');
     expect(u.gateway).toContain('Restart=always');
-    const args = buildTunnelArgs(testConfig(), { keyPath: key, knownHostsPath: kh });
-    expect(u.tunnel).toContain(`ExecStart=/usr/bin/ssh ${args.join(' ')}`);
+    expect(u.tunnel).toContain('ExecStart=":/usr/bin/ssh" "-N" "-T"');
     expect(u.tunnel).toContain('Restart=always');
     expect(u.tunnel).toContain('RestartSec=5');
     for (const unit of [u.gateway, u.tunnel]) {
@@ -113,10 +114,21 @@ describe('deploy rendering', () => {
     }
   });
 
+  it('escapes paths through systemd and OpenSSH separately', () => {
+    const u = renderUnits(testConfig(), {
+      nodePath: '/env 50%/bin/node', cliPath: '/repo with spaces/dist/server/cli.js', sshPath: '/usr/bin/ssh',
+      keyPath: '/key space/50% key', knownHostsPath: '/key space/known 50% hosts',
+    });
+    expect(u.gateway).toContain('ExecStart=":/env 50%%/bin/node" "/repo with spaces/dist/server/cli.js" serve');
+    expect(u.tunnel).toContain('"IdentityFile=\\"/key space/50%%%% key\\""');
+    expect(u.tunnel).toContain('"UserKnownHostsFile=\\"/key space/known 50%%%% hosts\\""');
+  });
+
   it('offline page', () => {
     const html = readOfflineHtml();
     expect(html).toContain('电脑离线');
-    expect(html).toContain('herdr-web 暂时连不上你的电脑，稍后再试。');
+    expect(html).toContain('herdr-web 暂时连不上你的电脑，每 30 秒自动重试。');
+    expect(html).toContain('<meta http-equiv="refresh" content="30">');
     expect(html).not.toContain('<script');
     expect(html).toContain('prefers-color-scheme');
   });
@@ -166,15 +178,43 @@ describe('deploy rendering', () => {
     const s = dedicated();
     for (const want of [
       "SITE_MODE='dedicated'",
-      'listen 127.0.0.1:8443 ssl http2;',
+      'listen 127.0.0.1:8443 ssl@HTTP2_LISTEN@;',
       'include /etc/nginx/herdr-web/site.conf;',
       '/var/www/herdr-web/acme',
       '/etc/cron.d/herdr-web-cert',
+      '/etc/periodic/daily/herdr-web-cert',
       '--server letsencrypt',
       'certbot certonly --webroot',
       'location = / { return 302 /herdr/; }',
       'absolute_redirect off;',
     ]) expect(s, want).toContain(want);
+  });
+
+  it('uses the public port for HTTP redirects and uses the same authority at the gateway', () => {
+    const config = testConfig((t) => t.replace('https://example.com', 'https://example.com:8443'));
+    const nginxLocations = renderNginxLocations(config);
+    const script = renderServerSetup(config, { tunnelPublicKey: pub, nginxLocations, offlineHtml: '' });
+    expect(nginxLocations.match(/https:\/\/example\.com:8443\$request_uri/g)).toHaveLength(2);
+    expect(nginxLocations.match(/proxy_set_header Host \$http_host;/g)).toHaveLength(2);
+    expect(nginxLocations).toContain('location = /herdr { return 301 https://example.com:8443/herdr/; }');
+    expect(script).toContain('return 301 https://example.com:8443$request_uri;');
+    expect(script).toContain('listen 8443 ssl@HTTP2_LISTEN@;');
+  });
+
+  it.each([
+    ['1.24.0', '--with-http_v2_module', ' http2|'],
+    ['1.25.1', '--with-http_v2_module', '|    http2 on;'],
+    ['1.26.0', '--with-http_ssl_module', '|'],
+  ])('selects HTTP/2 syntax for nginx %s', (version, flags, expected) => {
+    const s = dedicated();
+    const fns = s.slice(s.indexOf('# BEGIN functions'), s.indexOf('# END functions'));
+    const r = spawnSync('bash', ['-c', `${fns}
+nginx() { printf '%s\\n' 'nginx version: nginx/${version}' 'configure arguments: ${flags}' >&2; }
+nginx_http2
+printf '%s|%s' "$HTTP2_LISTEN" "$HTTP2_DIRECTIVE"
+`], { encoding: 'utf8' });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toBe(expected);
   });
 
   it('dedicated self-check verifies the certificate without depending on the gateway', () => {

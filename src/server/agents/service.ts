@@ -1,19 +1,21 @@
-import { stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { AgentStatus, AgentSummary, AgentsSnapshot, Dialog, WorkspaceGroup } from '../../shared/types.js';
 import type { Config } from '../config.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
-import { HerdrShapeError, normalizeAgents, type RawAgent, type SnapshotResult, type WorkspaceListResult } from '../herdr/types.js';
+import { HerdrShapeError, normalizeAgents, type ProcessInfoResult, type RawAgent, type SnapshotResult, type WorkspaceListResult } from '../herdr/types.js';
 import { FORMATS, lastAssistantLine } from '../transcripts/paging.js';
+import { transcriptState } from '../transcripts/file.js';
 import { parseDialog } from '../dialog.js';
 import { readVisible } from '../screen.js';
-import { locateTranscript, type TranscriptRef } from './locate.js';
+import { locateTranscript, procStartMs, type TranscriptRef } from './locate.js';
 import type { SeenStore } from './seen.js';
+import { opaqueIdentity } from '../identity.js';
 
 export const SUPPORTED_PROTOCOLS = [22];
 const PROTOCOL_RECHECK_MS = 60_000;
 const REF_TTL_MS = 30_000;
 const PREVIEW_MAX = 120;
+type ProcessOwner = { pid: number | null; started: number | null };
 
 export type DialogParser = (screen: string) => Dialog | null;
 
@@ -47,7 +49,7 @@ function paneNumber(paneId: string): number {
 export class AgentService {
   private protocolOk: boolean | null = null;
   private protocolCheckedAt = 0;
-  private readonly refs = new Map<string, { key: string; ref: TranscriptRef; at: number }>();
+  private readonly refs = new Map<string, { key: string; ref: TranscriptRef; at: number; ownerKey?: string }>();
   private readonly previews = new Map<string, { key: string; text: string }>();
   private readonly changes = new Map<string, { seq: number; at: number | null }>();
   private readonly completions = new Map<string, number>();
@@ -104,12 +106,35 @@ export class AgentService {
     return agents.find((a) => a.pane_id === paneId) ?? null;
   }
 
+  async identity(raw: RawAgent): Promise<string | null> {
+    return this.agentIdentity(raw, await this.processOwner(raw));
+  }
+
+  private agentIdentity(raw: RawAgent, { pid, started }: ProcessOwner): string | null {
+    const native = raw.agent_session;
+    const session = native?.agent === raw.agent && native.value ? [native.kind, native.value] : null;
+    if (!session && started === null) return null;
+    return opaqueIdentity('agent', [raw.pane_id, raw.terminal_id, raw.agent, session, pid, started]);
+  }
+
+  private async processOwner(raw: RawAgent): Promise<ProcessOwner> {
+    const info = (await this.d.herdr.request<ProcessInfoResult>('pane.process_info', { pane_id: raw.pane_id })
+      .catch(() => null))?.process_info;
+    const agent = info?.foreground_processes?.find((p) => p.name === raw.agent);
+    const group = info?.foreground_process_group_id;
+    const pid = agent?.pid ?? (group && group !== info?.shell_pid ? group : null);
+    const started = pid ? await (this.d.procStart ?? procStartMs)(pid) : null;
+    return { pid, started };
+  }
+
   /** 实时查询一个 pane 当前的 agent（不存在或没有 agent 时为 null）。 */
-  async resolve(paneId: string): Promise<{ raw: RawAgent; transcript: TranscriptRef } | null> {
+  async resolve(paneId: string, includeIdentity = false): Promise<{ raw: RawAgent; transcript: TranscriptRef; agentId: string | null } | null> {
     const agents = normalizeAgents(await this.d.herdr.request<unknown>('agent.list', {}));
     const raw = agents.find((a) => a.pane_id === paneId);
     if (!raw) return null;
-    return { raw, transcript: await this.ref(raw, agents) };
+    const owner = includeIdentity || raw.agent === 'codex' ? await this.processOwner(raw) : undefined;
+    const transcript = await this.ref(raw, agents, raw.agent === 'codex' ? owner : undefined);
+    return { raw, transcript, agentId: includeIdentity && owner ? this.agentIdentity(raw, owner) : null };
   }
 
   cachedTranscript(paneId: string): TranscriptRef | undefined {
@@ -127,7 +152,7 @@ export class AgentService {
     const observedAt = this.observe(a);
     let lastActivityAt: number | null = observedAt;
     if (ref.format) {
-      lastActivityAt = (await stat(ref.path).catch(() => null))?.mtimeMs ?? observedAt;
+      lastActivityAt = (await transcriptState(ref).catch(() => null))?.mtimeMs ?? observedAt;
     }
     return {
       paneId: a.pane_id,
@@ -157,10 +182,12 @@ export class AgentService {
     return prev.at;
   }
 
-  private async ref(a: RawAgent, all: RawAgent[]): Promise<TranscriptRef> {
-    const key = `${a.agent}|${a.agent_session?.value ?? ''}|${a.cwd}`;
+  private async ref(a: RawAgent, all: RawAgent[], owner?: ProcessOwner): Promise<TranscriptRef> {
+    const key = JSON.stringify([a.terminal_id, a.agent, a.agent_session?.kind, a.agent_session?.value, a.cwd]);
+    const ownerKey = owner && JSON.stringify(owner);
     const cached = this.refs.get(a.pane_id);
-    if (cached && cached.key === key && (cached.ref.format === 'claude' || this.now() - cached.at < REF_TTL_MS)) {
+    if (cached && cached.key === key && (ownerKey === undefined || cached.ownerKey === ownerKey) &&
+      (cached.ref.format === 'claude' || this.now() - cached.at < REF_TTL_MS)) {
       return cached.ref;
     }
     const ref = await locateTranscript(a, {
@@ -168,8 +195,9 @@ export class AgentService {
       config: this.d.config,
       all,
       procStart: this.d.procStart,
+      codexStart: owner?.started,
     });
-    this.refs.set(a.pane_id, { key, ref, at: this.now() });
+    this.refs.set(a.pane_id, { key, ref, at: this.now(), ownerKey });
     return ref;
   }
 
@@ -184,7 +212,7 @@ export class AgentService {
         const dialog = this.dialogParser(screen);
         text = dialog ? firstNonEmptyLine(dialog.detail) || clip(dialog.title) : lastNonEmptyLine(screen);
       } else if (ref.format) {
-        text = (await lastAssistantLine(ref.path, FORMATS[ref.format])) ?? '';
+        text = (await lastAssistantLine(ref, FORMATS[ref.format])) ?? '';
       } else {
         text = lastNonEmptyLine(await readVisible(this.d.herdr, a.pane_id));
       }

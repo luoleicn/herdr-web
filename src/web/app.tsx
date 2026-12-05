@@ -35,6 +35,12 @@ export function App() {
     void refreshMe();
   }, []);
 
+  useEffect(() => {
+    if (me.status !== 'offline') return;
+    const retry = setTimeout(() => void refreshMe(), 30_000);
+    return () => clearTimeout(retry);
+  }, [me]);
+
   const authed = me.status === 'ready' && me.me.authenticated;
   useEffect(() => {
     if (authed) ensureLive();

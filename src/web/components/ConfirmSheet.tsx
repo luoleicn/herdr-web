@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import type { Dialog, DialogOption } from '../../shared/types';
 import { kindName } from '../agents-view';
-import { ApiError } from '../api';
+import { agentTargetError, ApiError } from '../api';
 
 const ROLE_CLASS: Record<DialogOption['role'], string> = {
   allow: 'btn pri',
@@ -32,7 +32,7 @@ export function ConfirmSheet(props: {
     } catch (e) {
       if (e instanceof ApiError && e.code === 'dialog_changed') setError('确认内容已经变了，请看清新的内容再选');
       else if (e instanceof ApiError && e.code === 'agent_not_ready') setError('agent 还没准备好，稍后再试');
-      else setError('操作失败，请重试');
+      else setError(agentTargetError(e) ?? '操作失败，请重试');
     } finally {
       setBusy(false);
     }

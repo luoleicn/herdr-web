@@ -1,5 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, readFileSync, statSync, existsSync } from 'node:fs';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, readFileSync, statSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { runCli, type CliIO } from '../../src/server/cli.js';
@@ -62,6 +62,27 @@ describe('cli', () => {
     const pub = readFileSync(join(home, '.config/herdr-web/tunnel_ed25519.pub'), 'utf8').trim();
     expect(io.out).toContain(`restrict,port-forwarding ${pub}`);
     expect(io.out).toContain("RP_ID='example.com'");
+  });
+
+  it('enables lingering before enabling gateway and tunnel services', async () => {
+    await runCli(['init'], memIO());
+    const bin = join(home, 'fixture-bin');
+    const calls = join(home, 'fixture-calls');
+    mkdirSync(bin);
+    const install = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o700 });
+    install('ssh-keygen', 'echo "example.com ssh-ed25519 AAAAFIXTURE"');
+    install('loginctl', 'printf "loginctl %s\\n" "$1" >> "$HERDR_WEB_TEST_COMMANDS"\n[ "$1" != show-user ] || echo no');
+    install('systemctl', 'printf "systemctl %s %s\\n" "$1" "$2" >> "$HERDR_WEB_TEST_COMMANDS"');
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    vi.stubEnv('HERDR_WEB_TEST_COMMANDS', calls);
+    try {
+      expect(await runCli(['install-services'], memIO())).toBe(0);
+      expect(readFileSync(calls, 'utf8').trim().split('\n')).toEqual([
+        'loginctl show-user', 'loginctl enable-linger', 'systemctl --user daemon-reload', 'systemctl --user enable',
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('status prints four probes', async () => {

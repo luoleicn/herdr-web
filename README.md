@@ -28,8 +28,8 @@
 ## 安装与部署
 
 前提：
-- 工作站上已在运行 herdr（协议 22）、Node ≥ 22、`ssh`。
-- 一台已有 HTTPS 站点的公网服务器（nginx），你能以管理员身份 SSH 登录。
+- 工作站上已在运行 herdr（协议 22），并安装了 Node ≥ 22、OpenSSH 客户端和 systemd 用户服务。
+- 公网服务器已安装 Bash、nginx、OpenSSH 服务和 curl，你能以管理员身份 SSH 登录。独立站点还需要 acme.sh 或 certbot，以及正在运行的 cron。
 
 ```bash
 npm ci && npm run build
@@ -50,18 +50,20 @@ node dist/server/cli.js status
 node dist/server/cli.js enroll
 ```
 
+`install-services` 会检查并启用当前工作站用户的 systemd linger，使网关和隧道在开机后、登录前运行。如果系统要求管理员授权，请由管理员执行 `loginctl enable-linger <工作站用户名>`，然后重试安装。
+
 ### 独立子域名（推荐）
 
 把 herdr-web 放在单独的子域名（例如 `herdr.example.com`）上，它就和同一域名下的其他网页不同源，那些网页出了问题也碰不到它。做法：
 
 1. 让子域名的 DNS 指向服务器（A 记录；如果有 AAAA 记录也要指向这台服务器），并确保服务器的 80 端口由 nginx 提供（用于签发证书）。
-2. 在 `config.toml` 里把 `public_origin` 设成 `https://herdr.example.com`，在 `[server]` 下设 `site_mode = "dedicated"`；如果 443 前面还有别的分流程序，把 `tls_listen` 设成 nginx 实际监听 TLS 的地址。
-3. 运行 `server-setup --apply`。它会生成独立的 nginx 站点，用服务器上的 acme.sh（没有就用 certbot）签发证书，并写入 `/etc/cron.d/herdr-web-cert`，每天检查一次、快到期时自动续期。已有站点和证书不受影响。
+2. 在 `config.toml` 里把 `public_origin` 设成 `https://herdr.example.com`，在 `[server]` 下设 `site_mode = "dedicated"`。公网使用非标准端口时，把端口写进 `public_origin`，例如 `https://herdr.example.com:8443`。nginx 默认监听该端口，前面有分流程序时用 `tls_listen` 指定 nginx 的实际监听地址和端口。
+3. 运行 `server-setup --apply`。它会生成独立的 nginx 站点，用服务器上的 acme.sh 或 certbot 签发证书，每天检查这一张证书并在续期后重载 nginx。支持 `/etc/cron.d` 的系统写入 `/etc/cron.d/herdr-web-cert`，使用 daily run-parts 的系统写入 `/etc/periodic/daily/herdr-web-cert`。
 4. 重启网关后，用 `enroll` 在新地址上重新绑定手机（passkey 绑定的是域名），再用 `revoke` 吊销旧设备。
 
 设备管理：`devices` 列出已绑定设备，`revoke <名称>` 吊销设备并让它的会话立即失效。审计日志在 `~/.local/state/herdr-web/audit.log`。
 
-开发：`npm test`、`npm run typecheck`；提交前钩子会运行 `scripts/check-leaks.sh`（运行一次 `bash scripts/install-hooks.sh` 启用，敏感词清单放在不进仓库的 `private/leak-patterns.txt`）。
+开发可运行 `npm test` 和 `npm run typecheck`。运行一次 `bash scripts/install-hooks.sh` 启用暂存内容和提交信息检查。敏感词清单保存在不进仓库的 `private/leak-patterns.txt`，检查结果只报告命中位置的类型。
 
 ## 安全前提
 

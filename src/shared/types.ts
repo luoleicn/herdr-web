@@ -47,6 +47,12 @@ export interface ChatPage {
   items: ChatItem[];
   before: number | null;
   end: number;
+  transcriptId: string;
+}
+
+export interface ChatCursor {
+  after: number;
+  transcriptId: string;
 }
 
 export interface Activity {
@@ -58,6 +64,8 @@ export interface TerminalOnly {
   mode: 'terminal';
   reason: string;
 }
+
+export type AgentPage = (ChatPage | TerminalOnly) & { agentId: string | null };
 
 export interface DialogOption {
   key: string;
@@ -83,7 +91,7 @@ export type ClientKey =
   | 'Esc' | 'Enter' | 'Up' | 'Down' | 'Left' | 'Right' | 'Tab' | 'ShiftTab' | 'Backspace' | 'CtrlC'
   | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | 'y' | 'n';
 
-export type ClientMsg = { type: 'watch'; paneId: string | null; terminal: boolean; after?: number | null } | { type: 'ping' };
+export type ClientMsg = { type: 'watch'; paneId: string | null; terminal: boolean; after?: number; transcriptId?: string } | { type: 'ping' };
 
 export type ServerMsg =
   | { type: 'agents'; snapshot: AgentsSnapshot }

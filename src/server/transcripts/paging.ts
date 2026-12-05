@@ -1,8 +1,9 @@
 // 对话记录按文件字节位置倒序扫描，只解析完整的 JSONL 行。
-import { open, type FileHandle } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import type { ChatItem, ChatPage } from '../../shared/types.js';
 import { claudeToolRefs, isClaudePromptRecord, parseClaudeRecords } from './claude.js';
 import { codexToolRefs, isCodexPromptRecord, parseCodexRecords } from './codex.js';
+import { openTranscript, type TranscriptFile } from './file.js';
 
 export interface TranscriptFormat {
   parse(records: unknown[], offsets?: number[]): ChatItem[];
@@ -157,21 +158,23 @@ function pageCut(scan: Scan, fmt: TranscriptFormat, minItems: number, maxBytes: 
   return scan.atStart || relaxed ? cuts[0] : undefined;
 }
 
+export class TranscriptChangedError extends Error {}
+
 export async function readPage(
-  path: string,
+  source: TranscriptFile,
   fmt: TranscriptFormat,
-  opts: { before?: number; minItems?: number; maxBytes?: number },
+  opts: { before?: number; minItems?: number; maxBytes?: number; transcriptId?: string },
 ): Promise<ChatPage> {
-  const file = await open(path, 'r');
+  const { file, size, transcriptId } = await openTranscript(source);
   try {
-    const { size } = await file.stat();
+    if (opts.transcriptId !== undefined && opts.transcriptId !== transcriptId) throw new TranscriptChangedError();
     let cut: number | undefined;
     const scan = await scanBackward(file, Math.min(size, opts.before ?? size), (s) => {
       cut = pageCut(s, fmt, opts.minItems ?? 30, opts.maxBytes ?? PAGE_BYTES);
       return cut !== undefined;
     });
     const records = scan.records.slice(cut ?? 0);
-    return { mode: 'chat', items: parse(fmt, records), before: records[0]?.offset || null, end: scan.end ?? 0 };
+    return { mode: 'chat', items: parse(fmt, records), before: records[0]?.offset || null, end: scan.end ?? 0, transcriptId };
   } finally {
     await file.close();
   }
@@ -179,10 +182,10 @@ export async function readPage(
 
 export type TranscriptDelta = { reset: true } | { reset: false; items: ChatItem[]; end: number };
 
-export async function readSince(path: string, fmt: TranscriptFormat, after: number): Promise<TranscriptDelta> {
-  const file = await open(path, 'r');
+export async function readSince(source: TranscriptFile, fmt: TranscriptFormat, after: number, expectedId?: string): Promise<TranscriptDelta> {
+  const { file, size, transcriptId } = await openTranscript(source);
   try {
-    const { size } = await file.stat();
+    if (expectedId !== undefined && transcriptId !== expectedId) return { reset: true };
     if (!Number.isSafeInteger(after) || after < 0 || after > size) return { reset: true };
 
     let tail = size;
@@ -234,10 +237,9 @@ function plainLine(md: string): string {
 }
 
 /** 列表预览：最后一条 agent 回复的第一行纯文本，只读文件末尾 64 KiB。 */
-export async function lastAssistantLine(path: string, fmt: TranscriptFormat): Promise<string | null> {
-  const file = await open(path, 'r');
+export async function lastAssistantLine(source: TranscriptFile, fmt: TranscriptFormat): Promise<string | null> {
+  const { file, size } = await openTranscript(source);
   try {
-    const { size } = await file.stat();
     const { records } = await scanBackward(file, size, () => false, CHUNK);
     const items = parse(fmt, records);
     for (let i = items.length - 1; i >= 0; i--) {
