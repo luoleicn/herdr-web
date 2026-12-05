@@ -30,7 +30,6 @@
     "@preact/signals": "^2.11.4",
     "@simplewebauthn/browser": "^14.0.0",
     "@simplewebauthn/server": "^14.1.0",
-    "ansi_up": "^6.0.6",
     "dompurify": "^3.5.1",
     "fastify": "^5.12.8",
     "marked": "^18.4.0",
