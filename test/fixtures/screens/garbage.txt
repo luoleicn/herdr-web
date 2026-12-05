@@ -1,0 +1,5 @@
+$ npm run build
+> herdr-web@0.1.0 build
+> tsc -p tsconfig.server.json
+src/server/cli.ts(12,3): error TS2304: Cannot find name 'foo'.
+Found 1 error in 1 file.
