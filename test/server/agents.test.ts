@@ -1,0 +1,175 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { AgentService } from '../../src/server/agents/service.js';
+import { SeenStore } from '../../src/server/agents/seen.js';
+import { HerdrClient } from '../../src/server/herdr/client.js';
+import type { RawAgent } from '../../src/server/herdr/types.js';
+import { startFakeHerdr, type FakeHerdr } from '../helpers/fakeHerdr.js';
+import { testConfig } from '../helpers/config.js';
+import { prompt, reply } from '../helpers/claudeGen.js';
+
+let fake: FakeHerdr | null = null;
+afterEach(async () => {
+  await fake?.close();
+  fake = null;
+});
+
+function agent(p: Partial<RawAgent> & { pane_id: string }): RawAgent {
+  return {
+    workspace_id: p.pane_id.split(':')[0]!,
+    tab_id: `${p.pane_id.split(':')[0]}:t1`,
+    agent: 'claude',
+    agent_status: 'idle',
+    cwd: '/repo/my-project',
+    revision: 1,
+    state_change_seq: 1,
+    ...p,
+  };
+}
+
+interface Setup {
+  agents: RawAgent[];
+  protocol?: number;
+  screen?: string;
+}
+
+async function setup(s: Setup) {
+  const config = testConfig();
+  const projects = mkdtempSync(join(tmpdir(), 'hw-proj-'));
+  mkdirSync(join(projects, '-repo-my-project'));
+  writeFileSync(
+    join(projects, '-repo-my-project', 'sess-chat.jsonl'),
+    [prompt('跑测试'), reply('214 个测试全部通过，详见报告')].join('\n') + '\n',
+  );
+  config.paths.claudeProjects = projects;
+  config.paths.codexSessions = mkdtempSync(join(tmpdir(), 'hw-codex-'));
+  const state = { agents: s.agents };
+  fake = await startFakeHerdr({
+    'session.snapshot': () => ({ type: 'session_snapshot', snapshot: { version: '0.9.5', protocol: s.protocol ?? 22 } }),
+    'workspace.list': () => ({
+      type: 'workspace_list',
+      workspaces: [
+        { workspace_id: 'w2', number: 2, label: 'infra' },
+        { workspace_id: 'w1', number: 1, label: 'my-project' },
+      ],
+    }),
+    'agent.list': () => ({ type: 'agent_list', agents: state.agents }),
+    'pane.read': () => ({
+      type: 'pane_read',
+      read: { text: s.screen ?? 'make all\nbuild ok\n\n', revision: 1, truncated: false },
+    }),
+    'pane.process_info': () => ({ process_info: { foreground_processes: [] } }),
+  });
+  config.herdr.socket = fake.socketPath;
+  const svc = new AgentService({
+    herdr: new HerdrClient({ socketPath: fake.socketPath, timeoutMs: 1000 }),
+    config,
+    seen: new SeenStore(join(config.paths.dataDir, 'seen.json')),
+    dialogParser: () => ({ title: '需要你确认', detail: 'rm -rf dist\n更多', options: [] }),
+  });
+  return { svc, state, config };
+}
+
+const sess = (value: string) => ({ agent: 'claude', kind: 'id' as const, value });
+
+describe('AgentService', () => {
+  it('groups and sorts', async () => {
+    const { svc } = await setup({
+      agents: [
+        agent({ pane_id: 'w1:p1', agent_status: 'idle' }),
+        agent({ pane_id: 'w1:p2', agent_status: 'blocked' }),
+        agent({ pane_id: 'w1:p3', agent_status: 'working' }),
+        agent({ pane_id: 'w1:p4', agent_status: 'done', completion_seq: 5 }),
+        agent({ pane_id: 'w2:p1', agent_status: 'idle' }),
+      ],
+    });
+    const snap = await svc.list();
+    expect(snap.herdr).toBe('ok');
+    expect(snap.displayName).toBe('my-workstation');
+    expect(snap.groups.map((g) => g.label)).toEqual(['my-project', 'infra']);
+    expect(snap.groups[0]!.agents.map((a) => a.paneId)).toEqual(['w1:p2', 'w1:p4', 'w1:p3', 'w1:p1']);
+  });
+
+  it('title and cwdName', async () => {
+    const { svc } = await setup({
+      agents: [agent({ pane_id: 'w1:p1', terminal_title_stripped: '修复登录页布局错位' }), agent({ pane_id: 'w1:p2' })],
+    });
+    const [a, b] = (await svc.list()).groups[0]!.agents;
+    expect(a!.title).toBe('修复登录页布局错位');
+    expect(b!.title).toBe('claude');
+    expect(a!.cwdName).toBe('my-project');
+  });
+
+  it('preview', async () => {
+    const { svc } = await setup({
+      agents: [
+        agent({ pane_id: 'w1:p1', agent_status: 'blocked' }),
+        agent({ pane_id: 'w1:p2', agent_session: sess('sess-chat') }),
+        agent({ pane_id: 'w1:p3', agent: 'aider' }),
+      ],
+    });
+    const byId = Object.fromEntries((await svc.list()).groups[0]!.agents.map((a) => [a.paneId, a]));
+    expect(byId['w1:p1']!.preview).toBe('rm -rf dist');
+    expect(byId['w1:p2']!.preview).toBe('214 个测试全部通过，详见报告');
+    expect(byId['w1:p3']!.preview).toBe('build ok');
+  });
+
+  it('unseen', async () => {
+    const { svc, state } = await setup({
+      agents: [agent({ pane_id: 'w1:p1', agent_status: 'done', completion_seq: 5 })],
+    });
+    expect((await svc.list()).groups[0]!.agents[0]!.unseen).toBe(true);
+    svc.markSeen('w1:p1');
+    expect((await svc.list()).groups[0]!.agents[0]!.unseen).toBe(false);
+    state.agents = [agent({ pane_id: 'w1:p1', agent_status: 'done', completion_seq: 6, revision: 2 })];
+    expect((await svc.list()).groups[0]!.agents[0]!.unseen).toBe(true);
+  });
+
+  it('chatMode', async () => {
+    const { svc } = await setup({
+      agents: [
+        agent({ pane_id: 'w1:p1', agent_session: sess('sess-chat') }),
+        agent({ pane_id: 'w1:p2', agent_session: sess('sess-missing') }),
+      ],
+    });
+    const [a, b] = (await svc.list()).groups[0]!.agents;
+    expect(a!.chatMode).toBe('chat');
+    expect(b!.chatMode).toBe('terminal');
+    const r = await svc.resolve('w1:p2');
+    expect(r?.transcript).toEqual({ format: null, reason: '找不到这个 Claude 会话的对话记录' });
+    expect(await svc.resolve('w1:p9')).toBeNull();
+  });
+
+  it('reports unavailable then recovers', async () => {
+    const { svc } = await setup({ agents: [agent({ pane_id: 'w1:p1' })] });
+    const path = fake!.socketPath;
+    const handlers = fake!;
+    await handlers.close();
+    expect(await svc.list()).toEqual({ herdr: 'unavailable', displayName: 'my-workstation', groups: [] });
+    fake = await startFakeHerdr(
+      {
+        'session.snapshot': () => ({ type: 'session_snapshot', snapshot: { version: '0.9.5', protocol: 22 } }),
+        'workspace.list': () => ({ type: 'workspace_list', workspaces: [{ workspace_id: 'w1', number: 1, label: 'p' }] }),
+        'agent.list': () => ({ type: 'agent_list', agents: [agent({ pane_id: 'w1:p1' })] }),
+      },
+      path,
+    );
+    expect((await svc.list()).herdr).toBe('ok');
+  });
+
+  it('reports incompatible', async () => {
+    const { svc } = await setup({ agents: [], protocol: 23 });
+    expect((await svc.list()).herdr).toBe('incompatible');
+  });
+
+  it('never focuses', async () => {
+    const { svc } = await setup({
+      agents: [agent({ pane_id: 'w1:p1', agent_status: 'blocked' }), agent({ pane_id: 'w1:p2', agent: 'codex' })],
+    });
+    await svc.list();
+    await svc.resolve('w1:p2');
+    expect(fake!.calls.some((c) => c.method.endsWith('.focus'))).toBe(false);
+  });
+});
