@@ -20,8 +20,6 @@
   --gray: #a1a1aa;
   --red: #e5484d;
   --sheet: #fff;
-  --claude-bg: #f3e6dc;
-  --claude-fg: #d9773b;
   --term-bg: #111114;
   --term-fg: #e4e4ea;
   color-scheme: light;
@@ -48,8 +46,6 @@
   --gray: #5d5d6b;
   --red: #ff6369;
   --sheet: #17171e;
-  --claude-bg: #2e211a;
-  --claude-fg: #f0935a;
   --term-bg: #08080b;
   --term-fg: #e4e4ea;
   color-scheme: dark;
@@ -79,8 +75,6 @@
     --gray: #5d5d6b;
     --red: #ff6369;
     --sheet: #17171e;
-    --claude-bg: #2e211a;
-    --claude-fg: #f0935a;
     --term-bg: #08080b;
     --term-fg: #e4e4ea;
     color-scheme: dark;

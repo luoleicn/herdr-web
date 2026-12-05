@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import { startAuthentication } from '@simplewebauthn/browser';
 import { api, ApiError, OfflineError } from '../api';
+import appIcon from '../assets/herdr-web-icon.png';
 
 export function Login(props: { displayName: string; onDone(): void }) {
   const [busy, setBusy] = useState(false);
@@ -28,7 +29,7 @@ export function Login(props: { displayName: string; onDone(): void }) {
   return (
     <div class="auth">
       <div class="auth-card">
-        <div class="auth-logo">✳</div>
+        <img class="auth-logo" src={appIcon} alt="" width={64} height={64} />
         <h1>herdr</h1>
         <p class="muted">{props.displayName}</p>
         <button class="btn pri" disabled={busy} onClick={login}>
