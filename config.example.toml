@@ -1,0 +1,28 @@
+# herdr-web 配置示例。复制到 ~/.config/herdr-web/config.toml 后填入真实值。
+# 本文件进 git，只允许出现占位值。
+
+public_origin = "https://example.com"   # 手机访问的源；rpId 取其主机名
+display_name = "my-workstation"         # 首页显示的工作站名称
+
+[gateway]
+port = 8080                             # 网关在工作站回环地址上的端口
+
+[herdr]
+socket = "~/.config/herdr/herdr.sock"
+
+[server]
+host = "203.0.113.10"                   # 公网服务器地址
+ssh_port = 22
+admin_user = "root"                     # 用于执行 server-setup 的管理账号
+tunnel_user = "herdrtun"                # 隧道专用账号（server-setup 会创建）
+remote_port = 18080                     # 隧道在服务器回环地址上的端口
+nginx_conf = "/etc/nginx/nginx.conf"
+
+[paths]
+data_dir = "~/.config/herdr-web"
+state_dir = "~/.local/state/herdr-web"
+claude_projects = "~/.claude/projects"
+codex_sessions = "~/.codex/sessions"
+
+[debug]
+ws_echo = false

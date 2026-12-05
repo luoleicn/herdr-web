@@ -1,0 +1,33 @@
+{
+  "name": "herdr-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Unofficial mobile web client for herdr",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "herdr-web": "dist/server/cli.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build": "npm run build:server",
+    "check:leaks": "bash scripts/check-leaks.sh"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/luoleicn/herdr-web.git"
+  },
+  "dependencies": {
+    "smol-toml": "^1.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

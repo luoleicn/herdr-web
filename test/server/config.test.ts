@@ -1,0 +1,67 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir, homedir } from 'node:os';
+import { join, isAbsolute } from 'node:path';
+import { loadConfig, defaultConfigPath, expandHome } from '../../src/server/config.js';
+
+const example = readFileSync(new URL('../../config.example.toml', import.meta.url), 'utf8');
+
+function writeTmp(content: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'hw-config-'));
+  const file = join(dir, 'config.toml');
+  writeFileSync(file, content);
+  return file;
+}
+
+describe('config', () => {
+  afterEach(() => {
+    delete process.env.HERDR_WEB_CONFIG;
+  });
+
+  it('loads example', () => {
+    const c = loadConfig(writeTmp(example));
+    expect(c.rpId).toBe('example.com');
+    expect(c.publicOrigin).toBe('https://example.com');
+    expect(c.basePath).toBe('/herdr');
+    expect(c.gateway.host).toBe('127.0.0.1');
+    expect(c.gateway.port).toBe(8080);
+    expect(c.server.remotePort).toBe(18080);
+    expect(c.server.tunnelUser).toBe('herdrtun');
+    expect(isAbsolute(c.paths.dataDir)).toBe(true);
+    expect(c.paths.dataDir).toBe(join(homedir(), '.config/herdr-web'));
+    expect(c.herdr.socket).toBe(join(homedir(), '.config/herdr/herdr.sock'));
+    expect(c.debug.wsEcho).toBe(false);
+  });
+
+  it('rejects non-https origin except localhost', () => {
+    expect(() =>
+      loadConfig(writeTmp(example.replace('https://example.com', 'http://example.com'))),
+    ).toThrow(/public_origin/);
+    const c = loadConfig(writeTmp(example.replace('https://example.com', 'http://localhost:8080')));
+    expect(c.rpId).toBe('localhost');
+  });
+
+  it('rejects missing required', () => {
+    const noHost = example.replace('host = "203.0.113.10"', '');
+    expect(() => loadConfig(writeTmp(noHost))).toThrow(/server\.host/);
+  });
+
+  it('uses defaults for paths and debug', () => {
+    const minimal = example.replace(/\[paths\][\s\S]*$/, '');
+    const c = loadConfig(writeTmp(minimal));
+    expect(c.paths.stateDir).toBe(join(homedir(), '.local/state/herdr-web'));
+    expect(c.debug.wsEcho).toBe(false);
+  });
+
+  it('env override', () => {
+    process.env.HERDR_WEB_CONFIG = '/tmp/x.toml';
+    expect(defaultConfigPath()).toBe('/tmp/x.toml');
+    delete process.env.HERDR_WEB_CONFIG;
+    expect(defaultConfigPath()).toBe(join(homedir(), '.config/herdr-web/config.toml'));
+  });
+
+  it('expands home', () => {
+    expect(expandHome('~/a')).toBe(join(homedir(), 'a'));
+    expect(expandHome('/abs')).toBe('/abs');
+  });
+});
