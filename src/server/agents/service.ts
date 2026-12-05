@@ -87,6 +87,12 @@ export class AgentService {
     }
   }
 
+  /** 实时查询 pane 上当前的 agent（不定位对话记录）。 */
+  async getRaw(paneId: string): Promise<RawAgent | null> {
+    const al = await this.d.herdr.request<AgentListResult>('agent.list', {});
+    return al.agents.find((a) => a.pane_id === paneId) ?? null;
+  }
+
   /** 实时查询一个 pane 当前的 agent（不存在或没有 agent 时为 null）。 */
   async resolve(paneId: string): Promise<{ raw: RawAgent; transcript: TranscriptRef } | null> {
     const al = await this.d.herdr.request<AgentListResult>('agent.list', {});

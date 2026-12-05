@@ -29,7 +29,7 @@ export class HerdrClient {
     this.timeoutMs = opts.timeoutMs ?? 5000;
   }
 
-  request<T>(method: HerdrMethod, params: Record<string, unknown>): Promise<T> {
+  request<T>(method: HerdrMethod, params: Record<string, unknown>, opts: { timeoutMs?: number } = {}): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const id = randomUUID();
       const sock = createConnection(this.socketPath);
@@ -44,7 +44,7 @@ export class HerdrClient {
       };
       const timer = setTimeout(
         () => finish(() => reject(new HerdrUnavailableError(`herdr ${method} timed out`))),
-        this.timeoutMs,
+        opts.timeoutMs ?? this.timeoutMs,
       );
       sock.setEncoding('utf8');
       sock.on('connect', () => sock.write(JSON.stringify({ id, method, params }) + '\n'));
