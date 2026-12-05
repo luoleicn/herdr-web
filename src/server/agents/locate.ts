@@ -3,7 +3,7 @@ import type { Config } from '../config.js';
 import type { HerdrClient } from '../herdr/client.js';
 import type { ProcessInfoResult, RawAgent } from '../herdr/types.js';
 import { findClaudeTranscript } from '../transcripts/claude.js';
-import { findCodexNative, findCodexRollout } from '../transcripts/codex.js';
+import { codexThreadName, findCodexByTitle, findCodexNative, findCodexRollout } from '../transcripts/codex.js';
 import { resolveTranscriptFile } from '../transcripts/file.js';
 
 export type TranscriptRef = { format: 'claude' | 'codex'; path: string; root: string } | { format: null; reason: string };
@@ -11,6 +11,7 @@ export type TranscriptRef = { format: 'claude' | 'codex'; path: string; root: st
 export const REASONS = {
   claudeMissing: '找不到这个 Claude 会话的对话记录',
   codexAmbiguous: '同一目录下有多个 Codex，无法确定对话记录',
+  codexUnconfirmed: '无法从近期记录中唯一确定这个 Codex 的对话',
   codexMissing: '找不到 Codex 对话记录',
   unsupported: '这种 agent 暂时只支持终端视图',
 } as const;
@@ -57,7 +58,17 @@ export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Pro
       const path = session.kind === 'path' ? await resolveTranscriptFile(session.value, root) : await findCodexNative(session.value, root);
       return path ? { format: 'codex', path, root } : { format: null, reason: REASONS.codexMissing };
     }
-    const siblings = ctx.all.filter((a) => a.agent === 'codex' && a.cwd === agent.cwd).length;
+    const peers = ctx.all.filter((a) => a.agent === 'codex' && a.cwd === agent.cwd);
+    const siblings = peers.length;
+    const name = codexThreadName(agent.terminal_title_stripped, agent.cwd);
+    if (name) {
+      if (peers.some(p => p.pane_id !== agent.pane_id && codexThreadName(p.terminal_title_stripped, p.cwd) === name)) {
+        return { format: null, reason: REASONS.codexUnconfirmed };
+      }
+      const match = await findCodexByTitle(name, agent.cwd, root);
+      if (match.status === 'found') return { format: 'codex', path: match.path, root };
+      if (match.status === 'ambiguous') return { format: null, reason: REASONS.codexUnconfirmed };
+    }
     let started = ctx.codexStart;
     if (started === undefined) {
       try {
@@ -72,7 +83,7 @@ export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Pro
     if (started === null) return { format: null, reason: REASONS.codexMissing };
     const r = await findCodexRollout({ cwd: agent.cwd, processStartMs: started, codexPanesInCwd: siblings }, root);
     if (r.status === 'found') return { format: 'codex', path: r.path, root };
-    return { format: null, reason: r.status === 'ambiguous' ? REASONS.codexAmbiguous : REASONS.codexMissing };
+    return { format: null, reason: r.status === 'ambiguous' ? REASONS.codexUnconfirmed : REASONS.codexMissing };
   }
 
   return { format: null, reason: REASONS.unsupported };

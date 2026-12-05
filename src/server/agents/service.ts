@@ -5,6 +5,7 @@ import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/cl
 import { HerdrShapeError, normalizeAgents, type ProcessInfoResult, type RawAgent, type SnapshotResult, type WorkspaceListResult } from '../herdr/types.js';
 import { FORMATS, lastAssistantLine } from '../transcripts/paging.js';
 import { transcriptState } from '../transcripts/file.js';
+import { codexThreadName } from '../transcripts/codex.js';
 import { parseDialog } from '../dialog.js';
 import { readVisible } from '../screen.js';
 import { locateTranscript, procStartMs, type TranscriptRef } from './locate.js';
@@ -151,7 +152,8 @@ export class AgentService {
     const native = raw.agent_session;
     const session = native?.agent === raw.agent && native.value ? [native.kind, native.value] : null;
     if (!session && started === null) return null;
-    return opaqueIdentity('agent', [raw.pane_id, raw.terminal_id, raw.agent, session, pid, started]);
+    const threadName = raw.agent === 'codex' && !session ? codexThreadName(raw.terminal_title_stripped, raw.cwd) : null;
+    return opaqueIdentity('agent', [raw.pane_id, raw.terminal_id, raw.agent, session, pid, started, threadName]);
   }
 
   private async processOwner(raw: RawAgent): Promise<ProcessOwner> {
@@ -220,7 +222,10 @@ export class AgentService {
   }
 
   private async ref(a: RawAgent, all: RawAgent[], owner?: ProcessOwner): Promise<TranscriptRef> {
-    const key = JSON.stringify([a.terminal_id, a.agent, a.agent_session?.kind, a.agent_session?.value, a.cwd]);
+    const peers = a.agent === 'codex' && !a.agent_session?.value
+      ? all.filter(p => p.agent === 'codex' && p.cwd === a.cwd).map(p => [p.pane_id, codexThreadName(p.terminal_title_stripped, p.cwd)])
+      : null;
+    const key = JSON.stringify([a.terminal_id, a.agent, a.agent_session?.kind, a.agent_session?.value, a.cwd, peers]);
     const ownerKey = owner && JSON.stringify(owner);
     const cached = this.refs.get(a.pane_id);
     if (cached && cached.key === key && (ownerKey === undefined || cached.ownerKey === ownerKey) &&
@@ -239,7 +244,7 @@ export class AgentService {
   }
 
   private async preview(a: RawAgent, ref: TranscriptRef): Promise<string> {
-    const key = `${a.revision}|${a.agent_status}|${ref.format ?? ''}`;
+    const key = JSON.stringify([a.revision, a.agent_status, ref.format && ref.path]);
     const cached = this.previews.get(a.pane_id);
     if (cached && cached.key === key) return cached.text;
     let text = '';

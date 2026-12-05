@@ -25,6 +25,24 @@ function stubFetch() {
 const liveStub = () => ({ watch: vi.fn<LiveHandle['watch']>(), touch: vi.fn(), resume: vi.fn(), close: vi.fn() });
 
 describe('AgentDetail', () => {
+  it('shows chat automatically when a terminal-only pane becomes identifiable', async () => {
+    const paneId = 'w1:p1';
+    let named = false;
+    const f = vi.fn(async (url: string) => {
+      const body = url.endsWith('/chat')
+        ? (named ? { mode: 'chat', agentId: 'new', items: [{ id: 'm', kind: 'user', text: 'fixture message', ts: null }], before: null, end: 1, transcriptId: 'test' }
+          : { mode: 'terminal', reason: '等待会话名称', agentId: 'old' })
+        : { paneId, text: '', revision: 1 };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', f);
+    const live = liveStub();
+    const page = render(<AgentDetail paneId={paneId} live={live} agent={summary({ paneId, chatMode: 'terminal' })} />);
+    await page.findByText('等待会话名称');
+    named = true;
+    page.rerender(<AgentDetail paneId={paneId} live={live} agent={summary({ paneId, chatMode: 'chat' })} />);
+    await page.findByText('fixture message');
+  });
   it('shows pause state and resumes on tap', async () => {
     stubFetch();
     const live = liveStub();

@@ -25,6 +25,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   latestView.current = view;
   const generation = useRef(0);
   const [request, setRequest] = useState(0);
+  const previousChatMode = useRef(agent?.chatMode);
+  const preferChat = useRef(true);
   const live = liveState.value;
 
   function reload() {
@@ -76,6 +78,16 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   useEffect(() => {
     if (live === 'open' && loadState === 'failed') reload();
   }, [live]);
+
+  // An unnamed Codex pane can acquire its thread title after this page opens.
+  useEffect(() => {
+    const mode = agent?.chatMode;
+    if (mode === 'chat' && previousChatMode.current !== 'chat' && reason && loadState === 'ready') {
+      if (preferChat.current) setView('chat');
+      reload();
+    }
+    previousChatMode.current = mode;
+  }, [agent?.chatMode]);
 
   useEffect(() => () => {
     props.live.watch(null, false);
@@ -142,10 +154,10 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
       )}
       {!dialog && followupError && <div class="comp-error" role="alert">{followupError}</div>}
       <div class="seg">
-        <button class={view === 'chat' ? 'on' : ''} onClick={() => setView('chat')}>
+        <button class={view === 'chat' ? 'on' : ''} onClick={() => { preferChat.current = true; setView('chat'); }}>
           对话
         </button>
-        <button class={view === 'terminal' ? 'on' : ''} onClick={() => setView('terminal')}>
+        <button class={view === 'terminal' ? 'on' : ''} onClick={() => { preferChat.current = false; setView('terminal'); }}>
           终端
         </button>
       </div>

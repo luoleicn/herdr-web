@@ -72,6 +72,16 @@ describe('codex transcript', () => {
     ).resolves.toEqual({ status: 'found', path: s.a });
   });
 
+  it('does not spend the header budget on records last modified before launch', async () => {
+    const s = sessions();
+    const dir = dayDir(s.root, s.now);
+    for (let i = 0; i < 70; i++) {
+      rollout(dir, `rollout-old-${i}.jsonl`, { cwd: '/w/p', thread_source: 'user' }, s.now - 10_000);
+    }
+    expect(await findCodexRollout({ cwd: '/w/p', processStartMs: s.now - 2000, codexPanesInCwd: 1, now: s.now }, s.root))
+      .toEqual({ status: 'found', path: s.a });
+  });
+
   it('does not choose by recency when two logs match one pane', async () => {
     const s = sessions();
     await expect(findCodexRollout({ cwd: '/w/p', processStartMs: s.start, codexPanesInCwd: 1, now: s.now }, s.root))
