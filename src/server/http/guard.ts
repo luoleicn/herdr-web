@@ -17,7 +17,7 @@ export interface SessionDeps {
   now?: () => number;
 }
 
-function cookieFromHeader(header: string | undefined): string | null {
+export function cookieFromHeader(header: string | undefined): string | null {
   if (!header) return null;
   for (const part of header.split(';')) {
     const [k, ...v] = part.trim().split('=');
@@ -32,10 +32,6 @@ export function deviceForToken(token: string | null | undefined, d: SessionDeps)
   const v = d.sessions.verify(token, (d.now ?? Date.now)());
   if (!v || !d.devices.get(v.deviceId)) return null;
   return v.deviceId;
-}
-
-export function verifySessionCookie(cookieHeader: string | undefined, d: SessionDeps): string | null {
-  return deviceForToken(cookieFromHeader(cookieHeader), d);
 }
 
 export function requireSession(d: SessionDeps) {

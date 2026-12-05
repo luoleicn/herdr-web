@@ -123,6 +123,10 @@ export function createLive(o: LiveOptions): LiveHandle {
     },
     touch() {
       if (state === 'open') armIdle();
+      else if (state === 'paused') {
+        attempt = 0;
+        connect();
+      }
     },
     resume() {
       if (state === 'paused' || state === 'offline') {

@@ -46,11 +46,34 @@ describe('api client', () => {
     await expect(apiFetch('/me')).rejects.toBeInstanceOf(OfflineError);
   });
 
-  it('treats network failure and 502/504 as offline', async () => {
+  it('treats network failure and html 502/504 as offline', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
     await expect(api.me()).rejects.toBeInstanceOf(OfflineError);
-    vi.stubGlobal('fetch', respond(502, '{"error":"x"}'));
+    vi.stubGlobal('fetch', respond(502, '<html>bad gateway</html>', 'text/html'));
     await expect(api.me()).rejects.toBeInstanceOf(OfflineError);
+  });
+
+  it('json 502/504 from the gateway are api errors', async () => {
+    vi.stubGlobal('fetch', respond(504, '{"error":"agent_not_ready"}'));
+    const e = await api.reject('w1:p1', 'x').catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(ApiError);
+    expect((e as ApiError).code).toBe('agent_not_ready');
+  });
+
+  it('keys can carry the dialog the user saw', async () => {
+    const f = respond(200, '{"ok":true}');
+    vi.stubGlobal('fetch', f);
+    await api.keys('w1:p1', ['1'], { title: 'T', detail: 'D' });
+    expect((f.mock.calls[0]![1] as RequestInit).body).toBe('{"keys":["1"],"dialog":{"title":"T","detail":"D"}}');
+  });
+
+  it('announces 401 so the app can return to login', async () => {
+    vi.stubGlobal('fetch', respond(401, '{"error":"unauthorized"}'));
+    const seen = vi.fn();
+    window.addEventListener('herdr-web:unauthorized', seen);
+    await api.prompt('w1:p1', 'x').catch(() => undefined);
+    window.removeEventListener('herdr-web:unauthorized', seen);
+    expect(seen).toHaveBeenCalledTimes(1);
   });
 
   it('json 503 from the gateway is an api error, not offline', async () => {

@@ -110,6 +110,15 @@ describe('live connection', () => {
     expect(FakeWS.instances).toHaveLength(2);
   });
 
+  it('touch while paused resumes', () => {
+    const l = make();
+    last().open();
+    vi.advanceTimersByTime(600_000);
+    expect(state()).toBe('paused');
+    l.touch();
+    expect(FakeWS.instances).toHaveLength(2);
+  });
+
   it('touch resets idle', () => {
     const l = make();
     last().open();

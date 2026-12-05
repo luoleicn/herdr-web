@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { api, OfflineError, type Me } from './api';
+import { api, OfflineError, UNAUTHORIZED_EVENT, type Me } from './api';
 import { parseRoute, navigate, type Route } from './router';
 import { Login } from './pages/Login';
 import { Enroll } from './pages/Enroll';
@@ -39,6 +39,15 @@ export function App() {
   useEffect(() => {
     if (authed) ensureLive();
   }, [authed]);
+
+  useEffect(() => {
+    const onUnauthorized = () => {
+      stopLive();
+      void refreshMe();
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+  }, []);
 
   useEffect(() => {
     if (liveState.value === 'unauthorized') {

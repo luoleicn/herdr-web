@@ -54,6 +54,12 @@ node dist/server/cli.js enroll
 
 开发：`npm test`、`npm run typecheck`；提交前钩子会运行 `scripts/check-leaks.sh`（运行一次 `bash scripts/install-hooks.sh` 启用，敏感词清单放在不进仓库的 `private/leak-patterns.txt`）。
 
+## 安全前提
+
+- herdr-web 能让手机给 agent 发消息，等同于能在你的电脑上执行命令，请按 SSH 登录的级别对待它。
+- 它和所在域名的其他页面**同源**：这个域名上不能有任何不可信内容（第三方脚本、用户上传、有 XSS 的应用）。做不到的话，给它单独一个子域名。
+- 公网服务器会看到明文流量（TLS 在 nginx 终止），必须是你信任的机器。
+
 ## 配置原则
 
 所有和部署有关的信息都只放在不进仓库的本地配置里，默认是 `~/.config/herdr-web/config.toml`，仓库只提供带占位符的示例配置。这些信息包括域名、服务器地址、端口、账号名。

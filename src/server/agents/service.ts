@@ -2,14 +2,15 @@ import { stat } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { AgentStatus, AgentSummary, AgentsSnapshot, Dialog, WorkspaceGroup } from '../../shared/types.js';
 import type { Config } from '../config.js';
-import { HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
-import type { AgentListResult, PaneReadResult, RawAgent, SnapshotResult, WorkspaceListResult } from '../herdr/types.js';
+import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
+import { HerdrShapeError, normalizeAgents, type PaneReadResult, type RawAgent, type SnapshotResult, type WorkspaceListResult } from '../herdr/types.js';
 import { FORMATS, lastAssistantLine } from '../transcripts/paging.js';
 import { parseDialog } from '../dialog.js';
 import { locateTranscript, type TranscriptRef } from './locate.js';
 import type { SeenStore } from './seen.js';
 
 export const SUPPORTED_PROTOCOLS = [22];
+const PROTOCOL_RECHECK_MS = 60_000;
 const REF_TTL_MS = 30_000;
 const PREVIEW_MAX = 120;
 
@@ -44,6 +45,7 @@ function paneNumber(paneId: string): number {
 
 export class AgentService {
   private protocolOk: boolean | null = null;
+  private protocolCheckedAt = 0;
   private readonly refs = new Map<string, { key: string; ref: TranscriptRef; at: number }>();
   private readonly previews = new Map<string, { key: string; text: string }>();
   private readonly changes = new Map<string, { seq: number; at: number | null }>();
@@ -59,17 +61,23 @@ export class AgentService {
   async list(): Promise<AgentsSnapshot> {
     const displayName = this.d.config.displayName;
     try {
-      if (this.protocolOk === null) {
+      if (this.protocolOk === null || this.now() - this.protocolCheckedAt >= PROTOCOL_RECHECK_MS) {
         const s = await this.d.herdr.request<SnapshotResult>('session.snapshot', {});
-        this.protocolOk = SUPPORTED_PROTOCOLS.includes(s.snapshot.protocol);
+        this.protocolOk = SUPPORTED_PROTOCOLS.includes(s?.snapshot?.protocol);
+        this.protocolCheckedAt = this.now();
+        // herdr 可能已重启或升级：pane id 会复用，缓存一并作废
+        this.refs.clear();
+        this.previews.clear();
       }
       if (!this.protocolOk) return { herdr: 'incompatible', displayName, groups: [] };
 
       const [ws, al] = await Promise.all([
         this.d.herdr.request<WorkspaceListResult>('workspace.list', {}),
-        this.d.herdr.request<AgentListResult>('agent.list', {}),
+        this.d.herdr.request<unknown>('agent.list', {}),
       ]);
-      const summaries = await Promise.all(al.agents.map((a) => this.summarize(a, al.agents)));
+      if (!Array.isArray(ws?.workspaces)) throw new HerdrShapeError('workspace.list: workspaces is not an array');
+      const agents = normalizeAgents(al);
+      const summaries = await Promise.all(agents.map((a) => this.summarize(a, agents)));
       const groups: WorkspaceGroup[] = [...ws.workspaces]
         .sort((a, b) => a.number - b.number)
         .map((w) => ({
@@ -79,26 +87,28 @@ export class AgentService {
         }));
       return { herdr: 'ok', displayName, groups };
     } catch (e) {
-      if (e instanceof HerdrUnavailableError) {
+      if (e instanceof HerdrUnavailableError || e instanceof HerdrError) {
         this.protocolOk = null;
         return { herdr: 'unavailable', displayName, groups: [] };
       }
-      throw e;
+      // 返回结构和预期不符：多半是 herdr 版本变了
+      this.protocolOk = null;
+      return { herdr: 'incompatible', displayName, groups: [] };
     }
   }
 
-  /** 实时查询 pane 上当前的 agent（不定位对话记录）。 */
+  /** 实时查询 pane 上当前的 agent（不定位对话记录）；pane 上没有 agent 时为 null。 */
   async getRaw(paneId: string): Promise<RawAgent | null> {
-    const al = await this.d.herdr.request<AgentListResult>('agent.list', {});
-    return al.agents.find((a) => a.pane_id === paneId) ?? null;
+    const agents = normalizeAgents(await this.d.herdr.request<unknown>('agent.list', {}));
+    return agents.find((a) => a.pane_id === paneId) ?? null;
   }
 
   /** 实时查询一个 pane 当前的 agent（不存在或没有 agent 时为 null）。 */
   async resolve(paneId: string): Promise<{ raw: RawAgent; transcript: TranscriptRef } | null> {
-    const al = await this.d.herdr.request<AgentListResult>('agent.list', {});
-    const raw = al.agents.find((a) => a.pane_id === paneId);
+    const agents = normalizeAgents(await this.d.herdr.request<unknown>('agent.list', {}));
+    const raw = agents.find((a) => a.pane_id === paneId);
     if (!raw) return null;
-    return { raw, transcript: await this.ref(raw, al.agents) };
+    return { raw, transcript: await this.ref(raw, agents) };
   }
 
   markSeen(paneId: string): void {

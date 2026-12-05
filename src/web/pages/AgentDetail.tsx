@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { AgentSummary, ClientKey } from '../../shared/types';
 import { api } from '../api';
 import { kindName, statusLabel } from '../agents-view';
 import { ChatStore } from '../chat-store';
 import type { LiveHandle } from '../live';
 import { navigate } from '../router';
-import { onChat, screen } from '../state';
+import { liveState, onChat, screen, snapshot } from '../state';
+import { ConnectionBanner } from '../components/ConnectionBanner';
 import { ChatView } from '../components/ChatView';
 import { Composer } from '../components/Composer';
 import { ConfirmSheet } from '../components/ConfirmSheet';
@@ -18,10 +19,13 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const [reason, setReason] = useState('');
   const [loaded, setLoaded] = useState(false);
 
+  const [reloads, setReloads] = useState(0);
   useEffect(() => {
     let cancelled = false;
-    setLoaded(false);
-    setReason('');
+    if (reloads === 0) {
+      setLoaded(false);
+      setReason('');
+    }
     api
       .chat(paneId)
       .then((r) => {
@@ -29,7 +33,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         if (r.mode === 'chat') store.setInitial(r);
         else {
           setReason(r.reason);
-          setView('terminal');
+          if (reloads === 0) setView('terminal');
         }
         setLoaded(true);
       })
@@ -41,7 +45,16 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
       cancelled = true;
       off();
     };
-  }, [paneId]);
+  }, [paneId, reloads]);
+
+  // 连接重新建立（从后台回来、暂停后继续、断线重连）时重新拉一次，补上离开期间的变化
+  const opens = useRef(0);
+  const live = liveState.value;
+  useEffect(() => {
+    if (live !== 'open') return;
+    opens.current += 1;
+    if (opens.current > 1) setReloads((n) => n + 1);
+  }, [live]);
 
   useEffect(() => {
     props.live.watch(paneId, view === 'terminal');
@@ -68,6 +81,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const scr = screen.value?.paneId === paneId ? screen.value : null;
   const dialog = blocked ? scr?.dialog ?? null : null;
   const sendKey = async (k: ClientKey) => void (await api.keys(paneId, [k]));
+  const herdrState = snapshot.value?.herdr ?? null;
+  const showBanner = live === 'paused' || live === 'offline' || (herdrState !== null && herdrState !== 'ok');
 
   const kind = agent?.kind ?? '';
   const name = kindName(kind || 'agent');
@@ -86,6 +101,11 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         </div>
         {agent && <span class={`pill ${agent.status}`}>{statusLabel(agent.status)}</span>}
       </div>
+      {showBanner && (
+        <div class="detail-banner">
+          <ConnectionBanner live={live} herdr={herdrState} displayName="" onResume={() => props.live.resume()} />
+        </div>
+      )}
       <div class="seg">
         <button class={view === 'chat' ? 'on' : ''} onClick={() => setView('chat')}>
           对话
@@ -126,9 +146,12 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
       {view === 'chat' &&
         (dialog ? (
           <ConfirmSheet
+            key={`${scr?.revision ?? ''}|${JSON.stringify(dialog)}`}
             dialog={dialog}
             agentKind={kind}
-            onChoose={async (key) => sendKey(key as ClientKey)}
+            onChoose={async (key) =>
+              void (await api.keys(paneId, [key as ClientKey], { title: dialog.title, detail: dialog.detail }))
+            }
             onRejectWithMessage={async (text) => void (await api.reject(paneId, text))}
             onOpenTerminal={() => setView('terminal')}
           />

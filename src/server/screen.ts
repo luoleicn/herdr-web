@@ -1,5 +1,5 @@
-import type { ScreenSnapshot } from '../shared/types.js';
-import { parseDialog } from './dialog.js';
+import type { Dialog, ScreenSnapshot } from '../shared/types.js';
+import { DEFAULT_TITLE, parseDialog } from './dialog.js';
 import type { HerdrClient } from './herdr/client.js';
 import type { PaneReadResult, RawAgent } from './herdr/types.js';
 
@@ -15,7 +15,23 @@ export async function readScreen(herdr: HerdrClient, raw: RawAgent): Promise<Scr
   let dialog = null;
   if (raw.agent_status === 'blocked') {
     const v = await herdr.request<PaneReadResult>('pane.read', { pane_id: raw.pane_id, source: 'visible', format: 'text' });
-    dialog = parseDialog(v.read.text);
+    dialog = parseDialog(v.read.text) ?? fallbackDialog(v.read.text);
   }
   return { paneId: raw.pane_id, text: r.read.text, revision: r.read.revision, dialog };
+}
+
+/** 认不出确认框时的兜底卡片：显示画面最后几行，引导去终端视图处理。 */
+export function fallbackDialog(visible: string): Dialog {
+  const lines = visible
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0)
+    .slice(-8);
+  return { title: DEFAULT_TITLE, detail: lines.join('\n'), options: [] };
+}
+
+/** 当前画面上的确认框（认不出时为 null）。 */
+export async function currentDialog(herdr: HerdrClient, paneId: string): Promise<Dialog | null> {
+  const v = await herdr.request<PaneReadResult>('pane.read', { pane_id: paneId, source: 'visible', format: 'text' });
+  return parseDialog(v.read.text);
 }

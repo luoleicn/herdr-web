@@ -118,4 +118,23 @@ describe('cli device management', () => {
     const audit = readFileSync(join(home, '.local/state/herdr-web/audit.log'), 'utf8');
     expect(audit).toContain('"action":"revoke"');
   });
+
+  it('revoke requires an unambiguous target and devices prints full ids', async () => {
+    await runCli(['init'], memIO());
+    const { DeviceStore } = await import('../../src/server/auth/devices.js');
+    const dir = join(home, '.config/herdr-web');
+    const store = new DeviceStore(join(dir, 'devices.json'));
+    store.add({ id: 'AAAAAAAA-one', name: '手机', publicKey: 'pk', counter: 0, createdAt: 1 });
+    store.add({ id: 'AAAAAAAA-two', name: '手机', publicKey: 'pk', counter: 0, createdAt: 2 });
+    const list = memIO();
+    await runCli(['devices'], list);
+    expect(list.out).toContain('AAAAAAAA-one');
+    const amb = memIO();
+    expect(await runCli(['revoke', '手机'], amb)).toBe(1);
+    expect(amb.err).toContain('不唯一');
+    expect(await runCli(['revoke', 'AAAAAAAA'], memIO())).toBe(1);
+    const ok = memIO();
+    expect(await runCli(['revoke', 'AAAAAAAA-tw'], ok)).toBe(0);
+    expect(store.list().map((d) => d.id)).toEqual(['AAAAAAAA-one']);
+  });
 });

@@ -10,14 +10,39 @@ RP_ID='{{RP_ID}}'
 NGINX_CONF='{{NGINX_CONF}}'
 SSHD_CONF=/etc/ssh/sshd_config
 INCLUDE_LINE='include /etc/nginx/herdr-web/locations.conf;'
+# 备份放在配置目录之外：放在 sites-enabled/ 等目录里会被 include 通配符当成配置加载
+BACKUP_DIR=/var/backups/herdr-web
+install -d -m 700 "$BACKUP_DIR"
+
+backup() {
+  cp -p "$1" "$BACKUP_DIR/$(basename "$1").$TS"
+  echo "$BACKUP_DIR/$(basename "$1").$TS"
+}
+
+# 旧版本脚本把备份放在配置文件旁边，挪走
+for f in "$SSHD_CONF".herdr-web.bak.* "$NGINX_CONF".herdr-web.bak.*; do
+  [ -e "$f" ] && mv "$f" "$BACKUP_DIR/"
+done
 
 echo "== 1/4 隧道账号 $TUNNEL_USER"
-if ! id "$TUNNEL_USER" >/dev/null 2>&1; then
+if id "$TUNNEL_USER" >/dev/null 2>&1; then
+  # 只接管本脚本创建的（不能登录的）账号，绝不覆盖普通账号的 authorized_keys
+  case "$(getent passwd "$TUNNEL_USER" | cut -d: -f7)" in
+    */nologin|*/false) ;;
+    *)
+      echo "账号 $TUNNEL_USER 已存在且可以登录，拒绝改动它；请换一个 tunnel_user" >&2
+      exit 1
+      ;;
+  esac
+else
   useradd -r -m -s /usr/sbin/nologin "$TUNNEL_USER"
 fi
 TUNNEL_HOME=$(getent passwd "$TUNNEL_USER" | cut -d: -f6)
 TUNNEL_GROUP=$(id -gn "$TUNNEL_USER")
 install -d -m 700 -o "$TUNNEL_USER" -g "$TUNNEL_GROUP" "$TUNNEL_HOME/.ssh"
+if [ -f "$TUNNEL_HOME/.ssh/authorized_keys" ]; then
+  backup "$TUNNEL_HOME/.ssh/authorized_keys" >/dev/null
+fi
 cat > "$TUNNEL_HOME/.ssh/authorized_keys" <<'HERDR_WEB_KEY'
 restrict,port-forwarding {{TUNNEL_PUBKEY}}
 HERDR_WEB_KEY
@@ -25,17 +50,30 @@ chown "$TUNNEL_USER:$TUNNEL_GROUP" "$TUNNEL_HOME/.ssh/authorized_keys"
 chmod 600 "$TUNNEL_HOME/.ssh/authorized_keys"
 
 echo "== 2/4 sshd"
-cp -p "$SSHD_CONF" "$SSHD_CONF.herdr-web.bak.$TS"
-sed -i '/^# BEGIN herdr-web$/,/^# END herdr-web$/d' "$SSHD_CONF"
-read -r SSH_MAJ SSH_MIN <<<"$(ssh -V 2>&1 | sed -n 's/^OpenSSH_\([0-9]*\)\.\([0-9]*\).*/\1 \2/p')"
+SSHD_BAK=$(backup "$SSHD_CONF")
+if grep -q '^# BEGIN herdr-web$' "$SSHD_CONF"; then
+  if ! grep -q '^# END herdr-web$' "$SSHD_CONF"; then
+    echo "$SSHD_CONF 里有 BEGIN herdr-web 却没有 END 标记，请手动检查" >&2
+    exit 1
+  fi
+  sed -i '/^# BEGIN herdr-web$/,/^# END herdr-web$/d' "$SSHD_CONF"
+fi
+read -r SSH_MAJ SSH_MIN <<<"$( (sshd -V 2>&1 || true) | sed -n 's/^OpenSSH_\([0-9]*\)\.\([0-9]*\).*/\1 \2/p' | head -1)"
+if [ -z "${SSH_MAJ:-}" ]; then
+  read -r SSH_MAJ SSH_MIN <<<"$( (ssh -V 2>&1 || true) | sed -n 's/^OpenSSH_\([0-9]*\)\.\([0-9]*\).*/\1 \2/p')"
+fi
 {
   echo '# BEGIN herdr-web'
   echo "Match User $TUNNEL_USER"
   echo '    AllowTcpForwarding remote'
+  echo '    AllowStreamLocalForwarding no'
+  echo '    GatewayPorts no'
+  echo '    PermitTunnel no'
   echo '    PermitTTY no'
   echo '    X11Forwarding no'
   echo '    AllowAgentForwarding no'
   echo '    PasswordAuthentication no'
+  echo '    ForceCommand /usr/sbin/nologin'
   echo '    ClientAliveInterval 30'
   echo '    ClientAliveCountMax 3'
   if [ "${SSH_MAJ:-0}" -gt 7 ] || { [ "${SSH_MAJ:-0}" -eq 7 ] && [ "${SSH_MIN:-0}" -ge 8 ]; }; then
@@ -44,11 +82,11 @@ read -r SSH_MAJ SSH_MIN <<<"$(ssh -V 2>&1 | sed -n 's/^OpenSSH_\([0-9]*\)\.\([0-
   echo '# END herdr-web'
 } >> "$SSHD_CONF"
 if ! sshd -t; then
-  cp -p "$SSHD_CONF.herdr-web.bak.$TS" "$SSHD_CONF"
+  cp -p "$SSHD_BAK" "$SSHD_CONF"
   echo "sshd -t 失败，已恢复 $SSHD_CONF" >&2
   exit 1
 fi
-systemctl reload ssh
+systemctl reload ssh 2>/dev/null || systemctl reload sshd
 
 echo "== 3/4 nginx"
 install -d -m 755 /etc/nginx/herdr-web /var/www/herdr-web
@@ -59,10 +97,10 @@ cat > /var/www/herdr-web/offline.html <<'HERDR_WEB_OFFLINE'
 {{OFFLINE_HTML}}
 HERDR_WEB_OFFLINE
 chmod 644 /etc/nginx/herdr-web/locations.conf /var/www/herdr-web/offline.html
-cp -p "$NGINX_CONF" "$NGINX_CONF.herdr-web.bak.$TS"
+NGINX_BAK=$(backup "$NGINX_CONF")
 if ! grep -qF "$INCLUDE_LINE" "$NGINX_CONF"; then
   RP_RE=${RP_ID//./\\.}
-  LINES=$(grep -n -E "^[[:space:]]*server_name[[:space:]].*[[:space:]]${RP_RE}([[:space:];]|$)" "$NGINX_CONF" | cut -d: -f1 || true)
+  LINES=$(grep -n -E "^[[:space:]]*server_name([[:space:]]+[^[:space:];#]+)*[[:space:]]+${RP_RE}([[:space:];]|$)" "$NGINX_CONF" | cut -d: -f1 || true)
   COUNT=$(printf '%s\n' "$LINES" | grep -c . || true)
   if [ "$COUNT" != 1 ]; then
     echo "在 $NGINX_CONF 中找到 $COUNT 行包含 $RP_ID 的 server_name；请手动把 '$INCLUDE_LINE' 加进它的 HTTPS server 块" >&2
@@ -74,7 +112,7 @@ if ! grep -qF "$INCLUDE_LINE" "$NGINX_CONF"; then
   rm -f "$TMP"
 fi
 if ! nginx -t; then
-  cp -p "$NGINX_CONF.herdr-web.bak.$TS" "$NGINX_CONF"
+  cp -p "$NGINX_BAK" "$NGINX_CONF"
   echo "nginx -t 失败，已恢复 $NGINX_CONF" >&2
   exit 1
 fi
@@ -86,4 +124,4 @@ if [ "$CODE" != 301 ]; then
   echo "明文 HTTP 访问 /herdr/ 应返回 301，实际为 $CODE" >&2
   exit 1
 fi
-echo "herdr-web 服务器配置完成"
+echo "herdr-web 服务器配置完成（备份在 $BACKUP_DIR）"

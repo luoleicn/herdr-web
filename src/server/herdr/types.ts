@@ -46,3 +46,23 @@ export interface SnapshotResult { type: 'session_snapshot'; snapshot: { version:
 export interface ProcessInfoResult {
   process_info: { foreground_processes: Array<{ pid: number; name: string; argv: string[] }> };
 }
+
+export class HerdrShapeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'HerdrShapeError';
+  }
+}
+
+/** 规整 agent.list 结果：只保留真正有 agent 的 pane；cwd 为空时用空串。 */
+export function normalizeAgents(result: unknown): RawAgent[] {
+  const agents = (result as { agents?: unknown } | null)?.agents;
+  if (!Array.isArray(agents)) throw new HerdrShapeError('agent.list: agents is not an array');
+  return agents.flatMap((a): RawAgent[] => {
+    if (typeof a !== 'object' || a === null) return [];
+    const r = a as Record<string, unknown>;
+    if (typeof r.pane_id !== 'string' || typeof r.workspace_id !== 'string') return [];
+    if (typeof r.agent !== 'string' || r.agent.length === 0) return [];
+    return [{ ...(r as unknown as RawAgent), cwd: typeof r.cwd === 'string' ? r.cwd : '' }];
+  });
+}

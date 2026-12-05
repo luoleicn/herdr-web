@@ -21,6 +21,7 @@ export interface AuthDeps {
 }
 
 const CHALLENGE_TTL_MS = 60_000;
+const MAX_CHALLENGES = 1000;
 const ENROLL_PENDING_TTL_MS = 5 * 60_000;
 
 export function authRoutes(d: AuthDeps): FastifyPluginAsync {
@@ -86,7 +87,7 @@ export function authRoutes(d: AuthDeps): FastifyPluginAsync {
         });
         if (!cred) return reply.code(400).send({ error: 'verify_failed' });
         pendingEnroll = null;
-        d.devices.add({ ...cred, name: pending.deviceName, createdAt: now() });
+        d.devices.add({ ...cred, name: d.devices.uniqueName(pending.deviceName), createdAt: now() });
         d.enroll.consume();
         d.audit.write({ deviceId: cred.id, action: 'enroll', detail: pending.deviceName });
         setSession(reply, cred.id);
@@ -94,18 +95,19 @@ export function authRoutes(d: AuthDeps): FastifyPluginAsync {
       },
     );
 
-    app.post('/api/auth/login/options', { preHandler: [origin, limited] }, async () => {
+    app.post('/api/auth/login/options', { preHandler: [origin] }, async () => {
       const { options, challenge } = await d.verifier.authenticationOptions({ rpId: d.config.rpId });
       const challengeId = randomBytes(16).toString('base64url');
       const t = now();
       for (const [k, v] of challenges) if (v.expiresAt <= t) challenges.delete(k);
       challenges.set(challengeId, { challenge, expiresAt: t + CHALLENGE_TTL_MS });
+      while (challenges.size > MAX_CHALLENGES) challenges.delete(challenges.keys().next().value!);
       return { challengeId, options };
     });
 
     app.post<{ Body: { challengeId?: unknown; response?: { id?: unknown } } }>(
       '/api/auth/login/verify',
-      { preHandler: [origin, limited] },
+      { preHandler: [origin] },
       async (req, reply) => {
         const id = typeof req.body?.challengeId === 'string' ? req.body.challengeId : '';
         const pending = challenges.get(id);

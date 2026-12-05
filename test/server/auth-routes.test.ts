@@ -110,12 +110,25 @@ describe('auth routes', () => {
     expect(failed.json()).toEqual({ error: 'verify_failed' });
   });
 
-  it('rate limited', async () => {
+  it('rate limits enrollment but not login', async () => {
     const { app } = await setup();
-    const codes: number[] = [];
-    for (let i = 0; i < 11; i++) codes.push((await app.inject(post('/herdr/api/auth/login/options', {}))).statusCode);
-    expect(codes.slice(0, 10).every((c) => c === 200)).toBe(true);
-    expect(codes[10]).toBe(429);
+    const login: number[] = [];
+    for (let i = 0; i < 30; i++) login.push((await app.inject(post('/herdr/api/auth/login/options', {}))).statusCode);
+    expect(login.every((c) => c === 200)).toBe(true);
+    const enroll: number[] = [];
+    for (let i = 0; i < 11; i++) {
+      enroll.push((await app.inject(post('/herdr/api/auth/enroll/options', { code: 'x', deviceName: 'x' }))).statusCode);
+    }
+    expect(enroll[10]).toBe(429);
+  });
+
+  it('enrolled device names are unique', async () => {
+    const { app, deps } = await setup();
+    deps.devices.add({ id: 'cred-0', name: '我的手机', publicKey: 'pk', counter: 0, createdAt: 1 });
+    const code = deps.enroll.issue(Date.now());
+    await app.inject(post('/herdr/api/auth/enroll/options', { code, deviceName: '我的手机' }));
+    await app.inject(post('/herdr/api/auth/enroll/verify', { code, response: { ok: true } }));
+    expect(deps.devices.list().map((d) => d.name).sort()).toEqual(['我的手机', '我的手机 2']);
   });
 
   it('me', async () => {
