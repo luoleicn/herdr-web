@@ -78,3 +78,9 @@ node dist/server/cli.js enroll
 [MIT](LICENSE)
 
 herdr-web is not affiliated with or endorsed by the herdr project.
+
+## 商标
+
+`src/web/assets/` 里的产品图标（Claude Code、Codex、Antigravity）及相关名称是各自所有者（Anthropic、OpenAI、Google）的商标，仅用于在列表中标明 agent 类型。这些图标**不在 MIT 许可范围内**，其使用受各所有者的商标和品牌规范约束。herdr-web 与这些公司没有任何关联，也未获得其认可。
+
+The product icons in `src/web/assets/` (Claude Code, Codex, Antigravity) and the related names are trademarks of their respective owners (Anthropic, OpenAI, Google) and are used only to identify agent types. They are **not covered by the MIT license**; their use is subject to each owner's trademark and brand guidelines. herdr-web is not affiliated with or endorsed by these companies.

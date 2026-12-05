@@ -1,12 +1,25 @@
 import type { AgentStatus } from '../../shared/types';
+import antigravityIcon from '../assets/antigravity.svg';
+import claudeCodeIcon from '../assets/claude-code.png';
+import codexIcon from '../assets/codex.png';
 
-export function AgentIcon(props: { kind: string; status?: AgentStatus }) {
-  const known = props.kind === 'claude' || props.kind === 'codex';
-  const glyph = props.kind === 'claude' ? '✳' : props.kind === 'codex' ? '›_' : props.kind.charAt(0).toUpperCase();
+// Official product icons from Google, the Claude Code extension listing, and OpenAI.
+const icons = new Map([
+  ['agy', { src: antigravityIcon, label: 'Antigravity CLI' }],
+  ['claude', { src: claudeCodeIcon, label: 'Claude Code' }],
+  ['codex', { src: codexIcon, label: 'Codex' }],
+]);
+
+export function AgentIcon({ kind, status }: { kind: string; status?: AgentStatus }) {
+  const icon = icons.get(kind);
   return (
-    <div class={`ic ${known ? props.kind : 'other'}`} aria-hidden="true">
-      {glyph}
-      {props.status && <span class={`sd ${props.status}`} />}
+    <div class={icon ? 'ic' : 'ic other'}>
+      {icon ? (
+        <img src={icon.src} alt={icon.label} />
+      ) : (
+        <span aria-hidden="true">{kind.charAt(0).toUpperCase()}</span>
+      )}
+      {status && <span class={`sd ${status}`} aria-hidden="true" />}
     </div>
   );
 }

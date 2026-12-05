@@ -5,6 +5,7 @@ import type { LiveState } from '../live';
 import { AgentCard } from '../components/AgentCard';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { FilterChips } from '../components/FilterChips';
+import { ThemePicker } from '../components/ThemePicker';
 
 export function AgentList(props: {
   snapshot: AgentsSnapshot | null;
@@ -37,12 +38,15 @@ export function AgentList(props: {
             onResume={props.onResume}
           />
         </div>
-        <button class="avatar" aria-label="账户" onClick={() => setMenu(!menu)}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="8" r="4" />
-            <path d="M4 21c0-4 3.6-7 8-7s8 3 8 7" />
-          </svg>
-        </button>
+        <div class="lh-actions">
+          <ThemePicker />
+          <button class="lh-action" aria-label="账户" onClick={() => setMenu(!menu)}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="8" r="4" />
+              <path d="M4 21c0-4 3.6-7 8-7s8 3 8 7" />
+            </svg>
+          </button>
+        </div>
       </div>
       {menu && (
         <>

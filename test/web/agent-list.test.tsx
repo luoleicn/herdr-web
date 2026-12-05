@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, fireEvent, cleanup, within } from '@testing-library/preact';
+import antigravityIcon from '../../src/web/assets/antigravity.svg';
 import { AgentCard } from '../../src/web/components/AgentCard.js';
 import { ConnectionBanner } from '../../src/web/components/ConnectionBanner.js';
 import { AgentList } from '../../src/web/pages/AgentList.js';
+import { initTheme, setThemePreference } from '../../src/web/theme.js';
 import { summary, snapshot } from './fixtures.js';
 
 afterEach(() => {
@@ -26,6 +28,11 @@ describe('agent list ui', () => {
   it('unseen dot', () => {
     const { container } = render(<AgentCard agent={summary({ paneId: 'w1:p4', status: 'done', unseen: true })} now={0} />);
     expect(container.querySelector('.item')!.classList.contains('unseen')).toBe(true);
+  });
+
+  it('renders the Antigravity CLI icon for agy', () => {
+    const { getByRole } = render(<AgentCard agent={summary({ paneId: 'w1:p6', kind: 'agy' })} now={0} />);
+    expect(getByRole('img', { name: 'Antigravity CLI' }).getAttribute('src')).toBe(antigravityIcon);
   });
 
   it('banner states', () => {
@@ -60,6 +67,38 @@ describe('agent list ui', () => {
     expect(container.textContent).toContain('没有 agent');
     fireEvent.click(within(container.querySelector('.chips') as HTMLElement).getByText('进行中'));
     expect(container.querySelectorAll('.item')).toHaveLength(2);
+  });
+
+  it('follows the system until a theme is chosen and restores the saved choice', () => {
+    const system = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal('matchMedia', () => system);
+    const root = document.documentElement;
+    let stopTheme = initTheme();
+    try {
+      const { getByRole } = render(
+        <AgentList snapshot={snapshot()} live="open" displayName="my-workstation" onResume={() => {}} onLogout={() => {}} />,
+      );
+      expect(root.dataset.theme).toBe('dark');
+      fireEvent.click(getByRole('button', { name: '显示主题（跟随系统）' }));
+      fireEvent.click(getByRole('button', { name: '浅色' }));
+      expect(root.dataset.theme).toBe('light');
+
+      stopTheme();
+      stopTheme = initTheme();
+      expect(root.dataset.theme).toBe('light');
+      fireEvent.click(getByRole('button', { name: '显示主题（浅色）' }));
+      fireEvent.click(getByRole('button', { name: '跟随系统' }));
+      expect(root.dataset.theme).toBe('dark');
+
+      system.matches = false;
+      system.dispatchEvent(new Event('change'));
+      expect(root.dataset.theme).toBe('light');
+    } finally {
+      stopTheme();
+      setThemePreference('system');
+      delete root.dataset.theme;
+      vi.unstubAllGlobals();
+    }
   });
 
   it('account menu logs out without window.confirm', () => {
