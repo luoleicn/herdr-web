@@ -28,8 +28,9 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const [followupError, setFollowupError] = useState('');
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const viewport = command !== null;
-  const latestWatch = useRef({ view, viewport });
-  latestWatch.current = { view, viewport };
+  const showScreen = view === 'terminal' || viewport;
+  const latestView = useRef({ view, viewport, showScreen });
+  latestView.current = { view, viewport, showScreen };
   const generation = useRef(0);
   const [request, setRequest] = useState(0);
   const previousChatMode = useRef(agent?.chatMode);
@@ -63,11 +64,11 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         if (r.mode === 'chat') {
           setReason('');
           store.setInitial(r);
-          const current = latestWatch.current;
-          props.live.watch(paneId, current.view === 'terminal', () => store.cursor(), current.viewport);
+          const current = latestView.current;
+          props.live.watch(paneId, current.showScreen, () => store.cursor(), current.viewport);
         } else {
           setReason(r.reason);
-          setView('terminal');
+          if (!latestView.current.viewport) setView('terminal');
         }
         setLoadState('ready');
       })
@@ -100,15 +101,15 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   }, [paneId, props.live]);
 
   useEffect(() => {
-    if (view === 'terminal' && activity.peek()?.paneId === paneId) activity.value = null;
-    props.live.watch(paneId, view === 'terminal', () => store.cursor(), viewport);
-  }, [paneId, props.live, store, view, viewport]);
+    if (showScreen && activity.peek()?.paneId === paneId) activity.value = null;
+    props.live.watch(paneId, showScreen, () => store.cursor(), viewport);
+  }, [paneId, props.live, store, showScreen, viewport]);
 
-  // 进入终端视图或 agent 停下来等确认时，先主动拉一次画面，不等实时推送。
+  // 打开指令结果、终端或确认卡片时，先主动拉一次画面。
   const blocked = agent?.status === 'blocked';
   useEffect(() => {
     if (screen.peek()?.paneId !== paneId) screen.value = null;
-    if (view !== 'terminal' && !blocked) return;
+    if (!showScreen && !blocked) return;
     let cancelled = false;
     const before = screen.peek();
     api
@@ -122,10 +123,10 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
     return () => {
       cancelled = true;
     };
-  }, [paneId, view, blocked, request, command]);
+  }, [paneId, showScreen, viewport, blocked, request, command]);
 
   const scr = matchingScreen(screen.value, paneId, viewport);
-  const dialog = blocked ? scr?.dialog ?? null : null;
+  const dialog = blocked && !command ? scr?.dialog ?? null : null;
   function target(): string {
     if (!agentId) throw new ApiError(409, 'agent_unverified');
     return agentId;
@@ -148,10 +149,9 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
       if (!name || !(err instanceof OfflineError || (err instanceof ApiError && err.code === 'agent_outcome_unknown'))) throw err;
       uncertain = true;
     }
-    if (name) {
-      preferChat.current = false;
+    if (name && latestView.current.view === (fromTerminal ? 'terminal' : 'chat')) {
+      if (matchingScreen(screen.peek(), paneId, true)) screen.value = null;
       setCommand({ name, uncertain });
-      setView('terminal');
     }
   }
 
@@ -186,12 +186,12 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         </div>
       )}
       {!dialog && followupError && <div class="comp-error" role="alert">{followupError}</div>}
-      {command?.uncertain && <div class="comp-error" role="alert">指令发送结果未确认，请查看终端</div>}
+      {command?.uncertain && <div class="comp-error" role="alert">指令发送结果未确认，请查看下方画面</div>}
       <div class="seg">
-        <button class={view === 'chat' ? 'on' : ''} onClick={() => openView('chat')}>
+        <button class={view === 'chat' ? 'on' : ''} aria-pressed={view === 'chat'} onClick={() => openView('chat')}>
           对话
         </button>
-        <button class={view === 'terminal' ? 'on' : ''} onClick={() => openView('terminal')}>
+        <button class={view === 'terminal' ? 'on' : ''} aria-pressed={view === 'terminal'} onClick={() => openView('terminal')}>
           终端
         </button>
       </div>
@@ -239,7 +239,14 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         />
       )}
       {view === 'chat' &&
-        (dialog ? (
+        (command ? (
+          <TerminalView
+            snapshot={scr}
+            command={command.name}
+            onKey={sendKey}
+            onClose={() => setCommand(null)}
+          />
+        ) : dialog ? (
           <ConfirmSheet
             key={`${scr?.revision ?? ''}|${JSON.stringify(dialog)}`}
             dialog={dialog}

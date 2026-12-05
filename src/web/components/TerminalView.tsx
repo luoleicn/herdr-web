@@ -5,13 +5,14 @@ import { renderAnsi } from '../ansi';
 import { slashCommand } from '../slash-command';
 import { KeyBar } from './KeyBar';
 
-export function TerminalView(props: {
+type TerminalProps = {
   snapshot: ScreenSnapshot | null;
   note?: string;
   command?: string;
   onKey(k: ClientKey): Promise<void>;
-  onText(t: string): Promise<void>;
-}) {
+} & ({ onText(t: string): Promise<void>; onClose?: never } | { onClose(): void; onText?: never });
+
+export function TerminalView(props: TerminalProps) {
   const screenRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const [text, setText] = useState('');
@@ -29,7 +30,7 @@ export function TerminalView(props: {
 
   async function send() {
     const t = text;
-    if (!t || sending) return;
+    if (!t || sending || !props.onText) return;
     setSending(true);
     setError('');
     try {
@@ -51,16 +52,38 @@ export function TerminalView(props: {
     }
   }
 
+  const display = (
+    <div class="term-box" ref={boxRef}>
+      {props.note && <div class="div">{props.note}</div>}
+      {props.snapshot ? <div class={`term${props.snapshot.viewport ? ' viewport' : ''}`} ref={screenRef} /> : <div class="div">加载中…</div>}
+    </div>
+  );
+  const controls = (
+    <>
+      <KeyBar menu={Boolean(props.command)} onKey={(key) => void sendKey(key)} />
+      {error && <div class="comp-error" role="alert">{error}</div>}
+    </>
+  );
+
+  if (props.onClose) {
+    return (
+      <section class="command-panel" aria-label="指令结果">
+        <div class="command-head">
+          <h2>{props.command}</h2>
+          <button type="button" aria-label="收起指令结果" onClick={props.onClose}>收起</button>
+        </div>
+        {display}
+        {controls}
+      </section>
+    );
+  }
+
   return (
     <>
-      <div class="term-box" ref={boxRef}>
-        {props.note && <div class="div">{props.note}</div>}
-        {props.snapshot ? <div class={`term${props.snapshot.viewport ? ' viewport' : ''}`} ref={screenRef} /> : <div class="div">加载中…</div>}
-      </div>
+      {display}
       <div class="comp-wrap">
         {props.command && <div class="term-hint">{props.command} · ↑ ↓ 选择，回车确认，Esc 取消</div>}
-        <KeyBar menu={Boolean(props.command)} onKey={(key) => void sendKey(key)} />
-        {error && <div class="comp-error" role="alert">{error}</div>}
+        {controls}
         <div class="comp">
           <input
             class="field-in mono"
