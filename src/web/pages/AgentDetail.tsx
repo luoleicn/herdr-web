@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import type { AgentSummary } from '../../shared/types';
+import type { AgentSummary, ClientKey } from '../../shared/types';
 import { api } from '../api';
 import { kindName, statusLabel } from '../agents-view';
 import { ChatStore } from '../chat-store';
 import type { LiveHandle } from '../live';
 import { navigate } from '../router';
-import { onChat } from '../state';
+import { onChat, screen } from '../state';
 import { ChatView } from '../components/ChatView';
 import { Composer } from '../components/Composer';
+import { ConfirmSheet } from '../components/ConfirmSheet';
+import { TerminalView } from '../components/TerminalView';
 
 export function AgentDetail(props: { paneId: string; agent: AgentSummary | null; live: LiveHandle }) {
   const { paneId, agent } = props;
@@ -45,6 +47,27 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
     props.live.watch(paneId, view === 'terminal');
   }, [paneId, view]);
   useEffect(() => () => props.live.watch(null, false), []);
+
+  // 进入终端视图或 agent 停下来等确认时，先主动拉一次画面，不等实时推送。
+  const blocked = agent?.status === 'blocked';
+  useEffect(() => {
+    if (screen.value?.paneId !== paneId) screen.value = null;
+    if (view !== 'terminal' && !blocked) return;
+    let cancelled = false;
+    api
+      .screen(paneId)
+      .then((snap) => {
+        if (!cancelled) screen.value = snap;
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [paneId, view, blocked]);
+
+  const scr = screen.value?.paneId === paneId ? screen.value : null;
+  const dialog = blocked ? scr?.dialog ?? null : null;
+  const sendKey = async (k: ClientKey) => void (await api.keys(paneId, [k]));
 
   const kind = agent?.kind ?? '';
   const name = kindName(kind || 'agent');
@@ -93,16 +116,30 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
           </div>
         )
       ) : (
-        <div class="msgs">
-          {reason && <div class="div">{reason}</div>}
-        </div>
+        <TerminalView
+          snapshot={scr}
+          note={reason}
+          onKey={(k) => void sendKey(k).catch(() => undefined)}
+          onText={async (t) => void (await api.text(paneId, t))}
+        />
       )}
-      <Composer
-        placeholder={`给 ${name} 发消息…`}
-        working={agent?.status === 'working'}
-        onSend={async (text) => void (await api.prompt(paneId, text))}
-        onInterrupt={async () => void (await api.keys(paneId, ['Esc']))}
-      />
+      {view === 'chat' &&
+        (dialog ? (
+          <ConfirmSheet
+            dialog={dialog}
+            agentKind={kind}
+            onChoose={async (key) => sendKey(key as ClientKey)}
+            onRejectWithMessage={async (text) => void (await api.reject(paneId, text))}
+            onOpenTerminal={() => setView('terminal')}
+          />
+        ) : (
+          <Composer
+            placeholder={`给 ${name} 发消息…`}
+            working={agent?.status === 'working'}
+            onSend={async (text) => void (await api.prompt(paneId, text))}
+            onInterrupt={async () => sendKey('Esc')}
+          />
+        ))}
     </div>
   );
 }

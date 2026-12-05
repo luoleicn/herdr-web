@@ -1,0 +1,91 @@
+import { useState } from 'preact/hooks';
+import type { Dialog, DialogOption } from '../../shared/types';
+import { kindName } from '../agents-view';
+
+const ROLE_CLASS: Record<DialogOption['role'], string> = {
+  allow: 'btn pri',
+  allow_session: 'btn sec',
+  deny: 'btn dan',
+  other: 'btn sec',
+};
+
+export function ConfirmSheet(props: {
+  dialog: Dialog;
+  agentKind: string;
+  onChoose(key: string): Promise<void>;
+  onRejectWithMessage(text: string): Promise<void>;
+  onOpenTerminal(): void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const d = props.dialog;
+
+  async function run(fn: () => Promise<void>) {
+    setBusy(true);
+    setError('');
+    try {
+      await fn();
+    } catch {
+      setError('操作失败，请重试');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div class="sheet">
+      <div class="grab" />
+      <div class="ask-h">
+        <span class="dot-a">!</span>需要你确认
+      </div>
+      {d.title !== '需要你确认' && <div class="ask-s">{d.title}</div>}
+      {d.detail && <pre class="cmd">{d.detail}</pre>}
+      {d.options.length > 0 ? (
+        <div class="btns">
+          {d.options.map((o) => (
+            <button
+              class={`${ROLE_CLASS[o.role]} ${o.role === 'allow' ? 'wide' : ''}`}
+              disabled={busy}
+              title={o.label}
+              onClick={() => void run(() => props.onChoose(o.key))}
+            >
+              {o.labelZh ?? o.label}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <button class="btn sec" onClick={props.onOpenTerminal}>
+          去终端视图处理
+        </button>
+      )}
+      {error && <div class="comp-error">{error}</div>}
+      {d.options.length > 0 && (
+        <div class="comp sheet-comp">
+          <textarea
+            class="field-in"
+            rows={1}
+            placeholder={`或者告诉 ${kindName(props.agentKind || 'agent')} 换个做法…`}
+            value={text}
+            onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
+          />
+          <button
+            class="send"
+            aria-label="发送"
+            disabled={busy || !text.trim()}
+            onClick={() =>
+              void run(async () => {
+                await props.onRejectWithMessage(text.trim());
+                setText('');
+              })
+            }
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
+              <path d="M12 19V5M5 12l7-7 7 7" />
+            </svg>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
