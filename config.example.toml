@@ -17,6 +17,12 @@ admin_user = "root"                     # 用于执行 server-setup 的管理账
 tunnel_user = "herdrtun"                # 隧道专用账号（server-setup 会创建）
 remote_port = 18080                     # 隧道在服务器回环地址上的端口
 nginx_conf = "/etc/nginx/nginx.conf"
+# 站点模式：
+#   "shared"    把 /herdr/ 插进 nginx 里已有的、server_name 为 public_origin 主机名的站点（默认）
+#   "dedicated" 为 public_origin 的主机名（例如单独的子域名）生成独立站点，自动签发证书并用 cron 续期（推荐）
+# site_mode = "dedicated"
+# dedicated 模式下 nginx 监听 TLS 的地址；443 前面还有别的分流程序时可设成 "127.0.0.1:<端口>"
+# tls_listen = "443"
 
 [paths]
 data_dir = "~/.config/herdr-web"

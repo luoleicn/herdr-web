@@ -1,0 +1,17 @@
+
+server {
+    listen {{TLS_LISTEN}} ssl http2;
+    server_name {{RP_ID}};
+
+    ssl_certificate /etc/nginx/herdr-web/tls/fullchain.pem;
+    ssl_certificate_key /etc/nginx/herdr-web/tls/key.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    include /etc/nginx/herdr-web/locations.conf;
+
+    location = / { return 302 /herdr/; }
+
+    location / {
+        return 404;
+    }
+}

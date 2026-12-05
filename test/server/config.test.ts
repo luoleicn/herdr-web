@@ -1,3 +1,4 @@
+import { testConfig } from '../helpers/config.js';
 import { describe, it, expect, afterEach } from 'vitest';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
@@ -65,5 +66,21 @@ describe('config', () => {
   it('expands home', () => {
     expect(expandHome('~/a')).toBe(join(homedir(), 'a'));
     expect(expandHome('/abs')).toBe('/abs');
+  });
+
+  it('site mode defaults to shared', () => {
+    const c = testConfig();
+    expect(c.server.siteMode).toBe('shared');
+    expect(c.server.tlsListen).toBe('443');
+  });
+
+  it('accepts dedicated mode and validates tls_listen', () => {
+    const ded = (extra: string) => testConfig((t) => t.replace('[server]', `[server]\n${extra}`));
+    expect(ded('site_mode = "dedicated"\ntls_listen = "127.0.0.1:8443"').server).toMatchObject({
+      siteMode: 'dedicated',
+      tlsListen: '127.0.0.1:8443',
+    });
+    expect(() => ded('site_mode = "both"')).toThrow(/site_mode/);
+    expect(() => ded('tls_listen = "443; evil"')).toThrow(/tls_listen/);
   });
 });

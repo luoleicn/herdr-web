@@ -17,6 +17,10 @@ export interface Config {
     tunnelUser: string;
     remotePort: number;
     nginxConf: string;
+    /** shared：把 /herdr/ 插进已有的同名站点；dedicated：为 public_origin 的主机名生成独立站点。 */
+    siteMode: 'shared' | 'dedicated';
+    /** dedicated 模式下 nginx 监听 TLS 的地址，如 "443" 或 "127.0.0.1:8443"。 */
+    tlsListen: string;
   };
   paths: { dataDir: string; stateDir: string; claudeProjects: string; codexSessions: string };
 }
@@ -65,6 +69,18 @@ function parseOrigin(raw: string): { origin: string; rpId: string } {
   return { origin: url.origin, rpId: url.hostname };
 }
 
+function siteMode(t: Table): 'shared' | 'dedicated' {
+  const v = t.site_mode ?? 'shared';
+  if (v === 'shared' || v === 'dedicated') return v;
+  throw new Error('config: server.site_mode must be "shared" or "dedicated"');
+}
+
+function tlsListen(t: Table): string {
+  const v = t.tls_listen ?? '443';
+  if (typeof v === 'string' && /^(\d{1,3}(\.\d{1,3}){3}:)?\d{1,5}$/.test(v)) return v;
+  throw new Error('config: invalid server.tls_listen (e.g. "443" or "127.0.0.1:8443")');
+}
+
 export function loadConfig(path: string = defaultConfigPath()): Config {
   const root = parse(readFileSync(path, 'utf8')) as Table;
   const { origin, rpId } = parseOrigin(str(root, 'public_origin', 'public_origin'));
@@ -87,6 +103,8 @@ export function loadConfig(path: string = defaultConfigPath()): Config {
       tunnelUser: str(server, 'tunnel_user', 'server.tunnel_user'),
       remotePort: port(server, 'remote_port', 'server.remote_port'),
       nginxConf: str(server, 'nginx_conf', 'server.nginx_conf'),
+      siteMode: siteMode(server),
+      tlsListen: tlsListen(server),
     },
     paths: {
       dataDir: expandHome(str(paths, 'data_dir', 'paths.data_dir', '~/.config/herdr-web')),

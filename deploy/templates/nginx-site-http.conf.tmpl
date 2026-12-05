@@ -1,0 +1,14 @@
+# herdr-web 独立站点（由 herdr-web server-setup 生成）
+server {
+    listen 80;
+    server_name {{RP_ID}};
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/herdr-web/acme;
+        default_type text/plain;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
