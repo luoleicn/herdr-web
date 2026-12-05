@@ -19,3 +19,6 @@ coverage/
 
 # Claude Code 本地状态
 .claude/
+# 真实配置只放在 ~/.config/herdr-web/，防止被复制进仓库后误提交
+/config.toml
+.npmrc
