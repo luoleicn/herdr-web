@@ -1,0 +1,179 @@
+// Claude Code 对话记录（~/.claude/projects/*/<session>.jsonl）解析。
+import { access, readdir } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import type { ChatItem } from '../../shared/types.js';
+
+type Obj = Record<string, unknown>;
+type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
+
+const WRAPPER_PREFIXES = ['<command-', '<local-command-', '<system-reminder>', '<bash-', '<task-notification>'];
+const INPUT_LIMIT = 4000;
+const OUTPUT_LIMIT = 8000;
+
+function isObj(v: unknown): v is Obj {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function truncate(s: string, n: number): string {
+  return s.length > n ? `${s.slice(0, n)}…` : s;
+}
+
+function isWrapper(text: string): boolean {
+  const t = text.trimStart();
+  return WRAPPER_PREFIXES.some((p) => t.startsWith(p));
+}
+
+function firstLine(s: string): string {
+  return (s.split('\n').find((l) => l.trim().length > 0) ?? '').trim();
+}
+
+/** 工具调用的一行摘要，Claude 和 Codex 共用。 */
+export function toolSummary(name: string, input: Record<string, unknown>): string {
+  const pick = (k: string) => (typeof input[k] === 'string' ? (input[k] as string) : '');
+  let detail = '';
+  switch (name) {
+    case 'Bash':
+    case 'exec_command':
+    case 'shell': {
+      const cmd = pick('command') || pick('cmd');
+      detail = truncate(firstLine(cmd), 60);
+      break;
+    }
+    case 'Read':
+    case 'Edit':
+    case 'Write':
+    case 'NotebookEdit':
+      detail = pick('file_path') ? basename(pick('file_path')) : '';
+      break;
+    case 'Grep':
+    case 'Glob':
+      detail = pick('pattern');
+      break;
+    case 'WebFetch':
+      try {
+        detail = new URL(pick('url')).hostname;
+      } catch {
+        detail = '';
+      }
+      break;
+  }
+  return detail ? `${name} · ${detail}` : name;
+}
+
+function ts(rec: Obj): number | null {
+  const t = typeof rec.timestamp === 'string' ? Date.parse(rec.timestamp) : NaN;
+  return Number.isFinite(t) ? t : null;
+}
+
+function relevant(rec: unknown): rec is Obj {
+  if (!isObj(rec)) return false;
+  if (rec.type !== 'user' && rec.type !== 'assistant') return false;
+  if (rec.isMeta === true || rec.isSidechain === true) return false;
+  return isObj(rec.message);
+}
+
+function userTexts(content: unknown): string[] {
+  if (typeof content === 'string') return isWrapper(content) ? [] : [content];
+  if (!Array.isArray(content)) return [];
+  return content
+    .filter((b): b is Obj => isObj(b) && b.type === 'text' && typeof b.text === 'string')
+    .map((b) => b.text as string)
+    .filter((t) => !isWrapper(t));
+}
+
+/** 用户真正输入的 prompt 记录（分页以此为界）。 */
+export function isClaudePromptRecord(rec: unknown): boolean {
+  if (!relevant(rec) || rec.type !== 'user') return false;
+  const content = (rec.message as Obj).content;
+  if (Array.isArray(content) && content.some((b) => isObj(b) && b.type === 'tool_result')) return false;
+  return userTexts(content).some((t) => t.trim().length > 0);
+}
+
+function resultText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((b): b is Obj => isObj(b) && typeof b.text === 'string')
+      .map((b) => b.text as string)
+      .join('\n');
+  }
+  return '';
+}
+
+export function parseClaudeRecords(records: unknown[]): ChatItem[] {
+  const items: ChatItem[] = [];
+  const tools = new Map<string, ToolItem>();
+
+  for (const rec of records) {
+    if (!relevant(rec)) continue;
+    const uuid = typeof rec.uuid === 'string' ? rec.uuid : '';
+    const when = ts(rec);
+    const content = (rec.message as Obj).content;
+
+    if (rec.type === 'user') {
+      if (typeof content === 'string') {
+        if (!isWrapper(content) && content.trim()) items.push({ kind: 'user', id: uuid, ts: when, text: content });
+        continue;
+      }
+      if (!Array.isArray(content)) continue;
+      content.forEach((b, idx) => {
+        if (!isObj(b)) return;
+        if (b.type === 'tool_result' && typeof b.tool_use_id === 'string') {
+          const tool = tools.get(b.tool_use_id);
+          if (tool) {
+            tool.status = b.is_error === true ? 'error' : 'ok';
+            tool.output = truncate(resultText(b.content), OUTPUT_LIMIT);
+          }
+        } else if (b.type === 'text' && typeof b.text === 'string' && !isWrapper(b.text) && b.text.trim()) {
+          items.push({ kind: 'user', id: `${uuid}#${idx}`, ts: when, text: b.text });
+        }
+      });
+      continue;
+    }
+
+    if (!Array.isArray(content)) continue;
+    content.forEach((b, idx) => {
+      if (!isObj(b)) return;
+      if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
+        items.push({ kind: 'assistant', id: `${uuid}#${idx}`, ts: when, markdown: b.text });
+      } else if (b.type === 'tool_use' && typeof b.id === 'string') {
+        const name = typeof b.name === 'string' ? b.name : 'tool';
+        const input = isObj(b.input) ? b.input : {};
+        const tool: ToolItem = {
+          kind: 'tool',
+          id: b.id,
+          ts: when,
+          name,
+          summary: toolSummary(name, input),
+          status: 'pending',
+          input: truncate(JSON.stringify(input, null, 2), INPUT_LIMIT),
+          output: null,
+        };
+        tools.set(b.id, tool);
+        items.push(tool);
+      }
+    });
+  }
+  return items;
+}
+
+/** 在 projectsDir/*\/<sessionId>.jsonl 中查找对话记录。 */
+export async function findClaudeTranscript(sessionId: string, projectsDir: string): Promise<string | null> {
+  if (!/^[A-Za-z0-9_-]+$/.test(sessionId)) return null;
+  let dirs: string[];
+  try {
+    dirs = await readdir(projectsDir);
+  } catch {
+    return null;
+  }
+  for (const d of dirs) {
+    const candidate = join(projectsDir, d, `${sessionId}.jsonl`);
+    try {
+      await access(candidate);
+      return candidate;
+    } catch {
+      // keep looking
+    }
+  }
+  return null;
+}
