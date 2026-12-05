@@ -23,12 +23,6 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
   app.get(base, async (_req, reply) => reply.code(301).redirect(`${base}/`));
   app.get(`${base}/healthz`, async () => ({ ok: true }));
 
-  if (config.debug.wsEcho) {
-    app.get(`${base}/api/echo`, { websocket: true }, (socket) => {
-      socket.on('message', (data) => socket.send(String(data)));
-    });
-  }
-
   for (const plugin of opts.plugins ?? []) {
     await app.register(plugin, { prefix: base });
   }

@@ -19,7 +19,6 @@ export interface Config {
     nginxConf: string;
   };
   paths: { dataDir: string; stateDir: string; claudeProjects: string; codexSessions: string };
-  debug: { wsEcho: boolean };
 }
 
 export function expandHome(p: string): string {
@@ -73,7 +72,6 @@ export function loadConfig(path: string = defaultConfigPath()): Config {
   const herdr = table(root, 'herdr');
   const server = table(root, 'server');
   const paths = table(root, 'paths');
-  const debug = table(root, 'debug');
 
   return {
     publicOrigin: origin,
@@ -96,6 +94,5 @@ export function loadConfig(path: string = defaultConfigPath()): Config {
       claudeProjects: expandHome(str(paths, 'claude_projects', 'paths.claude_projects', '~/.claude/projects')),
       codexSessions: expandHome(str(paths, 'codex_sessions', 'paths.codex_sessions', '~/.codex/sessions')),
     },
-    debug: { wsEcho: debug.ws_echo === true },
   };
 }

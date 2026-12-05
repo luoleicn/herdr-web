@@ -4,7 +4,7 @@
 
 [herdr](https://herdr.dev) 的**非官方**手机网页端：离开电脑时，用手机浏览器随时查看 herdr 里各个编程 agent（Claude Code、Codex 等）的进展，并和它们对话。
 
-> 状态：**设计阶段**，尚无可运行代码。设计文档见 [`docs/superpowers/specs/2026-12-05-herdr-web-design.md`](docs/superpowers/specs/2026-12-05-herdr-web-design.md)。
+> 状态：**v1 开发完成，真机验收中**。设计文档见 [`docs/superpowers/specs/2026-12-05-herdr-web-design.md`](docs/superpowers/specs/2026-12-05-herdr-web-design.md)，实施计划见 [`docs/superpowers/plans/2026-12-05-herdr-web.md`](docs/superpowers/plans/2026-12-05-herdr-web.md)。
 
 ![UI mockup](docs/superpowers/specs/assets/2026-12-05-herdr-web-ui-mockup.png)
 
@@ -24,6 +24,35 @@
                                                    ║ SSH 反向隧道（由电脑主动连出）
                                      你的电脑: herdr-web 网关 ─▶ herdr socket
 ```
+
+## 安装与部署
+
+前提：
+- 工作站上已在运行 herdr（协议 22）、Node ≥ 22、`ssh`。
+- 一台已有 HTTPS 站点的公网服务器（nginx），你能以管理员身份 SSH 登录。
+
+```bash
+npm ci && npm run build
+
+# 1. 生成本地配置（~/.config/herdr-web/config.toml）和隧道专用密钥
+node dist/server/cli.js init
+#    编辑 config.toml：public_origin、server.host、server.ssh_port、端口等
+
+# 2. 在服务器上建隧道账号、加 sshd Match 块和 nginx /herdr/ 转发（先 --print 检查）
+node dist/server/cli.js server-setup --print
+node dist/server/cli.js server-setup --apply
+
+# 3. 安装并启动 systemd 用户服务（网关 + SSH 反向隧道）
+node dist/server/cli.js install-services
+node dist/server/cli.js status
+
+# 4. 绑定手机：打印一次性绑定码，在手机上打开 https://<DOMAIN>/herdr/#/enroll
+node dist/server/cli.js enroll
+```
+
+设备管理：`devices` 列出已绑定设备，`revoke <名称>` 吊销设备并让它的会话立即失效。审计日志在 `~/.local/state/herdr-web/audit.log`。
+
+开发：`npm test`、`npm run typecheck`；提交前钩子会运行 `scripts/check-leaks.sh`（运行一次 `bash scripts/install-hooks.sh` 启用，敏感词清单放在不进仓库的 `private/leak-patterns.txt`）。
 
 ## 配置原则
 

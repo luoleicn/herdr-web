@@ -43,14 +43,12 @@ describe('deploy rendering', () => {
     expect(main).toContain('proxy_pass http://127.0.0.1:18080;');
     expect(main).toContain('proxy_buffering off;');
     expect(main).toContain('error_page 502 504 =503 @herdr_offline;');
-    const live = n.slice(n.indexOf('location = /herdr/api/live {'), n.indexOf('location = /herdr/api/echo {'));
+    const live = n.slice(n.indexOf('location = /herdr/api/live {'), n.indexOf('location ^~ /herdr/ {'));
     expect(live).toContain('proxy_set_header Upgrade $http_upgrade;');
     expect(live).toContain('proxy_set_header Connection "upgrade";');
     expect(live).toContain('proxy_read_timeout 3600s;');
     expect(live).toContain('if ($scheme = http) { return 301 https://$host$request_uri; }');
-    const echo = n.slice(n.indexOf('location = /herdr/api/echo {'), n.indexOf('location ^~ /herdr/ {'));
-    expect(echo).toContain('location = /herdr/api/echo {');
-    expect(echo).toContain('proxy_set_header Connection "upgrade";');
+    expect(n).not.toContain('/herdr/api/echo');
     expect(n).toContain('location @herdr_offline {');
     expect(n).toContain('root /var/www/herdr-web;');
     expect(n).toContain('try_files /offline.html =503;');

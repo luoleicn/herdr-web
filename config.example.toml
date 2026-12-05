@@ -24,5 +24,3 @@ state_dir = "~/.local/state/herdr-web"
 claude_projects = "~/.claude/projects"
 codex_sessions = "~/.codex/sessions"
 
-[debug]
-ws_echo = false
