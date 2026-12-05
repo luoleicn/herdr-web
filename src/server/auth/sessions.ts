@@ -19,19 +19,23 @@ function sameHash(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-/** 会话：文件里只存令牌的 sha256；30 天固定有效期，不续期。 */
+/** 会话：文件里只存令牌的 sha256；30 天固定有效期，不续期。每次操作都读盘（见 DeviceStore）。 */
 export class SessionStore {
-  private rows: SessionRow[];
+  constructor(private readonly file: string) {}
 
-  constructor(private readonly file: string) {
-    this.rows = readJson<SessionRow[]>(file, []);
+  private get rows(): SessionRow[] {
+    return readJson<SessionRow[]>(this.file, []);
+  }
+
+  private set rows(v: SessionRow[]) {
+    writeJsonAtomic(this.file, v);
   }
 
   create(deviceId: string, now: number): string {
     const token = randomBytes(32).toString('base64url');
-    this.rows = this.rows.filter((r) => r.expiresAt > now);
-    this.rows.push({ hash: sha256(token), deviceId, expiresAt: now + SESSION_TTL_MS });
-    this.save();
+    this.rows = this.rows
+      .filter((r) => r.expiresAt > now)
+      .concat({ hash: sha256(token), deviceId, expiresAt: now + SESSION_TTL_MS });
     return token;
   }
 
@@ -44,17 +48,11 @@ export class SessionStore {
 
   revoke(token: string): void {
     const h = sha256(token);
-    const before = this.rows.length;
-    this.rows = this.rows.filter((r) => r.hash !== h);
-    if (this.rows.length !== before) this.save();
+    const all = this.rows;
+    if (all.some((r) => r.hash === h)) this.rows = all.filter((r) => r.hash !== h);
   }
 
   revokeDevice(deviceId: string): void {
     this.rows = this.rows.filter((r) => r.deviceId !== deviceId);
-    this.save();
-  }
-
-  private save(): void {
-    writeJsonAtomic(this.file, this.rows);
   }
 }

@@ -84,3 +84,38 @@ describe('cli', () => {
     expect(code).toBe(1);
   });
 });
+
+describe('cli device management', () => {
+  it('enroll prints code', async () => {
+    await runCli(['init'], memIO());
+    const io = memIO();
+    expect(await runCli(['enroll'], io)).toBe(0);
+    expect(io.out).toMatch(/绑定码：[0-9A-Z]{4}-[0-9A-Z]{4}/);
+    expect(io.out).toContain('https://example.com/herdr/#/enroll');
+  });
+
+  it('revoke unknown returns 1', async () => {
+    await runCli(['init'], memIO());
+    const io = memIO();
+    expect(await runCli(['revoke', 'nope'], io)).toBe(1);
+  });
+
+  it('devices and revoke', async () => {
+    await runCli(['init'], memIO());
+    const { DeviceStore } = await import('../../src/server/auth/devices.js');
+    const { SessionStore } = await import('../../src/server/auth/sessions.js');
+    const dir = join(home, '.config/herdr-web');
+    new DeviceStore(join(dir, 'devices.json')).add({ id: 'cred-abcdef123', name: '我的手机', publicKey: 'pk', counter: 0, createdAt: 1 });
+    const token = new SessionStore(join(dir, 'sessions.json')).create('cred-abcdef123', Date.now());
+    const io = memIO();
+    expect(await runCli(['devices'], io)).toBe(0);
+    expect(io.out).toContain('我的手机');
+    expect(io.out).toContain('cred-abc');
+    const io2 = memIO();
+    expect(await runCli(['revoke', '我的手机'], io2)).toBe(0);
+    expect(io2.out).toContain('已吊销：我的手机');
+    expect(new SessionStore(join(dir, 'sessions.json')).verify(token, Date.now())).toBeNull();
+    const audit = readFileSync(join(home, '.local/state/herdr-web/audit.log'), 'utf8');
+    expect(audit).toContain('"action":"revoke"');
+  });
+});

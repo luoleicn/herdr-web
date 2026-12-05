@@ -7,6 +7,10 @@ import { pathToFileURL } from 'node:url';
 import { defaultConfigPath, loadConfig, type Config } from './config.js';
 import { renderNginxLocations, renderServerSetup, renderUnits, readOfflineHtml } from './deploy/render.js';
 import { HerdrClient } from './herdr/client.js';
+import { AuditLog } from './audit.js';
+import { DeviceStore } from './auth/devices.js';
+import { EnrollCodes } from './auth/enroll.js';
+import { SessionStore } from './auth/sessions.js';
 
 export interface CliIO {
   stdout(s: string): void;
@@ -34,6 +38,9 @@ const USAGE = `用法: herdr-web <命令>
   server-setup --apply        通过 SSH 在服务器上执行配置脚本
   install-services            安装并启动 systemd 用户服务（网关 + 隧道）
   status                      检查 herdr / 网关 / 隧道 / 公网访问
+  enroll                      生成手机绑定码（10 分钟有效）
+  devices                     列出已绑定的设备
+  revoke <名称或id>           吊销设备并让它的所有会话失效
 `;
 
 function keyPaths(c: Config) {
@@ -186,6 +193,41 @@ async function cmdStatus(io: CliIO, deps: Partial<CliDeps>): Promise<number> {
   return allOk ? 0 : 1;
 }
 
+function cmdEnroll(io: CliIO): number {
+  const c = loadConfig();
+  const code = new EnrollCodes(join(c.paths.dataDir, 'enroll.json')).issue(Date.now());
+  io.stdout(`绑定码：${code}（10 分钟内有效）\n在手机上打开 ${c.publicOrigin}${c.basePath}/#/enroll\n`);
+  return 0;
+}
+
+function cmdDevices(io: CliIO): number {
+  const c = loadConfig();
+  const list = new DeviceStore(join(c.paths.dataDir, 'devices.json')).list();
+  if (list.length === 0) io.stdout('还没有绑定任何设备\n');
+  for (const d of list) {
+    io.stdout(`${d.name}  ${new Date(d.createdAt).toLocaleString('zh-CN')}  ${d.id.slice(0, 8)}\n`);
+  }
+  return 0;
+}
+
+function cmdRevoke(args: string[], io: CliIO): number {
+  const c = loadConfig();
+  const target = args[0];
+  if (!target) {
+    io.stderr(USAGE);
+    return 2;
+  }
+  const removed = new DeviceStore(join(c.paths.dataDir, 'devices.json')).remove(target);
+  if (!removed) {
+    io.stderr(`找不到设备：${target}\n`);
+    return 1;
+  }
+  new SessionStore(join(c.paths.dataDir, 'sessions.json')).revokeDevice(removed.id);
+  new AuditLog(join(c.paths.stateDir, 'audit.log')).write({ deviceId: removed.id, action: 'revoke', detail: removed.name });
+  io.stdout(`已吊销：${removed.name}\n`);
+  return 0;
+}
+
 async function cmdServe(io: CliIO): Promise<number> {
   const { startServer } = await import('./main.js');
   const c = loadConfig();
@@ -208,6 +250,12 @@ export async function runCli(argv: string[], io: CliIO, deps: Partial<CliDeps> =
         return await cmdStatus(io, deps);
       case 'serve':
         return await cmdServe(io);
+      case 'enroll':
+        return cmdEnroll(io);
+      case 'devices':
+        return cmdDevices(io);
+      case 'revoke':
+        return cmdRevoke(args, io);
       default:
         io.stderr(USAGE);
         return 2;

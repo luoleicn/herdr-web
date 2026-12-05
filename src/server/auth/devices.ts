@@ -9,11 +9,16 @@ export interface Device {
   createdAt: number;
 }
 
+/** 每次操作都读盘：CLI（如 revoke）对文件的修改能立即被运行中的网关看到。 */
 export class DeviceStore {
-  private devices: Device[];
+  constructor(private readonly file: string) {}
 
-  constructor(private readonly file: string) {
-    this.devices = readJson<Device[]>(file, []);
+  private get devices(): Device[] {
+    return readJson<Device[]>(this.file, []);
+  }
+
+  private set devices(v: Device[]) {
+    writeJsonAtomic(this.file, v);
   }
 
   list(): Device[] {
@@ -26,27 +31,21 @@ export class DeviceStore {
 
   add(d: Device): void {
     this.devices = this.devices.filter((x) => x.id !== d.id).concat(d);
-    this.save();
   }
 
   remove(idOrName: string): Device | null {
-    const hit = this.devices.find((d) => d.id === idOrName || d.name === idOrName) ?? null;
-    if (hit) {
-      this.devices = this.devices.filter((d) => d !== hit);
-      this.save();
-    }
+    const all = this.devices;
+    const hit = all.find((d) => d.id === idOrName || d.name === idOrName) ?? null;
+    if (hit) this.devices = all.filter((d) => d.id !== hit.id);
     return hit;
   }
 
   updateCounter(id: string, n: number): void {
-    const d = this.devices.find((x) => x.id === id);
+    const all = this.devices;
+    const d = all.find((x) => x.id === id);
     if (d) {
       d.counter = n;
-      this.save();
+      this.devices = all;
     }
-  }
-
-  private save(): void {
-    writeJsonAtomic(this.file, this.devices);
   }
 }
