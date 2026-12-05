@@ -256,13 +256,17 @@ if [ "$SITE_MODE" = dedicated ]; then
     *:*) TLS_HOST=${TLS_LISTEN%:*}; TLS_PORT=${TLS_LISTEN##*:} ;;
     *) TLS_HOST=127.0.0.1; TLS_PORT=$TLS_LISTEN ;;
   esac
-  CODE=$(curl -s -o /dev/null -w '%{http_code}' --resolve "$RP_ID:$TLS_PORT:$TLS_HOST" "https://$RP_ID:$TLS_PORT/herdr/healthz" || true)
-  case "$CODE" in
-    200|503) ;;
-    *)
-      echo "经 https 访问 /herdr/healthz 失败（$CODE）：证书或站点配置有问题" >&2
-      exit 1
-      ;;
-  esac
+  # 访问站点根路径：由 nginx 自己返回 302，只检查证书和站点配置，不依赖隧道和网关。
+  # reload 后旧 worker 可能还在处理新连接，重试几次。
+  CODE=000
+  for i in $(seq 1 10); do
+    CODE=$(curl -s -o /dev/null -w '%{http_code}' --resolve "$RP_ID:$TLS_PORT:$TLS_HOST" "https://$RP_ID:$TLS_PORT/" || true)
+    [ "$CODE" = 302 ] && break
+    sleep 0.5
+  done
+  if [ "$CODE" != 302 ]; then
+    echo "经 https 访问站点根路径应返回 302，实际为 $CODE：证书或站点配置有问题" >&2
+    exit 1
+  fi
 fi
 echo "herdr-web 服务器配置完成（备份在 $BACKUP_DIR）"

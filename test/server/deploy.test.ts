@@ -176,6 +176,14 @@ describe('deploy rendering', () => {
     ]) expect(s, want).toContain(want);
   });
 
+  it('dedicated self-check verifies the certificate without depending on the gateway', () => {
+    const s = dedicated();
+    const check = s.slice(s.indexOf('== 4/4'));
+    expect(check).toContain('"https://$RP_ID:$TLS_PORT/"');
+    expect(check).toMatch(/for i in \$\(seq 1 10\)[\s\S]*\[ "\$CODE" = 302 \] && break[\s\S]*sleep 0\.5/);
+    expect(check).not.toContain('/herdr/healthz');
+  });
+
   it('dedicated script is valid bash', () => {
     expect(spawnSync('bash', ['-n'], { input: dedicated() }).status).toBe(0);
   });
