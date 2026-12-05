@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 启用仓库自带的 git 钩子（pre-commit 泄露检查）。
+# 启用仓库自带的 Git 泄露检查。
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 git config core.hooksPath .githooks
-echo "已启用 .githooks（检查暂存内容和提交信息）"
+echo "已启用 .githooks（检查暂存内容、提交信息和推送对象）"
