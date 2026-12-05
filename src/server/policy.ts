@@ -1,6 +1,7 @@
 import type { ClientKey } from '../shared/types.js';
 import type { AgentService } from './agents/service.js';
 import type { RawAgent } from './herdr/types.js';
+import { isIdentity } from './identity.js';
 
 /** 前端按键名 → herdr 按键名（白名单）。 */
 export const KEY_MAP: Record<ClientKey, string> = {
@@ -20,7 +21,7 @@ export const KEY_MAP: Record<ClientKey, string> = {
 };
 
 export class PolicyError extends Error {
-  constructor(readonly code: 'bad_key' | 'bad_request' | 'not_agent_pane') {
+  constructor(readonly code: 'bad_key' | 'bad_request' | 'not_agent_pane' | 'agent_changed') {
     super(code);
     this.name = 'PolicyError';
   }
@@ -34,10 +35,16 @@ export function toHerdrKeys(keys: unknown): string[] {
   });
 }
 
-/** 写操作前实时确认 pane 当前确实被 agent 占用（每次都重新查 agent.list）。 */
+/** 实时确认 pane 当前被 agent 占用。 */
 export async function assertAgentPane(agents: AgentService, paneId: string): Promise<RawAgent> {
   const raw = await agents.getRaw(paneId);
   if (!raw) throw new PolicyError('not_agent_pane');
+  return raw;
+}
+
+export async function assertAgentTarget(agents: AgentService, paneId: string, expected: unknown): Promise<RawAgent> {
+  const raw = await assertAgentPane(agents, paneId);
+  if (!isIdentity(expected) || await agents.identity(raw) !== expected) throw new PolicyError('agent_changed');
   return raw;
 }
 

@@ -1,13 +1,13 @@
 # herdr-web（自动生成）——放在 {{RP_ID}} 的 HTTPS server 块内。
-location = /herdr { return 301 /herdr/; }
+location = /herdr { return 301 {{PUBLIC_ORIGIN}}/herdr/; }
 
 {{WS_LOCATIONS}}
 
 location ^~ /herdr/ {
-    if ($scheme = http) { return 301 https://$host$request_uri; }
+    if ($scheme = http) { return 301 {{PUBLIC_ORIGIN}}$request_uri; }
     proxy_pass http://127.0.0.1:{{REMOTE_PORT}};
     proxy_http_version 1.1;
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;
     proxy_set_header Connection "";
     proxy_connect_timeout 3s;
     proxy_read_timeout 60s;

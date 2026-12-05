@@ -26,13 +26,13 @@ export function readOfflineHtml(): string {
 /** 需要 WebSocket 升级的路径。 */
 export const WS_PATHS = ['/herdr/api/live'];
 
-function wsLocation(path: string, remotePort: number): string {
+function wsLocation(path: string, remotePort: number, origin: string): string {
   return [
     `location = ${path} {`,
-    '    if ($scheme = http) { return 301 https://$host$request_uri; }',
+    `    if ($scheme = http) { return 301 ${origin}$request_uri; }`,
     `    proxy_pass http://127.0.0.1:${remotePort};`,
     '    proxy_http_version 1.1;',
-    '    proxy_set_header Host $host;',
+    '    proxy_set_header Host $http_host;',
     '    proxy_set_header Upgrade $http_upgrade;',
     '    proxy_set_header Connection "upgrade";',
     '    proxy_connect_timeout 3s;',
@@ -47,8 +47,9 @@ function wsLocation(path: string, remotePort: number): string {
 export function renderNginxLocations(c: Config): string {
   return fill(template('nginx-locations.conf.tmpl'), {
     RP_ID: c.rpId,
+    PUBLIC_ORIGIN: c.publicOrigin,
     REMOTE_PORT: String(c.server.remotePort),
-    WS_LOCATIONS: WS_PATHS.map((p) => wsLocation(p, c.server.remotePort)).join('\n\n'),
+    WS_LOCATIONS: WS_PATHS.map((p) => wsLocation(p, c.server.remotePort, c.publicOrigin)).join('\n\n'),
   });
 }
 
@@ -75,9 +76,14 @@ export function renderServerSetup(
     OFFLINE_HTML: p.offlineHtml.trimEnd(),
     SITE_MODE: c.server.siteMode,
     TLS_LISTEN: c.server.tlsListen,
-    SITE_HTTP: fill(template('nginx-site-http.conf.tmpl'), { RP_ID: c.rpId }).trimEnd(),
+    SITE_HTTP: fill(template('nginx-site-http.conf.tmpl'), { RP_ID: c.rpId, PUBLIC_ORIGIN: c.publicOrigin }).trimEnd(),
     SITE_TLS: fill(template('nginx-site-tls.conf.tmpl'), { RP_ID: c.rpId, TLS_LISTEN: c.server.tlsListen }).trimEnd(),
   });
+}
+
+function unitArg(arg: string): string {
+  if (/[\u0000-\u001f\u007f]/.test(arg)) throw new Error('Invalid character in service path or argument');
+  return `"${arg.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%')}"`;
 }
 
 export function renderUnits(
@@ -85,10 +91,10 @@ export function renderUnits(
   p: { nodePath: string; cliPath: string; sshPath: string; keyPath: string; knownHostsPath: string },
 ): { gateway: string; tunnel: string } {
   return {
-    gateway: fill(template('herdr-web.service.tmpl'), { NODE: p.nodePath, CLI: p.cliPath }),
+    gateway: fill(template('herdr-web.service.tmpl'), { NODE: unitArg(`:${p.nodePath}`), CLI: unitArg(p.cliPath) }),
     tunnel: fill(template('herdr-web-tunnel.service.tmpl'), {
-      SSH: p.sshPath,
-      ARGS: buildTunnelArgs(c, { keyPath: p.keyPath, knownHostsPath: p.knownHostsPath }).join(' '),
+      SSH: unitArg(`:${p.sshPath}`),
+      ARGS: buildTunnelArgs(c, { keyPath: p.keyPath, knownHostsPath: p.knownHostsPath }).map(unitArg).join(' '),
     }),
   };
 }

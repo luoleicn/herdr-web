@@ -1,5 +1,5 @@
 import { useRef, useState } from 'preact/hooks';
-import { ApiError, OfflineError } from '../api';
+import { agentTargetError, ApiError, OfflineError } from '../api';
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError && e.code === 'agent_blocked') return 'agent 在等你确认，先处理上面的确认卡片';
@@ -7,7 +7,7 @@ function errorText(e: unknown): string {
   if (e instanceof ApiError && e.code === 'herdr_unavailable') return 'herdr 没有运行，未发送';
   if (e instanceof ApiError && e.code === 'agent_not_ready') return 'agent 还没准备好，稍后再试';
   if (e instanceof OfflineError) return '电脑离线，未发送';
-  return '发送失败，请重试';
+  return agentTargetError(e) ?? '发送失败，请重试';
 }
 
 export function Composer(props: {

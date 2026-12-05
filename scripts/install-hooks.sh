@@ -3,4 +3,4 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 git config core.hooksPath .githooks
-echo "已启用 .githooks（pre-commit 会运行 scripts/check-leaks.sh）"
+echo "已启用 .githooks（检查暂存内容和提交信息）"

@@ -1,12 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ClientKey, ScreenSnapshot } from '../../shared/types';
+import { agentTargetError } from '../api';
 import { renderAnsi } from '../ansi';
 import { KeyBar } from './KeyBar';
 
 export function TerminalView(props: {
   snapshot: ScreenSnapshot | null;
   note?: string;
-  onKey(k: ClientKey): void;
+  onKey(k: ClientKey): Promise<void>;
   onText(t: string): Promise<void>;
 }) {
   const screenRef = useRef<HTMLDivElement>(null);
@@ -30,8 +31,17 @@ export function TerminalView(props: {
     try {
       await props.onText(t);
       setText('');
-    } catch {
-      setError('发送失败，请重试');
+    } catch (err) {
+      setError(agentTargetError(err) ?? '发送失败，请重试');
+    }
+  }
+
+  async function sendKey(key: ClientKey) {
+    setError('');
+    try {
+      await props.onKey(key);
+    } catch (err) {
+      setError(agentTargetError(err) ?? '按键发送失败，请重试');
     }
   }
 
@@ -42,8 +52,8 @@ export function TerminalView(props: {
         {props.snapshot ? <div class="term" ref={screenRef} /> : <div class="div">加载中…</div>}
       </div>
       <div class="comp-wrap">
-        <KeyBar onKey={props.onKey} />
-        {error && <div class="comp-error">{error}</div>}
+        <KeyBar onKey={(key) => void sendKey(key)} />
+        {error && <div class="comp-error" role="alert">{error}</div>}
         <div class="comp">
           <input
             class="field-in mono"

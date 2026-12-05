@@ -1,5 +1,5 @@
 // 实时连接：页面在前台且在用时才连；进后台立即断；10 分钟不动就暂停；断线按退避重连。
-import type { ClientMsg, ServerMsg } from '../shared/types';
+import type { ChatCursor, ClientMsg, ServerMsg } from '../shared/types';
 
 export type LiveState = 'connecting' | 'open' | 'offline' | 'paused' | 'hidden' | 'unauthorized';
 
@@ -13,7 +13,7 @@ export interface LiveOptions {
 }
 
 export interface LiveHandle {
-  watch(paneId: string | null, terminal: boolean, after?: () => number | null): void;
+  watch(paneId: string | null, terminal: boolean, cursor?: () => ChatCursor | null): void;
   touch(): void;
   resume(): void;
   close(): void;
@@ -29,7 +29,7 @@ export function createLive(o: LiveOptions): LiveHandle {
 
   let ws: WebSocket | null = null;
   let state: LiveState | null = null;
-  let subscription: { paneId: string | null; terminal: boolean; after?: () => number | null } | null = null;
+  let subscription: { paneId: string | null; terminal: boolean; cursor?: () => ChatCursor | null } | null = null;
   let attempt = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -49,8 +49,8 @@ export function createLive(o: LiveOptions): LiveHandle {
 
   function sendWatch() {
     if (!subscription || ws?.readyState !== 1) return;
-    const { paneId, terminal, after } = subscription;
-    send({ type: 'watch', paneId, terminal, after: after?.() });
+    const { paneId, terminal, cursor } = subscription;
+    send({ type: 'watch', paneId, terminal, ...cursor?.() });
   }
 
   function clearTimers() {
@@ -123,8 +123,8 @@ export function createLive(o: LiveOptions): LiveHandle {
   else connect();
 
   return {
-    watch(paneId, terminal, after) {
-      subscription = { paneId, terminal, after };
+    watch(paneId, terminal, cursor) {
+      subscription = { paneId, terminal, cursor };
       sendWatch();
     },
     touch() {

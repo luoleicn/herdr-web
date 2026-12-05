@@ -1,7 +1,8 @@
 // Claude Code 对话记录（~/.claude/projects/*/<session>.jsonl）解析。
-import { access, readdir } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { ChatItem } from '../../shared/types.js';
+import { resolveClaudeFile } from './file.js';
 
 type Obj = Record<string, unknown>;
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
@@ -182,12 +183,8 @@ export async function findClaudeTranscript(sessionId: string, projectsDir: strin
   }
   for (const d of dirs) {
     const candidate = join(projectsDir, d, `${sessionId}.jsonl`);
-    try {
-      await access(candidate);
-      return candidate;
-    } catch {
-      // keep looking
-    }
+    const canonical = await resolveClaudeFile(candidate, projectsDir);
+    if (canonical) return canonical;
   }
   return null;
 }

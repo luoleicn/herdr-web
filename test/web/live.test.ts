@@ -81,13 +81,13 @@ describe('live connection', () => {
     let position = 10;
     const l = make();
     last().open();
-    l.watch('w1:p1', false, () => position);
+    l.watch('w1:p1', false, () => ({ after: position, transcriptId: 'same-file' }));
     expect(JSON.parse(last().sent.at(-1)!)).toMatchObject({ after: 10 });
     position = 20;
     last().serverClose(1006);
     vi.advanceTimersByTime(1000);
     last().open();
-    expect(JSON.parse(last().sent[0]!)).toEqual({ type: 'watch', paneId: 'w1:p1', terminal: false, after: 20 });
+    expect(JSON.parse(last().sent[0]!)).toEqual({ type: 'watch', paneId: 'w1:p1', terminal: false, after: 20, transcriptId: 'same-file' });
   });
 
   it('hidden closes immediately', () => {

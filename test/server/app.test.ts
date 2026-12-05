@@ -38,6 +38,14 @@ describe('gateway app', () => {
     }
   });
 
+  it('allows the configured public HTTPS port and uses it in the WebSocket CSP', async () => {
+    const config = testConfig((t) => t.replace('https://example.com', 'https://example.com:8443'));
+    app = await buildApp({ config, staticDir: staticDir() });
+    const result = await app.inject({ url: '/herdr/', headers: { host: 'example.com:8443' } });
+    expect(result.statusCode).toBe(200);
+    expect(result.headers['content-security-policy']).toContain("connect-src 'self' wss://example.com:8443;");
+  });
+
   it('redirects bare base', async () => {
     app = await buildApp({ config: testConfig(), staticDir: staticDir() });
     const r = await app.inject({ url: '/herdr', headers: { host: 'example.com' } });

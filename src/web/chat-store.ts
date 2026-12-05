@@ -1,12 +1,19 @@
 import { batch, signal } from '@preact/signals';
-import type { ChatItem, ChatPage } from '../shared/types';
+import type { ChatCursor, ChatItem, ChatPage } from '../shared/types';
 
 export class ChatStore {
   readonly items = signal<ChatItem[]>([]);
   readonly before = signal<number | null>(null);
   readonly end = signal<number | null>(null);
+  private transcriptId: string | null = null;
+
+  cursor(): ChatCursor | null {
+    const after = this.end.peek();
+    return after === null || !this.transcriptId ? null : { after, transcriptId: this.transcriptId };
+  }
 
   setInitial(p: ChatPage): void {
+    this.transcriptId = p.transcriptId;
     batch(() => {
       this.items.value = p.items;
       this.before.value = p.before;

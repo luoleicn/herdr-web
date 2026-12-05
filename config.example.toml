@@ -22,6 +22,7 @@ nginx_conf = "/etc/nginx/nginx.conf"
 #   "dedicated" 为 public_origin 的主机名（例如单独的子域名）生成独立站点，自动签发证书并用 cron 续期（推荐）
 # site_mode = "dedicated"
 # dedicated 模式下 nginx 监听 TLS 的地址；443 前面还有别的分流程序时可设成 "127.0.0.1:<端口>"
+# 默认使用 public_origin 的端口（未指定时为 443）。有前置分流时可单独指定 nginx 监听地址。
 # tls_listen = "443"
 
 [paths]

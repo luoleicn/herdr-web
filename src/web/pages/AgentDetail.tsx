@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { AgentSummary, ClientKey } from '../../shared/types';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { kindName, statusLabel } from '../agents-view';
 import { ChatStore } from '../chat-store';
 import type { LiveHandle } from '../live';
@@ -18,6 +18,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const store = useMemo(() => new ChatStore(), [paneId]);
   const [view, setView] = useState<'chat' | 'terminal'>('chat');
   const [reason, setReason] = useState('');
+  const [agentId, setAgentId] = useState<string | null>(null);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const latestView = useRef(view);
   latestView.current = view;
@@ -28,6 +29,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   function reload() {
     generation.current++;
     store.end.value = null;
+    setAgentId(null);
+    if (screen.peek()?.paneId === paneId) screen.value = null;
     setLoadState('loading');
     setRequest((n) => n + 1);
   }
@@ -45,10 +48,11 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
       .chat(paneId)
       .then((r) => {
         if (cancelled || started !== generation.current) return;
+        setAgentId(r.agentId);
         if (r.mode === 'chat') {
           setReason('');
           store.setInitial(r);
-          props.live.watch(paneId, latestView.current === 'terminal', () => store.end.peek());
+          props.live.watch(paneId, latestView.current === 'terminal', () => store.cursor());
         } else {
           setReason(r.reason);
           setView('terminal');
@@ -74,7 +78,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
 
   useEffect(() => {
     if (view === 'terminal' && activity.peek()?.paneId === paneId) activity.value = null;
-    props.live.watch(paneId, view === 'terminal', () => store.end.peek());
+    props.live.watch(paneId, view === 'terminal', () => store.cursor());
   }, [paneId, props.live, store, view]);
 
   // 进入终端视图或 agent 停下来等确认时，先主动拉一次画面，不等实时推送。
@@ -92,11 +96,15 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
     return () => {
       cancelled = true;
     };
-  }, [paneId, view, blocked]);
+  }, [paneId, view, blocked, request]);
 
   const scr = screen.value?.paneId === paneId ? screen.value : null;
   const dialog = blocked ? scr?.dialog ?? null : null;
-  const sendKey = async (k: ClientKey) => void (await api.keys(paneId, [k]));
+  function target(): string {
+    if (!agentId) throw new ApiError(409, 'agent_unverified');
+    return agentId;
+  }
+  const sendKey = async (k: ClientKey) => void (await api.keys(paneId, [k], target()));
   const herdrState = snapshot.value?.herdr ?? null;
   const showBanner = live === 'paused' || live === 'offline' || (herdrState !== null && herdrState !== 'ok');
 
@@ -146,10 +154,16 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
             footer={footer}
             onLoadOlder={async () => {
               const b = store.before.peek();
-              if (b === null || store.end.peek() === null) return;
+              const cursor = store.cursor();
+              if (b === null || !cursor) return;
               const started = generation.current;
-              const r = await api.chat(paneId, b);
-              if (r.mode === 'chat' && started === generation.current && store.before.peek() === b) store.prependOlder(r);
+              try {
+                const r = await api.chat(paneId, { before: b, transcriptId: cursor.transcriptId });
+                if (r.mode === 'chat' && started === generation.current && store.before.peek() === b) store.prependOlder(r);
+              } catch (err) {
+                if (!(err instanceof ApiError) || err.code !== 'transcript_changed') throw err;
+                if (started === generation.current) reload();
+              }
             }}
           />
         ) : (
@@ -163,8 +177,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         <TerminalView
           snapshot={scr}
           note={reason}
-          onKey={(k) => void sendKey(k).catch(() => undefined)}
-          onText={async (t) => void (await api.text(paneId, t))}
+          onKey={sendKey}
+          onText={async (t) => void (await api.text(paneId, t, target()))}
         />
       )}
       {view === 'chat' &&
@@ -174,16 +188,16 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
             dialog={dialog}
             agentKind={kind}
             onChoose={async (key) =>
-              void (await api.keys(paneId, [key as ClientKey], { title: dialog.title, detail: dialog.detail }))
+              void (await api.keys(paneId, [key as ClientKey], target(), { title: dialog.title, detail: dialog.detail }))
             }
-            onRejectWithMessage={async (text) => void (await api.reject(paneId, text))}
+            onRejectWithMessage={async (text) => void (await api.reject(paneId, text, target()))}
             onOpenTerminal={() => setView('terminal')}
           />
         ) : (
           <Composer
             placeholder={`给 ${name} 发消息…`}
             working={working}
-            onSend={async (text) => void (await api.prompt(paneId, text))}
+            onSend={async (text) => void (await api.prompt(paneId, text, target()))}
             onInterrupt={async () => sendKey('Esc')}
           />
         ))}

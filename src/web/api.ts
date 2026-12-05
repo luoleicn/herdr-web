@@ -1,9 +1,9 @@
 import type {
   AgentsSnapshot,
-  ChatPage,
+  AgentPage,
+  ChatCursor,
   ClientKey,
   ScreenSnapshot,
-  TerminalOnly,
 } from '../shared/types';
 
 const BASE = '/herdr/api';
@@ -36,6 +36,12 @@ export class ApiError extends Error {
   }
 }
 
+export function agentTargetError(e: unknown): string | null {
+  if (e instanceof ApiError && e.code === 'agent_changed') return '会话已切换，请返回列表重新打开';
+  if (e instanceof ApiError && e.code === 'agent_unverified') return '暂时无法确认当前 agent，请重新打开';
+  return null;
+}
+
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.method && init.method !== 'GET') headers.set('content-type', 'application/json');
@@ -61,8 +67,10 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   return body as T;
 }
 
-const post = <T>(path: string, body: unknown = {}) =>
-  apiFetch<T>(path, { method: 'POST', body: JSON.stringify(body) });
+const post = <T>(path: string, body: unknown = {}, agentId?: string) =>
+  apiFetch<T>(path, {
+    method: 'POST', body: JSON.stringify(body), headers: agentId ? { 'x-herdr-agent': agentId } : undefined,
+  });
 
 const pane = (id: string) => `/agents/${encodeURIComponent(id)}`;
 
@@ -77,14 +85,14 @@ export type Ok = { ok: true };
 export const api = {
   me: () => apiFetch<Me>('/me'),
   agents: () => apiFetch<AgentsSnapshot>('/agents'),
-  chat: (paneId: string, before?: number) =>
-    apiFetch<ChatPage | TerminalOnly>(`${pane(paneId)}/chat${before === undefined ? '' : `?before=${before}`}`),
+  chat: (paneId: string, older?: Pick<ChatCursor, 'transcriptId'> & { before: number }) =>
+    apiFetch<AgentPage>(`${pane(paneId)}/chat${older ? `?before=${older.before}&transcriptId=${encodeURIComponent(older.transcriptId)}` : ''}`),
   screen: (paneId: string) => apiFetch<ScreenSnapshot>(`${pane(paneId)}/screen`),
-  prompt: (paneId: string, text: string) => post<Ok>(`${pane(paneId)}/prompt`, { text }),
-  keys: (paneId: string, keys: ClientKey[], dialog?: { title: string; detail: string }) =>
-    post<Ok>(`${pane(paneId)}/keys`, dialog ? { keys, dialog } : { keys }),
-  text: (paneId: string, text: string) => post<Ok>(`${pane(paneId)}/text`, { text }),
-  reject: (paneId: string, text: string) => post<Ok>(`${pane(paneId)}/reject`, { text }),
+  prompt: (paneId: string, text: string, agentId: string) => post<Ok>(`${pane(paneId)}/prompt`, { text }, agentId),
+  keys: (paneId: string, keys: ClientKey[], agentId: string, dialog?: { title: string; detail: string }) =>
+    post<Ok>(`${pane(paneId)}/keys`, dialog ? { keys, dialog } : { keys }, agentId),
+  text: (paneId: string, text: string, agentId: string) => post<Ok>(`${pane(paneId)}/text`, { text }, agentId),
+  reject: (paneId: string, text: string, agentId: string) => post<Ok>(`${pane(paneId)}/reject`, { text }, agentId),
   enrollOptions: (code: string, deviceName: string) =>
     post<{ options: unknown }>('/auth/enroll/options', { code, deviceName }),
   enrollVerify: (code: string, response: unknown) => post<Ok>('/auth/enroll/verify', { code, response }),

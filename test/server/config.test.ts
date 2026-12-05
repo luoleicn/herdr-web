@@ -82,5 +82,13 @@ describe('config', () => {
     });
     expect(() => ded('site_mode = "both"')).toThrow(/site_mode/);
     expect(() => ded('tls_listen = "443; evil"')).toThrow(/tls_listen/);
+    expect(() => ded('tls_listen = "65536"')).toThrow(/tls_listen/);
+    expect(() => ded('tls_listen = "999.0.0.1:443"')).toThrow(/tls_listen/);
+  });
+
+  it('defaults TLS to the public origin port while keeping the passkey RP ID hostname-only', () => {
+    const c = testConfig((t) => t.replace('https://example.com', 'https://example.com:8443'));
+    expect(c.rpId).toBe('example.com');
+    expect(c.server.tlsListen).toBe('8443');
   });
 });

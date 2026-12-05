@@ -1,6 +1,7 @@
 
 server {
-    listen {{TLS_LISTEN}} ssl http2;
+    listen {{TLS_LISTEN}} ssl@HTTP2_LISTEN@;
+@HTTP2_DIRECTIVE@
     server_name {{RP_ID}};
 
     ssl_certificate /etc/nginx/herdr-web/tls/fullchain.pem;

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -39,7 +39,7 @@ async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unkno
   writeFileSync(join(projects, '-repo-p', 'sess-1.jsonl'), [prompt('你好'), reply('你好！')].join('\n') + '\n');
   config.paths.claudeProjects = projects;
   config.paths.codexSessions = mkdtempSync(join(tmpdir(), 'hw-codex-'));
-  const state = { agents };
+  const state = { agents, pid: 3000 };
   fake = await startFakeHerdr({
     'session.snapshot': () => ({ type: 'session_snapshot', snapshot: { version: '0.9.5', protocol: 22 } }),
     'workspace.list': () => ({ type: 'workspace_list', workspaces: [{ workspace_id: 'w1', number: 1, label: 'p' }] }),
@@ -48,7 +48,7 @@ async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unkno
       type: 'pane_read',
       read: { text: p.source === 'visible' ? claudeScreen : '\u001b[31mred\u001b[0m', revision: 7, truncated: false },
     }),
-    'pane.process_info': () => ({ process_info: { foreground_processes: [] } }),
+    'pane.process_info': () => ({ process_info: { foreground_process_group_id: state.pid, foreground_processes: [] } }),
     'agent.prompt': () => ({ type: 'agent_prompt' }),
     'agent.send_keys': () => ({ type: 'agent_send_keys' }),
     'pane.send_text': () => ({ type: 'pane_send_text' }),
@@ -57,7 +57,7 @@ async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unkno
   });
   const herdr = new HerdrClient({ socketPath: fake.socketPath, timeoutMs: 1000 });
   const auth = authDeps(config);
-  const agentsSvc = new AgentService({ herdr, config, seen: new SeenStore(join(config.paths.dataDir, 'seen.json')) });
+  const agentsSvc = new AgentService({ herdr, config, seen: new SeenStore(join(config.paths.dataDir, 'seen.json')), procStart: async (pid) => pid * 100 });
   app = await buildApp({
     config,
     staticDir: staticDir(),
@@ -69,6 +69,12 @@ async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unkno
 
 const W = (cookie: string) => ({ ...ORIGIN, cookie });
 const P = '/herdr/api/agents/w1%3Ap1';
+async function writeHeaders(app: FastifyInstance, cookie: string) {
+  const page = await app.inject({ url: `${P}/chat`, headers: W(cookie) });
+  const { agentId } = page.json();
+  expect(agentId).toMatch(/^[a-f0-9]{64}$/);
+  return { ...W(cookie), 'x-herdr-agent': agentId as string };
+}
 const audit = (stateDir: string) =>
   readFileSync(join(stateDir, 'audit.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 const sent = (method: string) => fake!.calls.filter((c) => c.method === method);
@@ -96,7 +102,7 @@ describe('agent api', () => {
 
   it('prompt sends agent.prompt', async () => {
     const { app, cookie, config } = await setup([agent({ pane_id: 'w1:p1' })]);
-    const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '继续' }, headers: W(cookie) });
+    const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '继续' }, headers: await writeHeaders(app, cookie) });
     expect(r.json()).toEqual({ ok: true });
     expect(sent('agent.prompt')[0]!.params).toEqual({ target: 'w1:p1', text: '继续' });
     expect(audit(config.paths.stateDir).at(-1)).toMatchObject({ action: 'prompt', paneId: 'w1:p1', detail: '继续' });
@@ -112,11 +118,27 @@ describe('agent api', () => {
 
   it('re-checks occupancy at write time', async () => {
     const { app, cookie, state } = await setup([agent({ pane_id: 'w1:p1' })]);
-    expect((await app.inject({ url: '/herdr/api/agents', headers: W(cookie) })).statusCode).toBe(200);
+    const headers = await writeHeaders(app, cookie);
     state.agents = [];
-    const r = await app.inject({ method: 'POST', url: `${P}/text`, payload: { text: 'rm -rf /' }, headers: W(cookie) });
+    const r = await app.inject({ method: 'POST', url: `${P}/text`, payload: { text: '合成输入' }, headers });
     expect(r.statusCode).toBe(409);
     expect(sent('pane.send_text')).toHaveLength(0);
+  });
+
+  it('requires confirmation of the same agent instance for every write', async () => {
+    const { app, cookie, state } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const headers = await writeHeaders(app, cookie);
+    state.pid++;
+    for (const [path, payload] of [
+      ['prompt', { text: '继续' }], ['text', { text: '确认' }], ['keys', { keys: ['Esc'] }], ['reject', { text: '换一种做法' }],
+    ] as const) {
+      const r = await app.inject({ method: 'POST', url: `${P}/${path}`, payload, headers });
+      expect(r.statusCode).toBe(409);
+      expect(r.json()).toEqual({ error: 'agent_changed' });
+    }
+    const unbound = await app.inject({ method: 'POST', url: `${P}/keys`, payload: { keys: ['Esc'] }, headers: W(cookie) });
+    expect(unbound.json()).toEqual({ error: 'agent_changed' });
+    for (const method of ['agent.prompt', 'pane.send_text', 'agent.send_keys']) expect(sent(method)).toHaveLength(0);
   });
 
   it('bad key', async () => {
@@ -124,7 +146,7 @@ describe('agent api', () => {
     const bad = await app.inject({ method: 'POST', url: `${P}/keys`, payload: { keys: ['F12'] }, headers: W(cookie) });
     expect(bad.statusCode).toBe(400);
     expect(bad.json()).toEqual({ error: 'bad_key' });
-    const ok = await app.inject({ method: 'POST', url: `${P}/keys`, payload: { keys: ['ShiftTab', '1'] }, headers: W(cookie) });
+    const ok = await app.inject({ method: 'POST', url: `${P}/keys`, payload: { keys: ['ShiftTab', '1'] }, headers: await writeHeaders(app, cookie) });
     expect(ok.json()).toEqual({ ok: true });
     expect(sent('agent.send_keys')[0]!.params).toEqual({ target: 'w1:p1', keys: ['shift+tab', '1'] });
   });
@@ -133,14 +155,14 @@ describe('agent api', () => {
     const { app, cookie } = await setup([agent({ pane_id: 'w1:p1' })], {
       'agent.prompt': () => ({ error: { code: 'agent_blocked', message: 'blocked' } }),
     });
-    const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: 'x' }, headers: W(cookie) });
+    const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: 'x' }, headers: await writeHeaders(app, cookie) });
     expect(r.statusCode).toBe(409);
     expect(r.json()).toEqual({ error: 'agent_blocked' });
   });
 
   it('reject sequence', async () => {
     const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })]);
-    const r = await app.inject({ method: 'POST', url: `${P}/reject`, payload: { text: '换成 git clean' }, headers: W(cookie) });
+    const r = await app.inject({ method: 'POST', url: `${P}/reject`, payload: { text: '换成 git clean' }, headers: await writeHeaders(app, cookie) });
     expect(r.json()).toEqual({ ok: true });
     const seq = fake!.calls.map((c) => c.method).filter((m) => m.startsWith('agent.') && m !== 'agent.list');
     expect(seq).toEqual(['agent.send_keys', 'agent.wait', 'agent.prompt']);
@@ -152,9 +174,20 @@ describe('agent api', () => {
     const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], {
       'agent.wait': () => ({ error: { code: 'timeout', message: 'timed out' } }),
     });
-    const r = await app.inject({ method: 'POST', url: `${P}/reject`, payload: { text: 'x' }, headers: W(cookie) });
+    const r = await app.inject({ method: 'POST', url: `${P}/reject`, payload: { text: 'x' }, headers: await writeHeaders(app, cookie) });
     expect(r.statusCode).toBe(504);
     expect(r.json()).toEqual({ error: 'agent_not_ready' });
+    expect(sent('agent.prompt')).toHaveLength(0);
+  });
+
+  it('revalidates the target when the agent finishes waiting', async () => {
+    let replace = () => {};
+    const { app, cookie, state } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], {
+      'agent.wait': () => { replace(); return { type: 'agent_wait', agent_status: 'idle' }; },
+    });
+    replace = () => { state.pid++; };
+    const r = await app.inject({ method: 'POST', url: `${P}/reject`, payload: { text: '请继续' }, headers: await writeHeaders(app, cookie) });
+    expect(r.json()).toEqual({ error: 'agent_changed' });
     expect(sent('agent.prompt')).toHaveLength(0);
   });
 
@@ -168,9 +201,29 @@ describe('agent api', () => {
     expect(chat.json()).toMatchObject({ mode: 'chat', before: null });
     expect(chat.json().items.map((i: { kind: string }) => i.kind)).toEqual(['user', 'assistant']);
     const term = await app.inject({ url: '/herdr/api/agents/w1%3Ap2/chat', headers: W(cookie) });
-    expect(term.json()).toEqual({ mode: 'terminal', reason: '同一目录下有多个 Codex，无法确定对话记录' });
+    expect(term.json()).toMatchObject({ mode: 'terminal', reason: '同一目录下有多个 Codex，无法确定对话记录', agentId: expect.any(String) });
     const bad = await app.inject({ url: `${P}/chat?before=abc`, headers: W(cookie) });
     expect(bad.statusCode).toBe(400);
+    const older = await app.inject({ url: `${P}/chat?before=${chat.json().end}&transcriptId=${chat.json().transcriptId}`, headers: W(cookie) });
+    expect(older.statusCode).toBe(200);
+    const stale = await app.inject({ url: `${P}/chat?before=1&transcriptId=${'a'.repeat(64)}`, headers: W(cookie) });
+    expect(stale.json()).toEqual({ error: 'transcript_changed' });
+  });
+
+  it('reads Claude path references only inside the configured projects directory', async () => {
+    const { app, cookie, config, state } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const valid = join(config.paths.claudeProjects, '-repo-p', 'sess-1.jsonl');
+    const other = join(mkdtempSync(join(tmpdir(), 'hw-other-')), 'sample.jsonl');
+    writeFileSync(other, reply('合成的目录外记录') + '\n');
+    const link = join(config.paths.claudeProjects, '-repo-p', 'linked.jsonl');
+    symlinkSync(other, link);
+    for (const [kind, value, mode] of [
+      ['path', valid, 'chat'], ['path', other, 'terminal'], ['path', link, 'terminal'], ['id', 'linked', 'terminal'],
+    ] as const) {
+      state.agents = [agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind, value } })];
+      const result = await app.inject({ url: `${P}/chat`, headers: W(cookie) });
+      expect(result.json().mode).toBe(mode);
+    }
   });
 
   it('screen with dialog', async () => {
@@ -199,7 +252,7 @@ describe('agent api', () => {
     await app.inject({ url: '/herdr/api/agents', headers: W(cookie) });
     await app.inject({ url: `${P}/screen`, headers: W(cookie) });
     await app.inject({ url: `${P}/chat`, headers: W(cookie) });
-    await app.inject({ method: 'POST', url: `${P}/keys`, payload: { keys: ['1'] }, headers: W(cookie) });
+    await app.inject({ method: 'POST', url: `${P}/keys`, payload: { keys: ['1'] }, headers: await writeHeaders(app, cookie) });
     expect(fake!.calls.some((c) => c.method.endsWith('.focus'))).toBe(false);
   });
 
@@ -217,7 +270,7 @@ describe('agent api', () => {
       const r = await app.inject({ method: 'POST', url: `${P}/${path}`, payload: { text }, headers: W(cookie) });
       expect(r.statusCode, `${path} ${JSON.stringify(text)}`).toBe(400);
     }
-    const ok = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '第一行\n第二行\t缩进' }, headers: W(cookie) });
+    const ok = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '第一行\n第二行\t缩进' }, headers: await writeHeaders(app, cookie) });
     expect(ok.statusCode).toBe(200);
     expect(sent('pane.send_text')).toHaveLength(0);
   });
@@ -241,15 +294,16 @@ describe('agent api', () => {
 
   it('digit keys can be pinned to the dialog the user saw', async () => {
     const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })]);
+    const headers = await writeHeaders(app, cookie);
     const stale = await app.inject({
-      method: 'POST', url: `${P}/keys`, headers: W(cookie),
+      method: 'POST', url: `${P}/keys`, headers,
       payload: { keys: ['1'], dialog: { title: 'Do you want to proceed?', detail: 'git push --force' } },
     });
     expect(stale.statusCode).toBe(409);
     expect(stale.json()).toEqual({ error: 'dialog_changed' });
     expect(sent('agent.send_keys')).toHaveLength(0);
     const fresh = await app.inject({
-      method: 'POST', url: `${P}/keys`, headers: W(cookie),
+      method: 'POST', url: `${P}/keys`, headers,
       payload: { keys: ['1'], dialog: { title: 'Do you want to proceed?', detail: 'rm -rf dist\nRemove build output' } },
     });
     expect(fresh.json()).toEqual({ ok: true });

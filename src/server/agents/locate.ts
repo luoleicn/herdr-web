@@ -1,11 +1,12 @@
-import { access, readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import type { Config } from '../config.js';
 import type { HerdrClient } from '../herdr/client.js';
 import type { ProcessInfoResult, RawAgent } from '../herdr/types.js';
 import { findClaudeTranscript } from '../transcripts/claude.js';
 import { findCodexRollout } from '../transcripts/codex.js';
+import { resolveClaudeFile } from '../transcripts/file.js';
 
-export type TranscriptRef = { format: 'claude' | 'codex'; path: string } | { format: null; reason: string };
+export type TranscriptRef = { format: 'claude'; path: string; root: string } | { format: 'codex'; path: string } | { format: null; reason: string };
 
 export const REASONS = {
   claudeMissing: '找不到这个 Claude 会话的对话记录',
@@ -37,32 +38,29 @@ export interface LocateContext {
   config: Config;
   all: RawAgent[];
   procStart?: (pid: number) => Promise<number | null>;
+  codexStart?: number | null;
 }
 
 export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Promise<TranscriptRef> {
   if (agent.agent === 'claude') {
     const s = agent.agent_session;
-    if (s?.kind === 'path') {
-      try {
-        await access(s.value);
-        return { format: 'claude', path: s.value };
-      } catch {
-        return { format: null, reason: REASONS.claudeMissing };
-      }
-    }
-    const path = s?.kind === 'id' ? await findClaudeTranscript(s.value, ctx.config.paths.claudeProjects) : null;
-    return path ? { format: 'claude', path } : { format: null, reason: REASONS.claudeMissing };
+    if (!s || typeof s.value !== 'string') return { format: null, reason: REASONS.claudeMissing };
+    const root = await realpath(ctx.config.paths.claudeProjects).catch(() => null);
+    const path = root && (s.kind === 'path' ? await resolveClaudeFile(s.value, root) : await findClaudeTranscript(s.value, root));
+    return root && path ? { format: 'claude', path, root } : { format: null, reason: REASONS.claudeMissing };
   }
 
   if (agent.agent === 'codex') {
     const siblings = ctx.all.filter((a) => a.agent === 'codex' && a.cwd === agent.cwd).length;
-    let started: number | null = null;
-    try {
-      const info = await ctx.herdr.request<ProcessInfoResult>('pane.process_info', { pane_id: agent.pane_id });
-      const proc = info.process_info.foreground_processes.find((p) => p.name === 'codex');
-      if (proc) started = await (ctx.procStart ?? procStartMs)(proc.pid);
-    } catch {
-      started = null;
+    let started = ctx.codexStart;
+    if (started === undefined) {
+      try {
+        const info = await ctx.herdr.request<ProcessInfoResult>('pane.process_info', { pane_id: agent.pane_id });
+        const proc = info.process_info.foreground_processes.find((p) => p.name === 'codex');
+        started = proc ? await (ctx.procStart ?? procStartMs)(proc.pid) : null;
+      } catch {
+        started = null;
+      }
     }
     const r = await findCodexRollout(
       { cwd: agent.cwd, processStartMs: started ?? Date.now() - WEEK, codexPanesInCwd: siblings },

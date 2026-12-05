@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type WebSocket from 'ws';
 import { buildApp } from '../../src/server/http/app.js';
@@ -9,6 +9,7 @@ import { liveRoutes } from '../../src/server/live/hub.js';
 import { AgentService } from '../../src/server/agents/service.js';
 import { SeenStore } from '../../src/server/agents/seen.js';
 import { HerdrClient } from '../../src/server/herdr/client.js';
+import { FORMATS, readPage } from '../../src/server/transcripts/paging.js';
 import type { RawAgent } from '../../src/server/herdr/types.js';
 import type { ServerMsg } from '../../src/shared/types.js';
 import { startFakeHerdr, type FakeHerdr } from '../helpers/fakeHerdr.js';
@@ -203,13 +204,13 @@ describe('live hub', () => {
     const first = await connect(cookie);
     first.ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: 0 }));
     await until(() => of(first.msgs, 'chat_upsert').length === 1);
-    const initial = of(first.msgs, 'chat_upsert')[0]!;
+    const initial = await readPage(transcript, FORMATS.claude, {});
     expect(initial.items.map((i) => i.kind)).toEqual(['user', 'assistant']);
     expect(initial.end).toBe(statSync(transcript).size);
     first.ws.terminate();
     appendFileSync(transcript, reply('断线期间新增') + '\n');
     const { ws, msgs } = await connect(cookie);
-    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: initial.end }));
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: initial.end, transcriptId: initial.transcriptId }));
     await until(() => of(msgs, 'chat_upsert').length === 1);
     expect(of(msgs, 'chat_upsert')[0]!.items).toEqual([expect.objectContaining({ markdown: '断线期间新增' })]);
   });
@@ -228,8 +229,9 @@ describe('live hub', () => {
 
   it('sends only new or changed items', async () => {
     const { cookie, transcript } = await setup([claudeAgent()]);
+    const page = await readPage(transcript, FORMATS.claude, {});
     const { ws, msgs } = await connect(cookie);
-    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: statSync(transcript).size }));
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: page.end, transcriptId: page.transcriptId }));
     appendFileSync(transcript, toolUse('d1', 'ls') + '\n');
     await until(() => of(msgs, 'chat_upsert').length === 1);
     expect(of(msgs, 'chat_upsert')[0]!.items).toEqual([expect.objectContaining({ id: 'd1', status: 'pending' })]);
@@ -240,11 +242,28 @@ describe('live hub', () => {
 
   it.each(['too far behind', 'past the end'])('resets an incompatible cursor (%s)', async (reason) => {
     const { cookie, transcript } = await setup([claudeAgent()]);
+    const page = await readPage(transcript, FORMATS.claude, {});
     if (reason === 'too far behind') appendFileSync(transcript, turns(300, 'y'.repeat(4000)));
     const { ws, msgs } = await connect(cookie);
-    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: reason === 'too far behind' ? 0 : statSync(transcript).size + 1 }));
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: reason === 'too far behind' ? 0 : page.end + 1, transcriptId: page.transcriptId }));
     await until(() => of(msgs, 'chat_reset').length === 1);
     expect(of(msgs, 'chat_upsert')).toHaveLength(0);
+  });
+
+  it.each([false, true])('resets after a session change in the same pane (reconnected: %s)', async (reconnect) => {
+    const { cookie, transcript, state } = await setup([claudeAgent()]);
+    const old = await readPage(transcript, FORMATS.claude, {});
+    const first = await connect(cookie);
+    first.ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: 0, transcriptId: old.transcriptId }));
+    await until(() => of(first.msgs, 'chat_upsert').length === 1);
+    if (reconnect) first.ws.terminate();
+    const replacement = join(dirname(transcript), 'sess-2.jsonl');
+    writeFileSync(replacement, turns(10));
+    state.agents = [agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind: 'id', value: 'sess-2' } })];
+    const client = reconnect ? await connect(cookie) : first;
+    if (reconnect) client.ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: old.end, transcriptId: old.transcriptId }));
+    await until(() => of(client.msgs, 'chat_reset').length === 1);
+    expect(of(client.msgs, 'chat_upsert')).toHaveLength(reconnect ? 0 : 1);
   });
 
   it('resets once when a watched transcript is replaced', async () => {

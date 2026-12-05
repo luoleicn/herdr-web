@@ -1,17 +1,19 @@
 // 实时推送：有手机连着时才轮询 herdr；只推变化。
-import { stat } from 'node:fs/promises';
 import type { FastifyPluginAsync } from 'fastify';
 import type WebSocket from 'ws';
 import type { AgentsSnapshot, ServerMsg } from '../../shared/types.js';
 import type { Config } from '../config.js';
 import type { AgentService } from '../agents/service.js';
+import type { TranscriptRef } from '../agents/locate.js';
 import type { DeviceStore } from '../auth/devices.js';
 import type { SessionStore } from '../auth/sessions.js';
 import type { HerdrClient } from '../herdr/client.js';
 import type { RawAgent } from '../herdr/types.js';
 import { readActivity } from '../activity.js';
 import { readScreen } from '../screen.js';
-import { FORMATS, readSince, type TranscriptFormat } from '../transcripts/paging.js';
+import { FORMATS, readSince } from '../transcripts/paging.js';
+import { transcriptState } from '../transcripts/file.js';
+import { isIdentity } from '../identity.js';
 import { cookieFromHeader, deviceForToken } from '../http/guard.js';
 
 export interface LiveDeps {
@@ -34,7 +36,9 @@ interface Watch {
   paneId: string;
   terminal: boolean;
   end: number | null;
-  chat: { path: string; fmt: TranscriptFormat; dev: number; ino: number; checked?: { size: number; mtimeMs: number } } | null;
+  transcriptId: string | null;
+  chat: Extract<TranscriptRef, { path: string }> | null;
+  checked: { size: number; mtimeMs: number } | null;
   chatBusy: boolean;
   screenKey: string | null;
   activityKey: string | null;
@@ -161,7 +165,7 @@ export class LiveHub {
       return;
     }
     if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) return;
-    const m = msg as { type?: unknown; paneId?: unknown; terminal?: unknown; after?: unknown };
+    const m = msg as { type?: unknown; paneId?: unknown; terminal?: unknown; after?: unknown; transcriptId?: unknown };
     if (m.type === 'ping') {
       this.send(client, { type: 'pong' });
       return;
@@ -171,11 +175,15 @@ export class LiveHub {
       client.watch = null;
       return;
     }
+    const transcriptId = isIdentity(m.transcriptId) ? m.transcriptId : null;
+    const after = typeof m.after === 'number' && Number.isSafeInteger(m.after) && m.after >= 0 ? m.after : null;
     const watch: Watch = {
       paneId: m.paneId,
       terminal: m.terminal === true,
-      end: typeof m.after === 'number' && Number.isSafeInteger(m.after) && m.after >= 0 ? m.after : null,
+      end: after === 0 || transcriptId ? after : null,
+      transcriptId,
       chat: null,
+      checked: null,
       chatBusy: false,
       screenKey: null,
       activityKey: null,
@@ -226,29 +234,28 @@ export class LiveHub {
       let ref = this.d.agents.cachedTranscript(watch.paneId);
       if (!watch.chat) ref = (await this.d.agents.resolve(watch.paneId))?.transcript;
       if (client.watch !== watch) return;
-      if (ref && (!ref.format || (watch.chat && ref.path !== watch.chat.path))) {
+      if ((!ref && this.last?.herdr === 'ok' && !this.statusOf(watch.paneId)) || (ref && !ref.format)) {
         this.resetChat(client, watch);
         return;
       }
-      const path = watch.chat?.path ?? (ref?.format ? ref.path : null);
-      if (!path) return;
-      const info = await stat(path).catch(() => null);
+      const current = ref?.format ? ref : watch.chat;
+      if (!current) return;
+      const info = await transcriptState(current).catch(() => null);
       if (client.watch !== watch) return;
-      if (!info || (watch.chat && (watch.chat.dev !== info.dev || watch.chat.ino !== info.ino))) {
+      if (!info || (watch.transcriptId !== null && info.transcriptId !== watch.transcriptId)) {
         this.resetChat(client, watch);
         return;
       }
-      if (!watch.chat && ref?.format) {
-        watch.chat = { path, fmt: FORMATS[ref.format], dev: info.dev, ino: info.ino };
-      }
-      if (!watch.chat || info.size === after) return;
-      const { checked } = watch.chat;
+      watch.chat = current;
+      watch.transcriptId = info.transcriptId;
+      if (info.size === after) return;
+      const { checked } = watch;
       if (checked?.size === info.size && checked.mtimeMs === info.mtimeMs) return;
-      const delta = await readSince(path, watch.chat.fmt, after);
+      const delta = await readSince(current, FORMATS[current.format], after, info.transcriptId);
       if (client.watch !== watch) return;
       if (delta.reset) this.resetChat(client, watch);
       else {
-        watch.chat.checked = { size: info.size, mtimeMs: info.mtimeMs };
+        watch.checked = { size: info.size, mtimeMs: info.mtimeMs };
         watch.end = delta.end;
         if (delta.items.length > 0) this.send(client, { type: 'chat_upsert', paneId: watch.paneId, items: delta.items, end: delta.end });
       }

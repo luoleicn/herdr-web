@@ -15,7 +15,7 @@ afterEach(() => {
 
 function stubFetch() {
   const f = vi.fn(async (url: string) => {
-    const body = String(url).includes('/chat') ? { mode: 'chat', items: [], before: null, end: 42 } : { ok: true };
+    const body = String(url).includes('/chat') ? { mode: 'chat', items: [], before: null, end: 42, transcriptId: 'transcript', agentId: 'agent' } : { ok: true };
     return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
   });
   vi.stubGlobal('fetch', f);
@@ -41,19 +41,32 @@ describe('AgentDetail', () => {
     await findByText('电脑离线');
   });
 
+  it('shows the terminal key error and sends the viewed agent identity', async () => {
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const key = url.endsWith('/keys');
+      if (key) expect(new Headers(init?.headers).get('x-herdr-agent')).toBe('agent');
+      const body = key ? { error: 'agent_changed' } : { mode: 'terminal', reason: '', agentId: 'agent' };
+      return new Response(JSON.stringify(body), { status: key ? 409 : 200, headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetch);
+    const { findByRole } = render(<AgentDetail paneId="w1:p1" agent={summary({ paneId: 'w1:p1' })} live={liveStub()} />);
+    fireEvent.click(await findByRole('button', { name: 'Esc' }));
+    expect((await findByRole('alert')).textContent).toBe('会话已切换，请返回列表重新打开');
+  });
+
   it('resumes from the received position without re-fetching when the connection reopens', async () => {
     const f = stubFetch();
     const live = liveStub();
     liveState.value = 'open';
     const { findByText } = render(<AgentDetail paneId="w1:p1" agent={summary({ paneId: 'w1:p1' })} live={live} />);
     const chats = () => f.mock.calls.filter((c) => String(c[0]).includes('/chat')).length;
-    await waitFor(() => expect(live.watch.mock.calls.at(-1)?.[2]?.()).toBe(42));
+    await waitFor(() => expect(live.watch.mock.calls.at(-1)?.[2]?.()).toEqual({ after: 42, transcriptId: 'transcript' }));
     liveState.value = 'offline';
     await findByText('电脑离线');
     liveState.value = 'open';
     handleServerMsg({ type: 'chat_upsert', paneId: 'w1:p1', end: 80, items: [{ kind: 'assistant', id: 'a', ts: null, markdown: '补上的回复' }] });
     await findByText('补上的回复');
-    expect(live.watch.mock.calls.at(-1)?.[2]?.()).toBe(80);
+    expect(live.watch.mock.calls.at(-1)?.[2]?.()).toEqual({ after: 80, transcriptId: 'transcript' });
     expect(chats()).toBe(1);
   });
 
@@ -61,13 +74,13 @@ describe('AgentDetail', () => {
     const f = stubFetch();
     const live = liveStub();
     const { findByText, queryByText } = render(<AgentDetail paneId="w1:p1" agent={summary({ paneId: 'w1:p1' })} live={live} />);
-    await waitFor(() => expect(live.watch.mock.calls.at(-1)?.[2]?.()).toBe(42));
+    await waitFor(() => expect(live.watch.mock.calls.at(-1)?.[2]?.()).toEqual({ after: 42, transcriptId: 'transcript' }));
     handleServerMsg({ type: 'chat_upsert', paneId: 'w1:p1', end: 80, items: [{ kind: 'assistant', id: 'a', ts: null, markdown: '旧回复' }] });
     await findByText('旧回复');
     handleServerMsg({ type: 'chat_reset', paneId: 'w1:p1' });
     await findByText('还没有对话');
     expect(queryByText('旧回复')).toBeNull();
-    expect(live.watch.mock.calls.at(-1)?.[2]?.()).toBe(42);
+    expect(live.watch.mock.calls.at(-1)?.[2]?.()).toEqual({ after: 42, transcriptId: 'transcript' });
     expect(f.mock.calls.filter((c) => String(c[0]).includes('/chat'))).toHaveLength(2);
   });
 

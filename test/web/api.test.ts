@@ -22,17 +22,18 @@ describe('api client', () => {
     vi.stubGlobal('fetch', f);
     await api.chat('w1:p3');
     expect(f.mock.calls[0]![0]).toBe('/herdr/api/agents/w1%3Ap3/chat');
-    await api.chat('w1:p3', 1234);
-    expect(f.mock.calls[1]![0]).toBe('/herdr/api/agents/w1%3Ap3/chat?before=1234');
+    await api.chat('w1:p3', { before: 1234, transcriptId: 'transcript' });
+    expect(f.mock.calls[1]![0]).toBe('/herdr/api/agents/w1%3Ap3/chat?before=1234&transcriptId=transcript');
   });
 
   it('posts json', async () => {
     const f = respond(200, '{"ok":true}');
     vi.stubGlobal('fetch', f);
-    await api.keys('w1:p1', ['Esc']);
+    await api.keys('w1:p1', ['Esc'], 'agent');
     const init = f.mock.calls[0]![1] as RequestInit;
     expect(init.method).toBe('POST');
     expect(new Headers(init.headers).get('content-type')).toBe('application/json');
+    expect(new Headers(init.headers).get('x-herdr-agent')).toBe('agent');
     expect(init.body).toBe('{"keys":["Esc"]}');
   });
 
@@ -55,7 +56,7 @@ describe('api client', () => {
 
   it('json 502/504 from the gateway are api errors', async () => {
     vi.stubGlobal('fetch', respond(504, '{"error":"agent_not_ready"}'));
-    const e = await api.reject('w1:p1', 'x').catch((x: unknown) => x);
+    const e = await api.reject('w1:p1', 'x', 'agent').catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ApiError);
     expect((e as ApiError).code).toBe('agent_not_ready');
   });
@@ -63,7 +64,7 @@ describe('api client', () => {
   it('keys can carry the dialog the user saw', async () => {
     const f = respond(200, '{"ok":true}');
     vi.stubGlobal('fetch', f);
-    await api.keys('w1:p1', ['1'], { title: 'T', detail: 'D' });
+    await api.keys('w1:p1', ['1'], 'agent', { title: 'T', detail: 'D' });
     expect((f.mock.calls[0]![1] as RequestInit).body).toBe('{"keys":["1"],"dialog":{"title":"T","detail":"D"}}');
   });
 
@@ -71,14 +72,14 @@ describe('api client', () => {
     vi.stubGlobal('fetch', respond(401, '{"error":"unauthorized"}'));
     const seen = vi.fn();
     window.addEventListener('herdr-web:unauthorized', seen);
-    await api.prompt('w1:p1', 'x').catch(() => undefined);
+    await api.prompt('w1:p1', 'x', 'agent').catch(() => undefined);
     window.removeEventListener('herdr-web:unauthorized', seen);
     expect(seen).toHaveBeenCalledTimes(1);
   });
 
   it('json 503 from the gateway is an api error, not offline', async () => {
     vi.stubGlobal('fetch', respond(503, '{"error":"herdr_unavailable"}'));
-    const e = await api.prompt('w1:p1', 'x').catch((x: unknown) => x);
+    const e = await api.prompt('w1:p1', 'x', 'agent').catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ApiError);
     expect((e as ApiError).code).toBe('herdr_unavailable');
   });
@@ -90,7 +91,7 @@ describe('api client', () => {
 
   it('409 maps code', async () => {
     vi.stubGlobal('fetch', respond(409, '{"error":"not_agent_pane"}'));
-    const e = await api.text('w1:p1', 'ls').catch((x: unknown) => x);
+    const e = await api.text('w1:p1', 'ls', 'agent').catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ApiError);
     expect((e as ApiError).status).toBe(409);
     expect((e as ApiError).code).toBe('not_agent_pane');
