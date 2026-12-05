@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import type { Dialog, DialogOption } from '../../shared/types';
 import { kindName } from '../agents-view';
+import { ApiError } from '../api';
 
 const ROLE_CLASS: Record<DialogOption['role'], string> = {
   allow: 'btn pri',
@@ -19,18 +20,31 @@ export function ConfirmSheet(props: {
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState('');
   const [error, setError] = useState('');
+  const [sent, setSent] = useState(false);
   const d = props.dialog;
 
-  async function run(fn: () => Promise<void>) {
+  async function run(fn: () => Promise<void>, after?: () => void) {
     setBusy(true);
     setError('');
     try {
       await fn();
-    } catch {
-      setError('操作失败，请重试');
+      after?.();
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'dialog_changed') setError('确认内容已经变了，请看清新的内容再选');
+      else if (e instanceof ApiError && e.code === 'agent_not_ready') setError('agent 还没准备好，稍后再试');
+      else setError('操作失败，请重试');
     } finally {
       setBusy(false);
     }
+  }
+
+  if (sent) {
+    return (
+      <div class="sheet">
+        <div class="grab" />
+        <div class="ask-s sent">已发送，等待 agent 继续…</div>
+      </div>
+    );
   }
 
   return (
@@ -48,7 +62,7 @@ export function ConfirmSheet(props: {
               class={`${ROLE_CLASS[o.role]} ${o.role === 'allow' ? 'wide' : ''}`}
               disabled={busy}
               title={o.label}
-              onClick={() => void run(() => props.onChoose(o.key))}
+              onClick={() => void run(() => props.onChoose(o.key), () => setSent(true))}
             >
               {o.labelZh ?? o.label}
             </button>

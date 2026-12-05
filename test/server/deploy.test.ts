@@ -66,7 +66,12 @@ describe('deploy rendering', () => {
       '# END herdr-web',
       'nginx -t',
       'sshd -t',
-      '.herdr-web.bak.',
+      'BACKUP_DIR=/var/backups/herdr-web',
+      'AllowStreamLocalForwarding no',
+      'PermitTunnel no',
+      'GatewayPorts no',
+      'ForceCommand /usr/sbin/nologin',
+      '*/nologin|*/false)',
       `restrict,port-forwarding ${pub}`,
       'Match User $TUNNEL_USER',
       'AllowTcpForwarding remote',
@@ -114,5 +119,40 @@ describe('deploy rendering', () => {
     expect(html).toContain('herdr-web 暂时连不上你的电脑，稍后再试。');
     expect(html).not.toContain('<script');
     expect(html).toContain('prefers-color-scheme');
+  });
+
+  it('refuses dangerous tunnel users', () => {
+    const render = (user: string, admin = 'root') =>
+      renderServerSetup(
+        testConfig((t) => t.replace('tunnel_user = "herdrtun"', `tunnel_user = "${user}"`).replace('admin_user = "root"', `admin_user = "${admin}"`)),
+        { tunnelPublicKey: pub, nginxLocations: '', offlineHtml: '' },
+      );
+    expect(() => render('root')).toThrow(/tunnel_user/);
+    expect(() => render('ops', 'ops')).toThrow(/tunnel_user/);
+    expect(() => render('Bad User')).toThrow(/tunnel_user/);
+    expect(() => render('herdrtun')).not.toThrow();
+  });
+
+  it('keeps backups out of config directories', () => {
+    const s = setupScript();
+    expect(s).not.toMatch(/cp -p "\$(SSHD_CONF|NGINX_CONF)" "\$(SSHD_CONF|NGINX_CONF)\.herdr-web/);
+  });
+
+  it('finds the server_name line in common layouts', () => {
+    const s = setupScript();
+    const rpLine = s.split('\n').find((l) => l.trim().startsWith('RP_RE='))!;
+    const grepLine = s.split('\n').find((l) => l.trim().startsWith('LINES=$(grep'))!;
+    const dir = mkdtempSync(join(tmpdir(), 'hw-nginx-'));
+    const check = (conf: string) => {
+      writeFileSync(join(dir, 'nginx.conf'), conf);
+      const script = `RP_ID='example.com'\nNGINX_CONF='${join(dir, 'nginx.conf')}'\n${rpLine.trim()}\n${grepLine.trim()}\nprintf '%s' "$LINES"`;
+      return spawnSync('bash', ['-c', script], { encoding: 'utf8' }).stdout.trim();
+    };
+    expect(check('server {\n  server_name example.com;\n}')).toBe('2');
+    expect(check('server {\n  server_name  localhost example.com;\n}')).toBe('2');
+    expect(check('server {\n  server_name example.com www.example.com;\n}')).toBe('2');
+    expect(check('server {\n  server_name www.example.com;\n}')).toBe('');
+    expect(check('server {\n  # server_name example.com;\n}')).toBe('');
+    expect(check('server {\n  server_name example.com.evil;\n}')).toBe('');
   });
 });

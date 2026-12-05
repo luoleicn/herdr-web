@@ -64,7 +64,7 @@ async function setup(agents: RawAgent[], heartbeatMs = 30_000) {
     ],
   });
   await app.ready();
-  return { app, state, cookie: loginCookie(auth), transcript };
+  return { app, state, cookie: loginCookie(auth), transcript, auth };
 }
 
 async function connect(cookie: string, origin = 'https://example.com') {
@@ -200,5 +200,47 @@ describe('live hub', () => {
     ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: true }));
     await until(() => of(msgs, 'screen').length >= 1);
     expect(fake!.calls.some((c) => c.method.endsWith('.focus'))).toBe(false);
+  });
+
+  it('closes 4401 when the device is revoked mid-session', async () => {
+    const { cookie, auth } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const { msgs, closed } = await connect(cookie);
+    await until(() => msgs.length > 0);
+    auth.devices.remove('我的手机');
+    expect(await closed).toBe(4401);
+  });
+
+  it('pushes the latest turn as soon as a pane is watched', async () => {
+    const { cookie } = await setup([
+      agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind: 'id', value: 'sess-1' } }),
+    ]);
+    const { ws, msgs } = await connect(cookie);
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false }));
+    await until(() => of(msgs, 'chat_upsert').length === 1);
+    expect(of(msgs, 'chat_upsert')[0]!.items.map((i) => i.kind)).toEqual(['user', 'assistant']);
+  });
+
+  it('sends only new or changed items', async () => {
+    const { cookie, transcript } = await setup([
+      agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind: 'id', value: 'sess-1' } }),
+    ]);
+    const { ws, msgs } = await connect(cookie);
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false }));
+    await until(() => of(msgs, 'chat_upsert').length === 1);
+    appendFileSync(transcript, toolUse('d1', 'ls') + '\n');
+    await until(() => of(msgs, 'chat_upsert').length === 2);
+    expect(of(msgs, 'chat_upsert')[1]!.items.map((i) => i.id)).toEqual(['d1']);
+    appendFileSync(transcript, toolResult('d1', 'a b') + '\n');
+    await until(() => of(msgs, 'chat_upsert').length === 3);
+    expect(of(msgs, 'chat_upsert')[2]!.items).toEqual([expect.objectContaining({ id: 'd1', status: 'ok' })]);
+  });
+
+  it('survives malformed client messages', async () => {
+    const { cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const { ws, msgs } = await connect(cookie);
+    for (const bad of ['null', '[]', '42', '{"type":"watch","paneId":5}', '{"type":"watch"}', 'not json']) ws.send(bad);
+    await sleep(100);
+    ws.send(JSON.stringify({ type: 'ping' }));
+    await until(() => of(msgs, 'pong').length === 1);
   });
 });

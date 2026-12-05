@@ -205,7 +205,7 @@ function cmdDevices(io: CliIO): number {
   const list = new DeviceStore(join(c.paths.dataDir, 'devices.json')).list();
   if (list.length === 0) io.stdout('还没有绑定任何设备\n');
   for (const d of list) {
-    io.stdout(`${d.name}  ${new Date(d.createdAt).toLocaleString('zh-CN')}  ${d.id.slice(0, 8)}\n`);
+    io.stdout(`${d.name}  ${new Date(d.createdAt).toLocaleString('zh-CN')}  ${d.id}\n`);
   }
   return 0;
 }
@@ -217,11 +217,17 @@ function cmdRevoke(args: string[], io: CliIO): number {
     io.stderr(USAGE);
     return 2;
   }
-  const removed = new DeviceStore(join(c.paths.dataDir, 'devices.json')).remove(target);
-  if (!removed) {
-    io.stderr(`找不到设备：${target}\n`);
+  const store = new DeviceStore(join(c.paths.dataDir, 'devices.json'));
+  const found = store.resolve(target);
+  if ('error' in found) {
+    io.stderr(
+      found.error === 'ambiguous'
+        ? `「${target}」不唯一，请用 herdr-web devices 里的完整 id\n`
+        : `找不到设备：${target}\n`,
+    );
     return 1;
   }
+  const removed = store.remove(found.device.id)!;
   new SessionStore(join(c.paths.dataDir, 'sessions.json')).revokeDevice(removed.id);
   new AuditLog(join(c.paths.stateDir, 'audit.log')).write({ deviceId: removed.id, action: 'revoke', detail: removed.name });
   io.stdout(`已吊销：${removed.name}\n`);
@@ -229,6 +235,8 @@ function cmdRevoke(args: string[], io: CliIO): number {
 }
 
 async function cmdServe(io: CliIO): Promise<number> {
+  // 兜底：任何漏网的异步异常只记日志，不让网关进程退出（所有手机会被一起断开）
+  process.on('unhandledRejection', (e) => io.stderr(`unhandledRejection: ${(e as Error)?.stack ?? String(e)}\n`));
   const { startServer } = await import('./main.js');
   const c = loadConfig();
   await startServer(c);

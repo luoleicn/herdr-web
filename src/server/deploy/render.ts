@@ -61,6 +61,10 @@ export function renderServerSetup(
   for (const [name, v] of [['RP_ID', c.rpId], ['TUNNEL_USER', c.server.tunnelUser], ['NGINX_CONF', c.server.nginxConf]] as const) {
     if (v.includes("'")) throw new Error(`${name} must not contain quotes`);
   }
+  const user = c.server.tunnelUser;
+  if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(user) || user === 'root' || user === c.server.adminUser) {
+    throw new Error('tunnel_user 必须是一个专用的新账号名（小写字母开头，不能是 root 或 admin_user）');
+  }
   return fill(template('server-setup.sh.tmpl'), {
     TUNNEL_USER: c.server.tunnelUser,
     REMOTE_PORT: String(c.server.remotePort),

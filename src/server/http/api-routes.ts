@@ -6,7 +6,7 @@ import type { DeviceStore } from '../auth/devices.js';
 import type { SessionStore } from '../auth/sessions.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
 import { PolicyError, assertAgentPane, textParam, toHerdrKeys } from '../policy.js';
-import { readScreen } from '../screen.js';
+import { currentDialog, readScreen } from '../screen.js';
 import { FORMATS, readPage } from '../transcripts/paging.js';
 import { requireSameOrigin, requireSession } from './guard.js';
 
@@ -35,6 +35,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       if (err instanceof HerdrUnavailableError) return reply.code(503).send({ error: 'herdr_unavailable' });
       if (err instanceof HerdrError) {
         if (err.code === 'agent_blocked') return reply.code(409).send({ error: 'agent_blocked' });
+        if (err.code === 'agent_not_ready') return reply.code(409).send({ error: 'agent_not_ready' });
         if (err.code === 'pane_not_found' || err.code === 'agent_not_found') {
           return reply.code(409).send({ error: 'not_agent_pane' });
         }
@@ -68,23 +69,34 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
     });
 
     app.post<PaneParams & { Body: { text?: unknown } }>('/api/agents/:paneId/prompt', async (req) => {
-      const text = textParam(req.body?.text, 8000);
+      const text = textParam(req.body?.text, 8000, { multiline: true });
       const raw = await assertAgentPane(d.agents, req.params.paneId);
       await d.herdr.request('agent.prompt', { target: raw.pane_id, text });
       audit(req.deviceId, 'prompt', raw.pane_id, text);
       return { ok: true };
     });
 
-    app.post<PaneParams & { Body: { keys?: unknown } }>('/api/agents/:paneId/keys', async (req) => {
+    app.post<PaneParams & { Body: { keys?: unknown; dialog?: { title?: unknown; detail?: unknown } } }>(
+      '/api/agents/:paneId/keys',
+      async (req, reply) => {
       const keys = toHerdrKeys(req.body?.keys);
       const raw = await assertAgentPane(d.agents, req.params.paneId);
+      const seen = req.body?.dialog;
+      if (seen !== undefined) {
+        // 选项按钮绑定用户看到的那个确认框：画面已换成别的确认框就拒绝，避免误批准
+        const now = await currentDialog(d.herdr, raw.pane_id);
+        if (!now || now.title !== seen?.title || now.detail !== seen?.detail) {
+          return reply.code(409).send({ error: 'dialog_changed' });
+        }
+      }
       await d.herdr.request('agent.send_keys', { target: raw.pane_id, keys });
       audit(req.deviceId, 'keys', raw.pane_id, keys.join(' '));
       return { ok: true };
-    });
+      },
+    );
 
     app.post<PaneParams & { Body: { text?: unknown } }>('/api/agents/:paneId/text', async (req) => {
-      const text = textParam(req.body?.text, 4000);
+      const text = textParam(req.body?.text, 4000, { multiline: false });
       const raw = await assertAgentPane(d.agents, req.params.paneId);
       await d.herdr.request('pane.send_text', { pane_id: raw.pane_id, text });
       audit(req.deviceId, 'text', raw.pane_id, text);
@@ -92,7 +104,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
     });
 
     app.post<PaneParams & { Body: { text?: unknown } }>('/api/agents/:paneId/reject', async (req, reply) => {
-      const text = textParam(req.body?.text, 8000);
+      const text = textParam(req.body?.text, 8000, { multiline: true });
       const raw = await assertAgentPane(d.agents, req.params.paneId);
       await d.herdr.request('agent.send_keys', { target: raw.pane_id, keys: ['esc'] });
       try {

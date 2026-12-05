@@ -33,6 +33,26 @@ export class DeviceStore {
     this.devices = this.devices.filter((x) => x.id !== d.id).concat(d);
   }
 
+  /** 名称已被占用时追加序号：「我的手机 2」。 */
+  uniqueName(name: string): string {
+    const taken = new Set(this.devices.map((d) => d.name));
+    if (!taken.has(name)) return name;
+    for (let i = 2; ; i++) if (!taken.has(`${name} ${i}`)) return `${name} ${i}`;
+  }
+
+  /** 按完整 id、唯一名称或唯一 id 前缀找设备；不唯一时报错，避免吊销错设备。 */
+  resolve(target: string): { device: Device } | { error: 'none' | 'ambiguous' } {
+    const all = this.devices;
+    const byId = all.find((d) => d.id === target);
+    if (byId) return { device: byId };
+    const byName = all.filter((d) => d.name === target);
+    if (byName.length === 1) return { device: byName[0]! };
+    if (byName.length > 1) return { error: 'ambiguous' };
+    const byPrefix = target.length >= 4 ? all.filter((d) => d.id.startsWith(target)) : [];
+    if (byPrefix.length === 1) return { device: byPrefix[0]! };
+    return { error: byPrefix.length > 1 ? 'ambiguous' : 'none' };
+  }
+
   remove(idOrName: string): Device | null {
     const all = this.devices;
     const hit = all.find((d) => d.id === idOrName || d.name === idOrName) ?? null;

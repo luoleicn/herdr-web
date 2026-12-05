@@ -41,7 +41,12 @@ export async function assertAgentPane(agents: AgentService, paneId: string): Pro
   return raw;
 }
 
-export function textParam(v: unknown, max: number): string {
+// 控制字符会被终端当作按键（Ctrl-D、Ctrl-Z、ESC 序列……），可借此退出 agent 后在 shell 里执行命令。
+const CONTROL_MULTILINE = /[\u0000-\u0008\u000b-\u001f\u007f]/; // 允许 \t \n
+const CONTROL_ANY = /[\u0000-\u001f\u007f]/;
+
+export function textParam(v: unknown, max: number, opts: { multiline: boolean }): string {
   if (typeof v !== 'string' || v.length < 1 || v.length > max) throw new PolicyError('bad_request');
+  if ((opts.multiline ? CONTROL_MULTILINE : CONTROL_ANY).test(v)) throw new PolicyError('bad_request');
   return v;
 }

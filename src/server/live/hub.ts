@@ -2,7 +2,7 @@
 import { stat } from 'node:fs/promises';
 import type { FastifyPluginAsync } from 'fastify';
 import type WebSocket from 'ws';
-import type { AgentsSnapshot, ClientMsg, ServerMsg } from '../../shared/types.js';
+import type { AgentsSnapshot, ChatItem, ServerMsg } from '../../shared/types.js';
 import type { Config } from '../config.js';
 import type { AgentService } from '../agents/service.js';
 import type { DeviceStore } from '../auth/devices.js';
@@ -11,7 +11,7 @@ import type { HerdrClient } from '../herdr/client.js';
 import type { RawAgent } from '../herdr/types.js';
 import { readScreen } from '../screen.js';
 import { FORMATS, readLatestTurn, type TranscriptFormat } from '../transcripts/paging.js';
-import { verifySessionCookie } from '../http/guard.js';
+import { cookieFromHeader, deviceForToken } from '../http/guard.js';
 
 export interface LiveDeps {
   agents: AgentService;
@@ -24,8 +24,11 @@ export interface LiveDeps {
 
 interface Client {
   socket: WebSocket;
+  token: string | null;
   watch: { paneId: string; terminal: boolean } | null;
   chat: { path: string; fmt: TranscriptFormat; size: number } | null;
+  /** 已推送给这个客户端的条目：id → JSON，用来只推新增或变化的条目。 */
+  sent: Map<string, string>;
   screenKey: string | null;
   gen: number;
   alive: boolean;
@@ -50,25 +53,40 @@ export class LiveHub {
     this.heartbeatMs = d.intervals?.heartbeatMs ?? 30_000;
   }
 
-  add(socket: WebSocket): void {
-    const client: Client = { socket, watch: null, chat: null, screenKey: null, gen: 0, alive: true };
+  add(socket: WebSocket, token: string | null): void {
+    const client: Client = {
+      socket,
+      token,
+      watch: null,
+      chat: null,
+      sent: new Map(),
+      screenKey: null,
+      gen: 0,
+      alive: true,
+    };
     this.clients.add(client);
     socket.on('pong', () => {
       client.alive = true;
     });
     socket.on('message', (data) => {
       client.alive = true;
-      void this.onMessage(client, String(data));
+      this.onMessage(client, String(data)).catch(() => undefined);
     });
     socket.on('close', () => this.remove(client));
     socket.on('error', () => this.remove(client));
     this.start();
-    void this.d.agents
+    this.d.agents
       .list()
       .then((snapshot) => {
+        const json = JSON.stringify(snapshot);
         this.last = snapshot;
-        this.lastJson = JSON.stringify(snapshot);
-        this.send(client, { type: 'agents', snapshot });
+        if (json !== this.lastJson) {
+          // 有变化就推给所有人，避免已连接的客户端错过这次变化
+          this.lastJson = json;
+          for (const c of this.clients) this.send(c, { type: 'agents', snapshot });
+        } else {
+          this.send(client, { type: 'agents', snapshot });
+        }
       })
       .catch(() => undefined);
   }
@@ -82,6 +100,16 @@ export class LiveHub {
     if (!this.agentsTimer) this.agentsTimer = setInterval(() => void this.tickAgents(), this.agentsMs);
     if (!this.watchTimer) this.watchTimer = setInterval(() => void this.tickWatch(), this.watchMs);
     if (!this.heartbeatTimer) this.heartbeatTimer = setInterval(() => this.heartbeat(), this.heartbeatMs);
+  }
+
+  /** 会话被吊销或过期：立刻以 4401 关闭（不止在握手时检查）。 */
+  private dropUnauthorized(): void {
+    for (const c of [...this.clients]) {
+      if (!deviceForToken(c.token, this.d)) {
+        c.socket.close(4401, 'unauthorized');
+        this.remove(c);
+      }
+    }
   }
 
   /** 手机突然断网时 TCP 可能很久才断：一个心跳周期内既没有 pong 也没有任何消息就终止连接。 */
@@ -122,34 +150,55 @@ export class LiveHub {
     if (client.socket.readyState === client.socket.OPEN) client.socket.send(JSON.stringify(msg));
   }
 
+  /** 只推这个客户端还没有、或内容变了的条目。 */
+  private pushChat(client: Client, paneId: string, items: ChatItem[]): void {
+    const changed: ChatItem[] = [];
+    for (const it of items) {
+      const json = JSON.stringify(it);
+      if (client.sent.get(it.id) !== json) {
+        client.sent.set(it.id, json);
+        changed.push(it);
+      }
+    }
+    if (changed.length > 0) this.send(client, { type: 'chat_upsert', paneId, items: changed });
+  }
+
   private async onMessage(client: Client, raw: string): Promise<void> {
-    let msg: ClientMsg;
+    let msg: unknown;
     try {
-      msg = JSON.parse(raw) as ClientMsg;
+      msg = JSON.parse(raw);
     } catch {
       return;
     }
-    if (msg.type === 'ping') {
+    if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) return;
+    const m = msg as { type?: unknown; paneId?: unknown; terminal?: unknown };
+    if (m.type === 'ping') {
       this.send(client, { type: 'pong' });
       return;
     }
-    if (msg.type !== 'watch') return;
+    if (m.type !== 'watch' || (m.paneId !== null && typeof m.paneId !== 'string')) return;
     const gen = ++client.gen;
     client.chat = null;
     client.screenKey = null;
-    if (typeof msg.paneId !== 'string') {
+    client.sent = new Map();
+    if (m.paneId === null) {
       client.watch = null;
       return;
     }
-    client.watch = { paneId: msg.paneId, terminal: msg.terminal === true };
-    this.d.agents.markSeen(msg.paneId);
+    const paneId = m.paneId;
+    client.watch = { paneId, terminal: m.terminal === true };
     try {
-      const r = await this.d.agents.resolve(msg.paneId);
+      this.d.agents.markSeen(paneId);
+      const r = await this.d.agents.resolve(paneId);
       if (gen !== client.gen || !r?.transcript.format) return;
-      const size = (await stat(r.transcript.path)).size;
-      if (gen === client.gen) client.chat = { path: r.transcript.path, fmt: FORMATS[r.transcript.format], size };
+      const fmt = FORMATS[r.transcript.format];
+      const turn = await readLatestTurn(r.transcript.path, fmt);
+      if (gen !== client.gen) return;
+      client.chat = { path: r.transcript.path, fmt, size: turn.size };
+      // 立即推一次最近一轮：重连或从后台回来时补上离开期间的变化。
+      this.pushChat(client, paneId, turn.items);
     } catch {
-      // herdr 暂时不可用：下一轮列表推送会反映出来
+      // herdr 暂时不可用或文件读不到：下一轮再说
     }
   }
 
@@ -157,6 +206,8 @@ export class LiveHub {
     if (this.agentsBusy) return;
     this.agentsBusy = true;
     try {
+      this.dropUnauthorized();
+      if (this.clients.size === 0) return;
       const snapshot = await this.d.agents.list();
       const json = JSON.stringify(snapshot);
       this.last = snapshot;
@@ -179,33 +230,41 @@ export class LiveHub {
     return null;
   }
 
+  private async tickClient(c: Client): Promise<void> {
+    const w = c.watch;
+    if (!w) return;
+    const gen = c.gen;
+    if (c.chat) {
+      const size = (await stat(c.chat.path).catch(() => null))?.size;
+      if (size !== undefined && size !== c.chat.size) {
+        const turn = await readLatestTurn(c.chat.path, c.chat.fmt);
+        if (gen === c.gen && c.chat) {
+          c.chat.size = turn.size;
+          this.pushChat(c, w.paneId, turn.items);
+        }
+      }
+    }
+    const status = this.statusOf(w.paneId);
+    if (status && (w.terminal || status === 'blocked')) {
+      const raw = { pane_id: w.paneId, agent_status: status } as RawAgent;
+      const snap = await readScreen(this.d.herdr, raw).catch(() => null);
+      const key = snap ? `${snap.revision}|${status}|${snap.dialog ? JSON.stringify(snap.dialog) : ''}` : null;
+      if (snap && gen === c.gen && key !== c.screenKey) {
+        c.screenKey = key;
+        this.send(c, { type: 'screen', snapshot: snap });
+      }
+    }
+  }
+
   private async tickWatch(): Promise<void> {
     if (this.watchBusy) return;
     this.watchBusy = true;
     try {
       for (const c of this.clients) {
-        const w = c.watch;
-        if (!w) continue;
-        const gen = c.gen;
-        if (c.chat) {
-          const size = (await stat(c.chat.path).catch(() => null))?.size;
-          if (size !== undefined && size !== c.chat.size) {
-            const turn = await readLatestTurn(c.chat.path, c.chat.fmt);
-            if (gen === c.gen && c.chat) {
-              c.chat.size = turn.size;
-              this.send(c, { type: 'chat_upsert', paneId: w.paneId, items: turn.items });
-            }
-          }
-        }
-        const status = this.statusOf(w.paneId);
-        if (status && (w.terminal || status === 'blocked')) {
-          const raw = { pane_id: w.paneId, agent_status: status } as RawAgent;
-          const snap = await readScreen(this.d.herdr, raw).catch(() => null);
-          const key = snap ? `${snap.revision}|${status}|${snap.dialog ? JSON.stringify(snap.dialog) : ''}` : null;
-          if (snap && gen === c.gen && key !== c.screenKey) {
-            c.screenKey = key;
-            this.send(c, { type: 'screen', snapshot: snap });
-          }
+        try {
+          await this.tickClient(c);
+        } catch {
+          // 单个客户端出错（文件被删、herdr 抖动）不影响其他客户端，也不能让进程崩溃
         }
       }
     } finally {
@@ -227,11 +286,12 @@ export function liveRoutes(d: LiveDeps): FastifyPluginAsync {
         },
       },
       (socket, req) => {
-        if (!verifySessionCookie(req.headers.cookie, d)) {
+        const token = cookieFromHeader(req.headers.cookie);
+        if (!deviceForToken(token, d)) {
           socket.close(4401, 'unauthorized');
           return;
         }
-        hub.add(socket);
+        hub.add(socket, token);
       },
     );
   };

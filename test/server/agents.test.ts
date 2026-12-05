@@ -35,6 +35,8 @@ interface Setup {
   screen?: string;
 }
 
+const clock = { now: 1_800_000_000_000 };
+
 async function setup(s: Setup) {
   const config = testConfig();
   const projects = mkdtempSync(join(tmpdir(), 'hw-proj-'));
@@ -45,9 +47,9 @@ async function setup(s: Setup) {
   );
   config.paths.claudeProjects = projects;
   config.paths.codexSessions = mkdtempSync(join(tmpdir(), 'hw-codex-'));
-  const state = { agents: s.agents };
+  const state = { agents: s.agents, protocol: s.protocol ?? 22, agentList: null as unknown };
   fake = await startFakeHerdr({
-    'session.snapshot': () => ({ type: 'session_snapshot', snapshot: { version: '0.9.5', protocol: s.protocol ?? 22 } }),
+    'session.snapshot': () => ({ type: 'session_snapshot', snapshot: { version: '0.9.5', protocol: state.protocol } }),
     'workspace.list': () => ({
       type: 'workspace_list',
       workspaces: [
@@ -55,7 +57,7 @@ async function setup(s: Setup) {
         { workspace_id: 'w1', number: 1, label: 'my-project' },
       ],
     }),
-    'agent.list': () => ({ type: 'agent_list', agents: state.agents }),
+    'agent.list': () => state.agentList ?? { type: 'agent_list', agents: state.agents },
     'pane.read': () => ({
       type: 'pane_read',
       read: { text: s.screen ?? 'make all\nbuild ok\n\n', revision: 1, truncated: false },
@@ -68,6 +70,7 @@ async function setup(s: Setup) {
     config,
     seen: new SeenStore(join(config.paths.dataDir, 'seen.json')),
     dialogParser: () => ({ title: '需要你确认', detail: 'rm -rf dist\n更多', options: [] }),
+    now: () => clock.now,
   });
   return { svc, state, config };
 }
@@ -171,5 +174,37 @@ describe('AgentService', () => {
     await svc.list();
     await svc.resolve('w1:p2');
     expect(fake!.calls.some((c) => c.method.endsWith('.focus'))).toBe(false);
+  });
+
+  it('re-checks the protocol periodically', async () => {
+    const { svc, state } = await setup({ agents: [agent({ pane_id: 'w1:p1' })] });
+    expect((await svc.list()).herdr).toBe('ok');
+    state.protocol = 23;
+    clock.now += 30_000;
+    expect((await svc.list()).herdr).toBe('ok');
+    clock.now += 31_000;
+    expect((await svc.list()).herdr).toBe('incompatible');
+    state.protocol = 22;
+    clock.now += 61_000;
+    expect((await svc.list()).herdr).toBe('ok');
+  });
+
+  it('treats malformed herdr answers as incompatible instead of throwing', async () => {
+    const { svc, state } = await setup({ agents: [agent({ pane_id: 'w1:p1' })] });
+    state.agentList = { type: 'agent_list', agents: 'oops' };
+    expect((await svc.list()).herdr).toBe('incompatible');
+  });
+
+  it('ignores panes without an agent and tolerates null cwd', async () => {
+    const { svc } = await setup({
+      agents: [
+        agent({ pane_id: 'w1:p1' }),
+        { ...agent({ pane_id: 'w1:p2' }), agent: null } as unknown as RawAgent,
+        { ...agent({ pane_id: 'w1:p3' }), cwd: null } as unknown as RawAgent,
+      ],
+    });
+    const ids = (await svc.list()).groups[0]!.agents.map((a) => a.paneId);
+    expect(ids).toEqual(['w1:p1', 'w1:p3']);
+    expect(await svc.getRaw('w1:p2')).toBeNull();
   });
 });

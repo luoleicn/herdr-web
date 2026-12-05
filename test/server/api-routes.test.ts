@@ -202,4 +202,57 @@ describe('agent api', () => {
     await app.inject({ method: 'POST', url: `${P}/keys`, payload: { keys: ['1'] }, headers: W(cookie) });
     expect(fake!.calls.some((c) => c.method.endsWith('.focus'))).toBe(false);
   });
+
+  it('rejects control characters', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const eot = String.fromCharCode(4);
+    const esc = String.fromCharCode(27);
+    for (const [path, text] of [
+      ['text', `${eot}${eot}rm -rf ~\r`],
+      ['text', 'ls\n'],
+      ['prompt', `hi${eot}`],
+      ['prompt', `a${esc}[A`],
+      ['reject', `no${String.fromCharCode(127)}`],
+    ] as const) {
+      const r = await app.inject({ method: 'POST', url: `${P}/${path}`, payload: { text }, headers: W(cookie) });
+      expect(r.statusCode, `${path} ${JSON.stringify(text)}`).toBe(400);
+    }
+    const ok = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '第一行\n第二行\t缩进' }, headers: W(cookie) });
+    expect(ok.statusCode).toBe(200);
+    expect(sent('pane.send_text')).toHaveLength(0);
+  });
+
+  it('refuses writes to a pane whose agent is null', async () => {
+    const { app, cookie } = await setup([{ ...agent({ pane_id: 'w1:p1' }), agent: null } as unknown as RawAgent]);
+    const r = await app.inject({ method: 'POST', url: `${P}/text`, payload: { text: 'ls' }, headers: W(cookie) });
+    expect(r.statusCode).toBe(409);
+  });
+
+  it('screen falls back to a raw card when the dialog cannot be parsed', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], {
+      'pane.read': (p: { source: string }) => ({
+        type: 'pane_read',
+        read: { text: p.source === 'visible' ? 'something new\n\nPick a mode:\n  [a] fast  [b] slow\n' : 'x', revision: 2, truncated: false },
+      }),
+    });
+    const r = await app.inject({ url: `${P}/screen`, headers: W(cookie) });
+    expect(r.json().dialog).toEqual({ title: '需要你确认', detail: 'something new\nPick a mode:\n[a] fast  [b] slow', options: [] });
+  });
+
+  it('digit keys can be pinned to the dialog the user saw', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })]);
+    const stale = await app.inject({
+      method: 'POST', url: `${P}/keys`, headers: W(cookie),
+      payload: { keys: ['1'], dialog: { title: 'Do you want to proceed?', detail: 'git push --force' } },
+    });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json()).toEqual({ error: 'dialog_changed' });
+    expect(sent('agent.send_keys')).toHaveLength(0);
+    const fresh = await app.inject({
+      method: 'POST', url: `${P}/keys`, headers: W(cookie),
+      payload: { keys: ['1'], dialog: { title: 'Do you want to proceed?', detail: 'rm -rf dist\nRemove build output' } },
+    });
+    expect(fresh.json()).toEqual({ ok: true });
+    expect(sent('agent.send_keys')[0]!.params.keys).toEqual(['1']);
+  });
 });

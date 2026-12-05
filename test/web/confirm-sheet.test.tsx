@@ -32,6 +32,25 @@ describe('ConfirmSheet', () => {
     await waitFor(() => expect(chosen).toEqual(['3']));
   });
 
+  it('hides the options after a choice until a new dialog arrives', async () => {
+    const { container, getByText, findByText } = render(
+      <ConfirmSheet dialog={claudeDialog} agentKind="claude" onChoose={async () => {}} onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+    );
+    fireEvent.click(getByText('允许'));
+    await findByText('已发送，等待 agent 继续…');
+    expect(container.querySelectorAll('.btns .btn')).toHaveLength(0);
+  });
+
+  it('shows dialog_changed as a refresh hint and keeps the options', async () => {
+    const { ApiError } = await import('../../src/web/api.js');
+    const { container, getByText, findByText } = render(
+      <ConfirmSheet dialog={claudeDialog} agentKind="claude" onChoose={async () => { throw new ApiError(409, 'dialog_changed'); }} onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+    );
+    fireEvent.click(getByText('允许'));
+    await findByText('确认内容已经变了，请看清新的内容再选');
+    expect(container.querySelectorAll('.btns .btn')).toHaveLength(3);
+  });
+
   it('sheet codex placeholder and reject message', async () => {
     const sent: string[] = [];
     const { container } = render(
