@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup, waitFor, fireEvent } from '@testing-library/preact';
+import { render, cleanup, waitFor, fireEvent, within } from '@testing-library/preact';
 import { AgentDetail } from '../../src/web/pages/AgentDetail.js';
 import { activity, handleServerMsg, liveState, screen } from '../../src/web/state.js';
 import type { LiveHandle } from '../../src/web/live.js';
@@ -83,37 +83,44 @@ describe('AgentDetail', () => {
     expect((await findByRole('alert')).textContent).toBe('会话已切换，请返回列表重新打开');
   });
 
-  it('opens the agent menu after a slash command and forwards selection keys', async () => {
+  it('keeps chat mounted while showing the slash command menu and forwarding selection keys', async () => {
     const paneId = 'w1:p1';
     const menu = { paneId, text: '\u001b[1mSelect Model\u001b[0m\n› Model A\n  Model B', revision: 1, dialog: null, viewport: true as const };
     const fetch = vi.fn(async (url: string, _init?: RequestInit) => {
       const body = url.endsWith('/chat')
-        ? { mode: 'chat', items: [], before: null, end: 42, transcriptId: 'transcript', agentId: 'agent' }
+        ? { mode: 'chat', items: [{ kind: 'assistant', id: 'reply', ts: null, markdown: '合成对话' }],
+          before: null, end: 42, transcriptId: 'transcript', agentId: 'agent' }
         : url.endsWith('/screen?view=visible') ? menu : { ok: true };
       return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
     });
     vi.stubGlobal('fetch', fetch);
     const live = liveStub();
     const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId })} live={live} />);
-    await page.findByText('还没有对话');
+    const reply = await page.findByText('合成对话');
     const input = page.getByRole('textbox');
     fireEvent.input(input, { target: { value: '/model' } });
     fireEvent.click(page.getByRole('button', { name: '发送' }));
 
-    const title = await page.findByText('Select Model');
+    const panel = within(await page.findByRole('region', { name: '指令结果' }));
+    const title = await panel.findByText('Select Model');
     expect(title.closest('.term.viewport')).toBeTruthy();
+    expect(page.getByRole('button', { name: '对话', pressed: true })).toBeTruthy();
+    expect(page.getByRole('button', { name: '终端', pressed: false })).toBeTruthy();
+    expect(page.getByText('合成对话')).toBe(reply);
     const sent = (suffix: string) => fetch.mock.calls.filter(([url]) => url.endsWith(suffix)).map(([, init]) => init);
     expect(sent('/prompt').map((init) => JSON.parse(String(init?.body)))).toEqual([{ text: '/model' }]);
     expect(new Headers(sent('/prompt')[0]?.headers).get('x-herdr-agent')).toBe('agent');
     expect(live.watch.mock.calls.at(-1)).toEqual([paneId, true, expect.any(Function), true]);
 
-    fireEvent.click(page.getByRole('button', { name: '↓' }));
+    fireEvent.click(panel.getByRole('button', { name: '↓' }));
     handleServerMsg({ type: 'screen', snapshot: { ...menu, revision: 2, text: '› Model B' } });
-    await page.findByText('› Model B');
-    fireEvent.click(page.getByRole('button', { name: '回车' }));
+    await panel.findByText('› Model B');
+    fireEvent.click(panel.getByRole('button', { name: '回车' }));
     expect(sent('/keys').map((init) => JSON.parse(String(init?.body)))).toEqual([{ keys: ['Down'] }, { keys: ['Enter'] }]);
-    fireEvent.click(page.getByRole('button', { name: '对话' }));
-    await page.findByText('还没有对话');
+    fireEvent.click(panel.getByRole('button', { name: '收起指令结果' }));
+    expect(page.queryByRole('region', { name: '指令结果' })).toBeNull();
+    expect(page.getByText('合成对话')).toBe(reply);
+    await waitFor(() => expect(live.watch.mock.calls.at(-1)).toEqual([paneId, false, expect.any(Function), false]));
 
     fireEvent.input(page.getByRole('textbox'), { target: { value: '/src/main.ts' } });
     fireEvent.click(page.getByRole('button', { name: '发送' }));
