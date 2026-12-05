@@ -325,6 +325,16 @@ describe('agent api', () => {
     expect(read.params).toEqual({ pane_id: 'w1:p1', source: 'recent_unwrapped', format: 'ansi', strip_ansi: false, lines: 400 });
   });
 
+  it('reads the visible ANSI screen for an interactive command', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const r = await app.inject({ url: `${P}/screen?view=visible`, headers: W(cookie) });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toEqual({ paneId: 'w1:p1', text: claudeScreen, revision: 7, dialog: null, viewport: true });
+    expect(sent('pane.read').filter((call) => call.params.format === 'ansi').map((call) => call.params)).toEqual([
+      { pane_id: 'w1:p1', source: 'visible', format: 'ansi', strip_ansi: false },
+    ]);
+  });
+
   it('herdr down', async () => {
     const { app, cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
     await fake!.close();

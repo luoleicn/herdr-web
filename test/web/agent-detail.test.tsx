@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, waitFor, fireEvent } from '@testing-library/preact';
 import { AgentDetail } from '../../src/web/pages/AgentDetail.js';
-import { activity, handleServerMsg, liveState } from '../../src/web/state.js';
+import { activity, handleServerMsg, liveState, screen } from '../../src/web/state.js';
 import type { LiveHandle } from '../../src/web/live.js';
 import { summary } from './fixtures.js';
 
@@ -11,6 +11,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   liveState.value = 'connecting';
   activity.value = null;
+  screen.value = null;
 });
 
 function stubFetch() {
@@ -80,6 +81,69 @@ describe('AgentDetail', () => {
     const { findByRole } = render(<AgentDetail paneId="w1:p1" agent={summary({ paneId: 'w1:p1' })} live={liveStub()} />);
     fireEvent.click(await findByRole('button', { name: 'Esc' }));
     expect((await findByRole('alert')).textContent).toBe('会话已切换，请返回列表重新打开');
+  });
+
+  it('opens the agent menu after a slash command and forwards selection keys', async () => {
+    const paneId = 'w1:p1';
+    const menu = { paneId, text: '\u001b[1mSelect Model\u001b[0m\n› Model A\n  Model B', revision: 1, dialog: null, viewport: true as const };
+    const fetch = vi.fn(async (url: string, _init?: RequestInit) => {
+      const body = url.endsWith('/chat')
+        ? { mode: 'chat', items: [], before: null, end: 42, transcriptId: 'transcript', agentId: 'agent' }
+        : url.endsWith('/screen?view=visible') ? menu : { ok: true };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetch);
+    const live = liveStub();
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId })} live={live} />);
+    await page.findByText('还没有对话');
+    const input = page.getByRole('textbox');
+    fireEvent.input(input, { target: { value: '/model' } });
+    fireEvent.click(page.getByRole('button', { name: '发送' }));
+
+    const title = await page.findByText('Select Model');
+    expect(title.closest('.term.viewport')).toBeTruthy();
+    const sent = (suffix: string) => fetch.mock.calls.filter(([url]) => url.endsWith(suffix)).map(([, init]) => init);
+    expect(sent('/prompt').map((init) => JSON.parse(String(init?.body)))).toEqual([{ text: '/model' }]);
+    expect(new Headers(sent('/prompt')[0]?.headers).get('x-herdr-agent')).toBe('agent');
+    expect(live.watch.mock.calls.at(-1)).toEqual([paneId, true, expect.any(Function), true]);
+
+    fireEvent.click(page.getByRole('button', { name: '↓' }));
+    handleServerMsg({ type: 'screen', snapshot: { ...menu, revision: 2, text: '› Model B' } });
+    await page.findByText('› Model B');
+    fireEvent.click(page.getByRole('button', { name: '回车' }));
+    expect(sent('/keys').map((init) => JSON.parse(String(init?.body)))).toEqual([{ keys: ['Down'] }, { keys: ['Enter'] }]);
+    fireEvent.click(page.getByRole('button', { name: '对话' }));
+    await page.findByText('还没有对话');
+
+    fireEvent.input(page.getByRole('textbox'), { target: { value: '/src/main.ts' } });
+    fireEvent.click(page.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(sent('/prompt')).toHaveLength(2));
+    expect(page.queryByText('› Model B')).toBeNull();
+  });
+
+  it('opens slash suggestions without Enter and submits a full command from terminal input', async () => {
+    const paneId = 'w1:p1';
+    const fetch = vi.fn(async (url: string, _init?: RequestInit) => {
+      const body = url.endsWith('/chat')
+        ? { mode: 'terminal', reason: '', agentId: 'agent' }
+        : url.includes('/screen') ? { paneId, revision: 1, text: 'fixture screen', dialog: null,
+          ...(url.endsWith('?view=visible') ? { viewport: true } : {}) } : { ok: true };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetch);
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId })} live={liveStub()} />);
+    await page.findByText('fixture screen');
+    const input = page.getByRole('textbox');
+    fireEvent.input(input, { target: { value: '/' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await page.findByRole('button', { name: 'Tab' });
+    fireEvent.click(page.getByRole('button', { name: 'Esc' }));
+    fireEvent.input(input, { target: { value: '/model Model-B' } });
+    fireEvent.click(page.getByRole('button', { name: '发送文字' }));
+    await page.findByText('/model · ↑ ↓ 选择，回车确认，Esc 取消');
+    expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url, init]) => [
+      url.split('/').at(-1), JSON.parse(String(init?.body)),
+    ])).toEqual([['text', { text: '/' }], ['keys', { keys: ['Esc'] }], ['prompt', { text: '/model Model-B' }]]);
   });
 
   it('resumes from the received position without re-fetching when the connection reopens', async () => {

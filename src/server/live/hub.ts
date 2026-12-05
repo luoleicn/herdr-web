@@ -57,6 +57,7 @@ interface WatchReads {
 interface Watch {
   paneId: string;
   terminal: boolean;
+  viewport: boolean;
   end: number | null;
   transcriptId: string | null;
   chat: Extract<TranscriptRef, { path: string }> | null;
@@ -205,7 +206,7 @@ export class LiveHub {
       return;
     }
     if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) return;
-    const m = msg as { type?: unknown; paneId?: unknown; terminal?: unknown; after?: unknown; transcriptId?: unknown };
+    const m = msg as { type?: unknown; paneId?: unknown; terminal?: unknown; viewport?: unknown; after?: unknown; transcriptId?: unknown };
     if (m.type === 'ping') {
       this.send(client, { type: 'pong' });
       return;
@@ -220,6 +221,7 @@ export class LiveHub {
     const watch: Watch = {
       paneId: m.paneId,
       terminal: m.terminal === true,
+      viewport: m.terminal === true && m.viewport === true,
       end: after === 0 || transcriptId ? after : null,
       transcriptId,
       chat: null,
@@ -322,7 +324,8 @@ export class LiveHub {
     }
     if (status && (w.terminal || status === 'blocked')) {
       const raw = { pane_id: w.paneId, agent_status: status } as RawAgent;
-      const snap = await sharedRead(reads.screen, `${w.paneId}|${status}`, () => readScreen(this.d.herdr, raw)).catch(() => null);
+      const snap = await sharedRead(reads.screen, `${w.paneId}|${status}|${w.viewport}`,
+        () => readScreen(this.d.herdr, raw, w.viewport)).catch(() => null);
       const key = snap ? `${snap.revision}|${status}|${snap.dialog ? JSON.stringify(snap.dialog) : ''}` : null;
       if (snap && c.watch === w && key !== w.screenKey) {
         w.screenKey = key;

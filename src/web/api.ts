@@ -100,7 +100,7 @@ export const api = {
   agents: () => apiFetch<AgentsSnapshot>('/agents'),
   chat: (paneId: string, older?: Pick<ChatCursor, 'transcriptId'> & { before: number }) =>
     apiFetch<AgentPage>(`${pane(paneId)}/chat${older ? `?before=${older.before}&transcriptId=${encodeURIComponent(older.transcriptId)}` : ''}`),
-  screen: (paneId: string) => apiFetch<ScreenSnapshot>(`${pane(paneId)}/screen`),
+  screen: (paneId: string, viewport = false) => apiFetch<ScreenSnapshot>(`${pane(paneId)}/screen${viewport ? '?view=visible' : ''}`),
   prompt: (paneId: string, text: string, agentId: string) => post<Ok>(`${pane(paneId)}/prompt`, { text }, agentId),
   keys: (paneId: string, keys: ClientKey[], agentId: string, dialog?: { title: string; detail: string }) =>
     post<Ok>(`${pane(paneId)}/keys`, dialog ? { keys, dialog } : { keys }, agentId),

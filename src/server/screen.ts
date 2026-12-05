@@ -8,21 +8,20 @@ export async function readVisible(herdr: HerdrClient, paneId: string): Promise<s
   return result.read.text;
 }
 
-/** 终端视图画面（保留 ANSI，按逻辑行不折行）；agent 处于 blocked 时附带确认框解析结果。 */
-export async function readScreen(herdr: HerdrClient, raw: RawAgent): Promise<ScreenSnapshot> {
+/** 交互菜单保留当前屏幕布局，普通终端视图显示最近的输出。 */
+export async function readScreen(herdr: HerdrClient, raw: RawAgent, viewport = false): Promise<ScreenSnapshot> {
   const r = await herdr.request<PaneReadResult>('pane.read', {
     pane_id: raw.pane_id,
-    source: 'recent_unwrapped',
+    ...(viewport ? { source: 'visible' } : { source: 'recent_unwrapped', lines: 400 }),
     format: 'ansi',
     strip_ansi: false,
-    lines: 400,
   });
   let dialog = null;
   if (raw.agent_status === 'blocked') {
     const visible = await readVisible(herdr, raw.pane_id);
     dialog = parseDialog(visible) ?? fallbackDialog(visible);
   }
-  return { paneId: raw.pane_id, text: r.read.text, revision: r.read.revision, dialog };
+  return { paneId: raw.pane_id, text: r.read.text, revision: r.read.revision, dialog, ...(viewport ? { viewport: true } : {}) };
 }
 
 /** 认不出确认框时的兜底卡片：显示画面最后几行，引导去终端视图处理。 */

@@ -87,13 +87,16 @@ export interface ScreenSnapshot {
   text: string;
   revision: number;
   dialog: Dialog | null;
+  viewport?: true;
 }
 
 export type ClientKey =
   | 'Esc' | 'Enter' | 'Up' | 'Down' | 'Left' | 'Right' | 'Tab' | 'ShiftTab' | 'Backspace' | 'CtrlC'
   | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | 'y' | 'n';
 
-export type ClientMsg = { type: 'watch'; paneId: string | null; terminal: boolean; after?: number; transcriptId?: string } | { type: 'ping' };
+export type ClientMsg =
+  | { type: 'watch'; paneId: string | null; terminal: boolean; viewport?: true; after?: number; transcriptId?: string }
+  | { type: 'ping' };
 
 export type ServerMsg =
   | { type: 'agents'; snapshot: AgentsSnapshot }
