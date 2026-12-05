@@ -16,6 +16,7 @@ afterEach(async () => {
 async function setup() {
   const config = testConfig();
   const deps = authDeps(config);
+  deps.verifier = { ...deps.verifier };
   app = await buildApp({ config, staticDir: staticDir(), plugins: [authRoutes(deps)] });
   return { app, deps, config };
 }
@@ -42,13 +43,28 @@ function auditActions(stateDir: string): string[] {
 }
 
 describe('auth routes', () => {
+  it('cannot consume a replacement code after verification has started', async () => {
+    const { app, deps } = await setup();
+    const code = deps.enroll.issue(Date.now());
+    const options = await app.inject(post('/herdr/api/auth/enroll/options', { code, deviceName: '测试手机' }));
+    let replacement = '';
+    deps.verifier.verifyRegistration = async () => {
+      replacement = deps.enroll.issue(Date.now());
+      return { id: 'fixture-credential', publicKey: 'fixture-key', counter: 0 };
+    };
+    const result = await app.inject(post('/herdr/api/auth/enroll/verify', { code, challengeId: options.json().challengeId, response: {} }));
+    expect(result.json()).toEqual({ error: 'bad_code' });
+    expect(deps.enroll.check(replacement, Date.now())).toBe('ok');
+    expect(deps.devices.list()).toEqual([]);
+  });
+
   it('enroll flow sets cookie', async () => {
     const { app, deps, config } = await setup();
     const code = deps.enroll.issue(Date.now());
     const r1 = await app.inject(post('/herdr/api/auth/enroll/options', { code, deviceName: '我的手机' }));
     expect(r1.statusCode).toBe(200);
-    expect(r1.json()).toEqual({ options: { challenge: 'reg-chal' } });
-    const r2 = await app.inject(post('/herdr/api/auth/enroll/verify', { code, response: { ok: true } }));
+    expect(r1.json()).toEqual({ options: { challenge: 'reg-chal' }, challengeId: expect.any(String) });
+    const r2 = await app.inject(post('/herdr/api/auth/enroll/verify', { code, challengeId: r1.json().challengeId, response: { ok: true } }));
     expect(r2.statusCode).toBe(200);
     const c = cookieAttrs(r2.headers['set-cookie']);
     expect(c.value).toMatch(/^hw_session=[A-Za-z0-9_-]{43}$/);
@@ -126,8 +142,8 @@ describe('auth routes', () => {
     const { app, deps } = await setup();
     deps.devices.add({ id: 'cred-0', name: '我的手机', publicKey: 'pk', counter: 0, createdAt: 1 });
     const code = deps.enroll.issue(Date.now());
-    await app.inject(post('/herdr/api/auth/enroll/options', { code, deviceName: '我的手机' }));
-    await app.inject(post('/herdr/api/auth/enroll/verify', { code, response: { ok: true } }));
+    const options = await app.inject(post('/herdr/api/auth/enroll/options', { code, deviceName: '我的手机' }));
+    await app.inject(post('/herdr/api/auth/enroll/verify', { code, challengeId: options.json().challengeId, response: { ok: true } }));
     expect(deps.devices.list().map((d) => d.name).sort()).toEqual(['我的手机', '我的手机 2']);
   });
 

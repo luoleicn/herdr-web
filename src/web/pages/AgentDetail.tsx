@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { AgentSummary, ClientKey } from '../../shared/types';
-import { api, ApiError } from '../api';
+import { agentTargetError, api, ApiError } from '../api';
 import { kindName, statusLabel } from '../agents-view';
 import { ChatStore } from '../chat-store';
 import type { LiveHandle } from '../live';
@@ -19,6 +19,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const [view, setView] = useState<'chat' | 'terminal'>('chat');
   const [reason, setReason] = useState('');
   const [agentId, setAgentId] = useState<string | null>(null);
+  const [followupError, setFollowupError] = useState('');
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const latestView = useRef(view);
   latestView.current = view;
@@ -30,6 +31,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
     generation.current++;
     store.end.value = null;
     setAgentId(null);
+    setReason('');
     if (screen.peek()?.paneId === paneId) screen.value = null;
     setLoadState('loading');
     setRequest((n) => n + 1);
@@ -59,8 +61,12 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         }
         setLoadState('ready');
       })
-      .catch(() => {
-        if (!cancelled && started === generation.current) setLoadState('failed');
+      .catch((err) => {
+        if (cancelled || started !== generation.current) return;
+        if (err instanceof ApiError && err.code === 'transcript_limit') {
+          setReason('这段对话超出读取上限，可切换到终端查看');
+        }
+        setLoadState('failed');
       });
     return () => {
       cancelled = true;
@@ -134,6 +140,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
           <ConnectionBanner live={live} herdr={herdrState} displayName="" onResume={() => props.live.resume()} />
         </div>
       )}
+      {!dialog && followupError && <div class="comp-error" role="alert">{followupError}</div>}
       <div class="seg">
         <button class={view === 'chat' ? 'on' : ''} onClick={() => setView('chat')}>
           对话
@@ -151,6 +158,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
           <ChatView
             items={store.items.value}
             before={store.before.value}
+            trimmed={store.trimmed.value}
+            onReload={reload}
             footer={footer}
             onLoadOlder={async () => {
               const b = store.before.peek();
@@ -190,7 +199,15 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
             onChoose={async (key) =>
               void (await api.keys(paneId, [key as ClientKey], target(), { title: dialog.title, detail: dialog.detail }))
             }
-            onRejectWithMessage={async (text) => void (await api.reject(paneId, text, target()))}
+            onRejectWithMessage={async (text) => {
+              setFollowupError('');
+              try {
+                await api.reject(paneId, text, target(), { title: dialog.title, detail: dialog.detail });
+              } catch (err) {
+                setFollowupError(agentTargetError(err) ?? '换一种做法失败，请检查终端');
+                throw err;
+              }
+            }}
             onOpenTerminal={() => setView('terminal')}
           />
         ) : (

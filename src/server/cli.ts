@@ -239,7 +239,7 @@ function cmdRevoke(args: string[], io: CliIO): number {
   }
   const removed = store.remove(found.device.id)!;
   new SessionStore(join(c.paths.dataDir, 'sessions.json')).revokeDevice(removed.id);
-  new AuditLog(join(c.paths.stateDir, 'audit.log')).write({ deviceId: removed.id, action: 'revoke', detail: removed.name });
+  new AuditLog(join(c.paths.stateDir, 'audit.log')).write({ deviceId: removed.id, action: 'revoke' });
   io.stdout(`已吊销：${removed.name}\n`);
   return 0;
 }

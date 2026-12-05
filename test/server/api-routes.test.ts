@@ -32,7 +32,7 @@ function agent(p: Partial<RawAgent> & { pane_id: string }): RawAgent {
   };
 }
 
-async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unknown> = {}) {
+async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unknown> = {}, timeoutMs = 1000) {
   const config = testConfig();
   const projects = mkdtempSync(join(tmpdir(), 'hw-proj-'));
   mkdirSync(join(projects, '-repo-p'));
@@ -55,7 +55,7 @@ async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unkno
     'agent.wait': () => ({ type: 'agent_wait', agent_status: 'idle' }),
     ...extra,
   });
-  const herdr = new HerdrClient({ socketPath: fake.socketPath, timeoutMs: 1000 });
+  const herdr = new HerdrClient({ socketPath: fake.socketPath, timeoutMs });
   const auth = authDeps(config);
   const agentsSvc = new AgentService({ herdr, config, seen: new SeenStore(join(config.paths.dataDir, 'seen.json')), procStart: async (pid) => pid * 100 });
   app = await buildApp({
@@ -105,7 +105,46 @@ describe('agent api', () => {
     const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '继续' }, headers: await writeHeaders(app, cookie) });
     expect(r.json()).toEqual({ ok: true });
     expect(sent('agent.prompt')[0]!.params).toEqual({ target: 'w1:p1', text: '继续' });
-    expect(audit(config.paths.stateDir).at(-1)).toMatchObject({ action: 'prompt', paneId: 'w1:p1', detail: '继续' });
+    const record = audit(config.paths.stateDir).at(-1);
+    expect(record).toMatchObject({ action: 'prompt', paneId: 'w1:p1', outcome: 'done' });
+    expect(record).not.toHaveProperty('detail');
+  });
+
+  it('reuses one receipt for concurrent retries and rejects a changed request', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const headers = { ...await writeHeaders(app, cookie), 'x-herdr-operation': 'aabbccdd-10aa-40bb-8c00-aabbccddeeff' };
+    const send = (text: string) => app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text }, headers });
+    const [first, retry] = await Promise.all([send('合成消息'), send('合成消息')]);
+    expect(first.statusCode).toBe(200);
+    expect(retry.statusCode).toBe(200);
+    expect(sent('agent.prompt')).toHaveLength(1);
+    expect((await send('不同的合成消息')).json()).toEqual({ error: 'operation_id_reused' });
+    expect(sent('agent.prompt')).toHaveLength(1);
+  });
+
+  it('reports a successful write even when the audit log is unavailable', async () => {
+    const { app, cookie, config } = await setup([agent({ pane_id: 'w1:p1' })]);
+    mkdirSync(join(config.paths.stateDir, 'audit.log'), { recursive: true });
+    const response = await app.inject({
+      method: 'POST', url: `${P}/prompt`, payload: { text: '合成消息' }, headers: await writeHeaders(app, cookie),
+    });
+    expect(response.json()).toEqual({ ok: true });
+    expect(sent('agent.prompt')).toHaveLength(1);
+  });
+
+  it('preserves an unknown outcome when a write reaches Herdr but its reply times out', async () => {
+    let finish!: () => void;
+    const response = new Promise<{ type: string }>((resolve) => { finish = () => resolve({ type: 'agent_prompt' }); });
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1' })], { 'agent.prompt': () => response }, 500);
+    const headers = { ...await writeHeaders(app, cookie), 'x-herdr-operation': 'aabbccdd-10aa-40bb-8c00-aabbccddeeff' };
+    try {
+      const send = () => app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '合成消息' }, headers });
+      expect((await send()).json()).toEqual({ error: 'agent_outcome_unknown' });
+      expect((await send()).json()).toEqual({ error: 'agent_outcome_unknown' });
+      expect(sent('agent.prompt')).toHaveLength(1);
+    } finally {
+      finish();
+    }
   });
 
   it('rejects non-agent pane', async () => {
@@ -175,8 +214,8 @@ describe('agent api', () => {
       'agent.wait': () => ({ error: { code: 'timeout', message: 'timed out' } }),
     });
     const r = await app.inject({ method: 'POST', url: `${P}/reject`, payload: { text: 'x' }, headers: await writeHeaders(app, cookie) });
-    expect(r.statusCode).toBe(504);
-    expect(r.json()).toEqual({ error: 'agent_not_ready' });
+    expect(r.statusCode).toBe(409);
+    expect(r.json()).toEqual({ error: 'agent_reject_partial' });
     expect(sent('agent.prompt')).toHaveLength(0);
   });
 
@@ -187,7 +226,7 @@ describe('agent api', () => {
     });
     replace = () => { state.pid++; };
     const r = await app.inject({ method: 'POST', url: `${P}/reject`, payload: { text: '请继续' }, headers: await writeHeaders(app, cookie) });
-    expect(r.json()).toEqual({ error: 'agent_changed' });
+    expect(r.json()).toEqual({ error: 'agent_reject_partial' });
     expect(sent('agent.prompt')).toHaveLength(0);
   });
 

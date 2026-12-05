@@ -15,6 +15,8 @@ export const SUPPORTED_PROTOCOLS = [22];
 const PROTOCOL_RECHECK_MS = 60_000;
 const REF_TTL_MS = 30_000;
 const PREVIEW_MAX = 120;
+const READY_CACHE_MS = 10_000;
+const SUMMARY_CONCURRENCY = 4;
 type ProcessOwner = { pid: number | null; started: number | null };
 
 export type DialogParser = (screen: string) => Dialog | null;
@@ -53,6 +55,9 @@ export class AgentService {
   private readonly previews = new Map<string, { key: string; text: string }>();
   private readonly changes = new Map<string, { seq: number; at: number | null }>();
   private readonly completions = new Map<string, number>();
+  private ready: { ok: boolean; at: number } | null = null;
+  private readyProbe: Promise<boolean> | null = null;
+  private listing: Promise<AgentsSnapshot> | null = null;
   private readonly now: () => number;
   private readonly dialogParser: DialogParser;
 
@@ -61,7 +66,28 @@ export class AgentService {
     this.dialogParser = d.dialogParser ?? parseDialog;
   }
 
-  async list(): Promise<AgentsSnapshot> {
+  readiness(): Promise<boolean> {
+    if (this.ready && this.now() - this.ready.at < READY_CACHE_MS) return Promise.resolve(this.ready.ok);
+    if (this.listing) return this.listing.then((s) => s.herdr === 'ok');
+    this.readyProbe ??= this.d.herdr.request<SnapshotResult>('session.snapshot', {}, { timeoutMs: 1500 })
+      .then((s) => SUPPORTED_PROTOCOLS.includes(s?.snapshot?.protocol), () => false)
+      .then((ok) => {
+        this.ready = { ok, at: this.now() };
+        return ok;
+      })
+      .finally(() => { this.readyProbe = null; });
+    return this.readyProbe;
+  }
+
+  list(): Promise<AgentsSnapshot> {
+    this.listing ??= this.readList().then((snapshot) => {
+      this.ready = { ok: snapshot.herdr === 'ok', at: this.now() };
+      return snapshot;
+    }).finally(() => { this.listing = null; });
+    return this.listing;
+  }
+
+  private async readList(): Promise<AgentsSnapshot> {
     const displayName = this.d.config.displayName;
     try {
       if (this.protocolOk === null || this.now() - this.protocolCheckedAt >= PROTOCOL_RECHECK_MS) {
@@ -80,7 +106,18 @@ export class AgentService {
       ]);
       if (!Array.isArray(ws?.workspaces)) throw new HerdrShapeError('workspace.list: workspaces is not an array');
       const agents = normalizeAgents(al);
-      const summaries = await Promise.all(agents.map((a) => this.summarize(a, agents)));
+      const liveIds = new Set(agents.map((a) => a.pane_id));
+      for (const cache of [this.refs, this.previews, this.changes, this.completions]) {
+        for (const id of cache.keys()) if (!liveIds.has(id)) cache.delete(id);
+      }
+      const summaries: AgentSummary[] = [];
+      for (let i = 0; i < agents.length; i += SUMMARY_CONCURRENCY) {
+        const batch = await Promise.allSettled(agents.slice(i, i + SUMMARY_CONCURRENCY).map((a) => this.summarize(a, agents)));
+        for (const item of batch) {
+          if (item.status === 'rejected') throw item.reason;
+          summaries.push(item.value);
+        }
+      }
       const groups: WorkspaceGroup[] = [...ws.workspaces]
         .sort((a, b) => a.number - b.number)
         .map((w) => ({

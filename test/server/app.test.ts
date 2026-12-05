@@ -38,6 +38,18 @@ describe('gateway app', () => {
     }
   });
 
+  it('distinguishes liveness from readiness', async () => {
+    let ready = false;
+    app = await buildApp({ config: testConfig(), staticDir: staticDir(), readiness: async () => ready });
+    const headers = { host: 'example.com' };
+    expect((await app.inject({ url: '/herdr/healthz', headers })).statusCode).toBe(200);
+    const unavailable = await app.inject({ url: '/herdr/readyz', headers });
+    expect(unavailable.statusCode).toBe(503);
+    expect(unavailable.headers['cache-control']).toBe('no-store');
+    ready = true;
+    expect((await app.inject({ url: '/herdr/readyz', headers })).statusCode).toBe(200);
+  });
+
   it('allows the configured public HTTPS port and uses it in the WebSocket CSP', async () => {
     const config = testConfig((t) => t.replace('https://example.com', 'https://example.com:8443'));
     app = await buildApp({ config, staticDir: staticDir() });

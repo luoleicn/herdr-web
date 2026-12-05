@@ -37,6 +37,10 @@ export class ApiError extends Error {
 }
 
 export function agentTargetError(e: unknown): string | null {
+  if (e instanceof OfflineError || (e instanceof ApiError && e.code === 'agent_outcome_unknown')) return '操作结果未确认，请先查看终端';
+  if (e instanceof ApiError && e.code === 'agent_reject_partial') return '已拒绝，补充消息未发送';
+  if (e instanceof ApiError && e.code === 'agent_reject_followup_unknown') return '已拒绝，补充消息的发送结果未确认';
+  if (e instanceof ApiError && e.code === 'operation_busy') return '该 agent 上一个操作仍在处理';
   if (e instanceof ApiError && e.code === 'agent_changed') return '会话已切换，请返回列表重新打开';
   if (e instanceof ApiError && e.code === 'agent_unverified') return '暂时无法确认当前 agent，请重新打开';
   return null;
@@ -47,7 +51,9 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   if (init.method && init.method !== 'GET') headers.set('content-type', 'application/json');
   let res: Response;
   try {
-    res = await fetch(BASE + path, { ...init, headers, credentials: 'same-origin' });
+    res = await fetch(BASE + path, {
+      ...init, headers, credentials: 'same-origin', signal: init.signal ?? AbortSignal.timeout(init.method === 'POST' ? 30_000 : 12_000),
+    });
   } catch {
     throw new OfflineError('network');
   }
@@ -67,10 +73,17 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   return body as T;
 }
 
-const post = <T>(path: string, body: unknown = {}, agentId?: string) =>
-  apiFetch<T>(path, {
-    method: 'POST', body: JSON.stringify(body), headers: agentId ? { 'x-herdr-agent': agentId } : undefined,
-  });
+const post = async <T>(path: string, body: unknown = {}, agentId?: string): Promise<T> => {
+  const headers = agentId ? { 'x-herdr-agent': agentId, 'x-herdr-operation': crypto.randomUUID() } : undefined;
+  const request = { method: 'POST', body: JSON.stringify(body), headers };
+  try {
+    return await apiFetch<T>(path, request);
+  } catch (err) {
+    if (!agentId || !(err instanceof OfflineError)) throw err;
+    // One transport retry reuses the operation ID so the gateway can return its recorded result.
+    return apiFetch<T>(path, request);
+  }
+};
 
 const pane = (id: string) => `/agents/${encodeURIComponent(id)}`;
 
@@ -92,10 +105,11 @@ export const api = {
   keys: (paneId: string, keys: ClientKey[], agentId: string, dialog?: { title: string; detail: string }) =>
     post<Ok>(`${pane(paneId)}/keys`, dialog ? { keys, dialog } : { keys }, agentId),
   text: (paneId: string, text: string, agentId: string) => post<Ok>(`${pane(paneId)}/text`, { text }, agentId),
-  reject: (paneId: string, text: string, agentId: string) => post<Ok>(`${pane(paneId)}/reject`, { text }, agentId),
+  reject: (paneId: string, text: string, agentId: string, dialog?: { title: string; detail: string }) =>
+    post<Ok>(`${pane(paneId)}/reject`, { text, dialog }, agentId),
   enrollOptions: (code: string, deviceName: string) =>
-    post<{ options: unknown }>('/auth/enroll/options', { code, deviceName }),
-  enrollVerify: (code: string, response: unknown) => post<Ok>('/auth/enroll/verify', { code, response }),
+    post<{ options: unknown; challengeId: string }>('/auth/enroll/options', { code, deviceName }),
+  enrollVerify: (code: string, challengeId: string, response: unknown) => post<Ok>('/auth/enroll/verify', { code, challengeId, response }),
   loginOptions: () => post<{ challengeId: string; options: unknown }>('/auth/login/options'),
   loginVerify: (challengeId: string, response: unknown) => post<Ok>('/auth/login/verify', { challengeId, response }),
   logout: () => post<Ok>('/auth/logout'),

@@ -19,13 +19,50 @@ CRON_FILE=/etc/cron.d/herdr-web-cert
 DAILY_FILE=/etc/periodic/daily/herdr-web-cert
 # 备份放在配置目录之外：放在 sites-enabled/ 等目录里会被 include 通配符当成配置加载
 BACKUP_DIR=/var/backups/herdr-web
-
-backup() {
-  cp -p "$1" "$BACKUP_DIR/$(basename "$1").$TS"
-  echo "$BACKUP_DIR/$(basename "$1").$TS"
-}
+LOCK_DIR="$BACKUP_DIR/.setup-lock"
+TRANSACTION=''
+MANAGED=()
+SSH_CHANGED=no
+NGINX_CHANGED=no
+ACCOUNT_CREATED=no
+SSH_DIR_CREATED=no
+TUNNEL_HOME=''
 
 # BEGIN functions
+remember_file() {
+  local path=$1 slot=$TRANSACTION/"${#MANAGED[@]}"
+  if [ -e "$path" ] || [ -L "$path" ]; then
+    if [ ! -f "$path" ] && [ ! -L "$path" ]; then return 1; fi
+    cp -a -- "$path" "$slot" || return 1
+  fi
+  MANAGED+=("$path")
+  printf '%s\n' "$path" >> "$TRANSACTION/files"
+}
+
+restore_files() {
+  local i path slot failed=0
+  for ((i=${#MANAGED[@]} - 1; i>=0; i--)); do
+    path=${MANAGED[i]}
+    slot=$TRANSACTION/$i
+    if ! rm -f -- "$path"; then failed=1; continue; fi
+    if [ -e "$slot" ] || [ -L "$slot" ]; then
+      cp -a -- "$slot" "$path" || failed=1
+    fi
+  done
+  return "$failed"
+}
+
+prune_backups() {
+  local dir count=0 backups=()
+  for dir in "$BACKUP_DIR"/setup.[0-9]*.*; do
+    [ -f "$dir/complete" ] && backups+=("$dir")
+  done
+  count=$((${#backups[@]} - 5))
+  for ((i=0; i<count; i++)); do
+    rm -rf -- "${backups[i]}"
+  done
+}
+
 reload_sshd() {
   if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl reload ssh 2>/dev/null || systemctl reload sshd
@@ -133,11 +170,40 @@ if [ ! -x "$NOLOGIN" ]; then
   exit 1
 fi
 install -d -m 700 "$BACKUP_DIR"
+SSHD_CONF=$(readlink -f "$SSHD_CONF")
+NGINX_CONF=$(readlink -f "$NGINX_CONF")
+mkdir -m 700 "$LOCK_DIR" || { echo '已有 herdr-web 配置事务运行中' >&2; exit 1; }
 
-# 旧版本脚本把备份放在配置文件旁边，挪走
-for f in "$SSHD_CONF".herdr-web.bak.* "$NGINX_CONF".herdr-web.bak.*; do
-  [ -e "$f" ] && mv "$f" "$BACKUP_DIR/"
-done
+finish() {
+  local status=$? restored=yes
+  trap - EXIT
+  if [ "$status" -ne 0 ]; then
+    restore_files || restored=no
+    if [ "$SSH_CHANGED" = yes ]; then
+      if ! sshd -t || ! reload_sshd; then restored=no; fi
+    fi
+    if [ "$NGINX_CHANGED" = yes ]; then
+      if ! nginx -t || ! nginx -s reload; then restored=no; fi
+    fi
+    if [ "$SSH_DIR_CREATED" = yes ]; then rmdir -- "$TUNNEL_HOME/.ssh" 2>/dev/null || true; fi
+    if [ "$ACCOUNT_CREATED" = yes ]; then
+      if command -v userdel >/dev/null 2>&1; then userdel "$TUNNEL_USER" || restored=no;
+      else deluser "$TUNNEL_USER" || restored=no; fi
+    fi
+    if [ "$restored" = yes ]; then
+      [ -z "$TRANSACTION" ] || rm -rf -- "$TRANSACTION" || true
+      echo '配置失败，已恢复本次修改的文件' >&2
+    else
+      echo "回滚未完全成功，备份保存在 $TRANSACTION" >&2
+    fi
+  fi
+  rmdir "$LOCK_DIR" || true
+  exit "$status"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+TRANSACTION=$(mktemp -d "$BACKUP_DIR/setup.$TS.XXXXXX")
 
 echo "== 1/4 隧道账号 $TUNNEL_USER"
 if id "$TUNNEL_USER" >/dev/null 2>&1; then
@@ -155,13 +221,19 @@ else
   else
     adduser -S -D -s "$NOLOGIN" "$TUNNEL_USER"
   fi
+  ACCOUNT_CREATED=yes
 fi
 TUNNEL_HOME=$(getent passwd "$TUNNEL_USER" | cut -d: -f6)
 TUNNEL_GROUP=$(id -gn "$TUNNEL_USER")
-install -d -m 700 -o "$TUNNEL_USER" -g "$TUNNEL_GROUP" "$TUNNEL_HOME/.ssh"
-if [ -f "$TUNNEL_HOME/.ssh/authorized_keys" ]; then
-  backup "$TUNNEL_HOME/.ssh/authorized_keys" >/dev/null
+if [ -L "$TUNNEL_HOME/.ssh" ] || [ -L "$TUNNEL_HOME/.ssh/authorized_keys" ]; then
+  echo '拒绝改动符号链接指向的隧道密钥文件' >&2
+  exit 1
 fi
+if [ ! -d "$TUNNEL_HOME/.ssh" ]; then
+  install -d -m 700 -o "$TUNNEL_USER" -g "$TUNNEL_GROUP" "$TUNNEL_HOME/.ssh"
+  SSH_DIR_CREATED=yes
+fi
+remember_file "$TUNNEL_HOME/.ssh/authorized_keys"
 cat > "$TUNNEL_HOME/.ssh/authorized_keys" <<'HERDR_WEB_KEY'
 restrict,port-forwarding {{TUNNEL_PUBKEY}}
 HERDR_WEB_KEY
@@ -169,7 +241,8 @@ chown "$TUNNEL_USER:$TUNNEL_GROUP" "$TUNNEL_HOME/.ssh/authorized_keys"
 chmod 600 "$TUNNEL_HOME/.ssh/authorized_keys"
 
 echo "== 2/4 sshd"
-SSHD_BAK=$(backup "$SSHD_CONF")
+remember_file "$SSHD_CONF"
+SSH_CHANGED=yes
 if grep -q '^# BEGIN herdr-web$' "$SSHD_CONF"; then
   if ! grep -q '^# END herdr-web$' "$SSHD_CONF"; then
     echo "$SSHD_CONF 里有 BEGIN herdr-web 却没有 END 标记，请手动检查" >&2
@@ -200,20 +273,18 @@ fi
   fi
   echo '# END herdr-web'
 } >> "$SSHD_CONF"
-if ! sshd -t; then
-  cp -p "$SSHD_BAK" "$SSHD_CONF"
-  echo "sshd -t 失败，已恢复 $SSHD_CONF" >&2
-  exit 1
-fi
-if ! reload_sshd; then
-  cp -p "$SSHD_BAK" "$SSHD_CONF"
-  reload_sshd || true
-  echo '无法重载 OpenSSH，已恢复配置' >&2
-  exit 1
-fi
+sshd -t
+reload_sshd
 
 echo "== 3/4 nginx"
 install -d -m 755 /etc/nginx/herdr-web /var/www/herdr-web
+for managed in /etc/nginx/herdr-web/locations.conf /var/www/herdr-web/offline.html "$SITE_CONF"; do
+  if [ -L "$managed" ]; then echo '拒绝改动符号链接指向的 nginx 托管文件' >&2; exit 1; fi
+done
+remember_file "$NGINX_CONF"
+remember_file /etc/nginx/herdr-web/locations.conf
+remember_file /var/www/herdr-web/offline.html
+NGINX_CHANGED=yes
 cat > /etc/nginx/herdr-web/locations.conf <<'HERDR_WEB_NGINX'
 {{NGINX_LOCATIONS}}
 HERDR_WEB_NGINX
@@ -224,16 +295,7 @@ chmod 644 /etc/nginx/herdr-web/locations.conf /var/www/herdr-web/offline.html
 if [ "$SITE_MODE" = dedicated ]; then
   install -d -m 755 "$ACME_ROOT"
   install -d -m 700 "$TLS_DIR"
-  NGINX_BAK=$(backup "$NGINX_CONF")
-  SITE_BAK=""
-  if [ -f "$SITE_CONF" ]; then SITE_BAK=$(backup "$SITE_CONF"); fi
-  restore_nginx() {
-    cp -p "$NGINX_BAK" "$NGINX_CONF"
-    rm -f /etc/nginx/herdr-web/site.conf
-    if [ -n "$SITE_BAK" ]; then cp -p "$SITE_BAK" "$SITE_CONF"; fi
-    if nginx -t >/dev/null 2>&1; then nginx -s reload || true; fi
-    echo "已恢复 $NGINX_CONF" >&2
-  }
+  remember_file "$SITE_CONF"
   write_site() {
     {
       cat <<'HERDR_WEB_SITE_HTTP'
@@ -250,11 +312,11 @@ HERDR_WEB_SITE_TLS
 
   # 阶段一：先只开 80 端口（证书验证用），证书已有时一并写 TLS 部分
   remove_shared_include
-  insert_site_include || { restore_nginx; exit 1; }
+  insert_site_include
   if [ -s "$TLS_DIR/fullchain.pem" ] && [ -s "$TLS_DIR/key.pem" ]; then HAVE_CERT=yes; else HAVE_CERT=no; fi
   write_site "$HAVE_CERT"
-  nginx -t || { restore_nginx; exit 1; }
-  nginx -s reload || { restore_nginx; exit 1; }
+  nginx -t
+  nginx -s reload
 
   # 签发证书（webroot 验证），并写只续这一张证书的 cron 任务
   ACME_SH=""
@@ -264,33 +326,39 @@ HERDR_WEB_SITE_TLS
   if [ -n "$ACME_SH" ]; then
     ACME_HOME=$(dirname "$ACME_SH")
     if [ "$HAVE_CERT" = no ]; then
+      if [ -L "$TLS_DIR/key.pem" ] || [ -L "$TLS_DIR/fullchain.pem" ]; then
+        echo '拒绝向符号链接安装 acme.sh 证书' >&2
+        exit 1
+      fi
+      remember_file "$TLS_DIR/key.pem"
+      remember_file "$TLS_DIR/fullchain.pem"
       "$ACME_SH" --home "$ACME_HOME" --issue -d "$RP_ID" -w "$ACME_ROOT" --server letsencrypt --keylength ec-256 \
-        || [ $? -eq 2 ] || { echo "签发证书失败" >&2; restore_nginx; exit 1; }
+        || [ $? -eq 2 ]
       "$ACME_SH" --home "$ACME_HOME" --install-cert -d "$RP_ID" --ecc \
         --key-file "$TLS_DIR/key.pem" --fullchain-file "$TLS_DIR/fullchain.pem" \
-        --reloadcmd "$NGINX_RELOAD" || { echo "安装证书失败" >&2; restore_nginx; exit 1; }
+        --reloadcmd "$NGINX_RELOAD"
     fi
     renew=("$ACME_SH" --home "$ACME_HOME" --renew -d "$RP_ID" --ecc)
   elif command -v certbot >/dev/null 2>&1; then
     if [ "$HAVE_CERT" = no ]; then
+      remember_file "$TLS_DIR/key.pem"
+      remember_file "$TLS_DIR/fullchain.pem"
       certbot certonly --webroot -w "$ACME_ROOT" -d "$RP_ID" --non-interactive --agree-tos \
         --register-unsafely-without-email --server https://acme-v02.api.letsencrypt.org/directory \
-        --deploy-hook "$NGINX_RELOAD" || { echo "签发证书失败" >&2; restore_nginx; exit 1; }
+        --deploy-hook "$NGINX_RELOAD"
       ln -sf "/etc/letsencrypt/live/$RP_ID/fullchain.pem" "$TLS_DIR/fullchain.pem"
       ln -sf "/etc/letsencrypt/live/$RP_ID/privkey.pem" "$TLS_DIR/key.pem"
     fi
     renew=("$(command -v certbot)" renew --cert-name "$RP_ID" --quiet --deploy-hook "$NGINX_RELOAD")
   else
     echo "需要 acme.sh 或 certbot 来签发证书" >&2
-    restore_nginx
     exit 1
   fi
   # 阶段二：写完整站点
   write_site yes
-  nginx -t || { restore_nginx; exit 1; }
-  nginx -s reload || { restore_nginx; exit 1; }
+  nginx -t
+  nginx -s reload
 else
-  NGINX_BAK=$(backup "$NGINX_CONF")
   if ! grep -qF "$INCLUDE_LINE" "$NGINX_CONF"; then
     RP_RE=${RP_ID//./\\.}
     LINES=$(grep -n -E "^[[:space:]]*server_name([[:space:]]+[^[:space:];#]+)*[[:space:]]+${RP_RE}([[:space:];]|$)" "$NGINX_CONF" | cut -d: -f1 || true)
@@ -304,23 +372,14 @@ else
     cat "$TMP" > "$NGINX_CONF"
     rm -f "$TMP"
   fi
-  if ! nginx -t; then
-    cp -p "$NGINX_BAK" "$NGINX_CONF"
-    echo "nginx -t 失败，已恢复 $NGINX_CONF" >&2
-    exit 1
-  fi
-  if ! nginx -s reload; then
-    cp -p "$NGINX_BAK" "$NGINX_CONF"
-    nginx -s reload || true
-    exit 1
-  fi
+  nginx -t
+  nginx -s reload
 fi
 
 echo "== 4/4 自检"
 CODE=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $RP_ID" http://127.0.0.1/herdr/ || true)
 if [ "$CODE" != 301 ]; then
   echo "明文 HTTP 访问 /herdr/ 应返回 301，实际为 $CODE" >&2
-  if [ "$SITE_MODE" = dedicated ]; then restore_nginx; fi
   exit 1
 fi
 if [ "$SITE_MODE" = dedicated ]; then
@@ -338,10 +397,12 @@ if [ "$SITE_MODE" = dedicated ]; then
   done
   if [ "$CODE" != 302 ]; then
     echo "经 https 访问站点根路径应返回 302，实际为 $CODE：证书或站点配置有问题" >&2
-    restore_nginx
     exit 1
   fi
   RENEW_SCRIPT=/etc/nginx/herdr-web/renew-cert
+  remember_file "$RENEW_SCRIPT"
+  remember_file "$CRON_FILE"
+  remember_file "$DAILY_FILE"
   RENEW_TMP=$(mktemp)
   {
     printf '#!/usr/bin/env bash\nPATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin\nexec '
@@ -360,4 +421,6 @@ if [ "$SITE_MODE" = dedicated ]; then
     rm -f "$CRON_FILE"
   fi
 fi
-echo "herdr-web 服务器配置完成（备份在 $BACKUP_DIR）"
+touch "$TRANSACTION/complete"
+prune_backups || echo '旧备份清理失败，请检查备份目录' >&2
+echo "herdr-web 服务器配置完成（备份在 $TRANSACTION）"

@@ -3,7 +3,7 @@ import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import type { Config } from '../config.js';
 import type { AuditLog } from '../audit.js';
 import type { DeviceStore } from '../auth/devices.js';
-import type { EnrollCodes } from '../auth/enroll.js';
+import type { EnrollCheck, EnrollCodes } from '../auth/enroll.js';
 import type { TokenBucket } from '../auth/ratelimit.js';
 import { SESSION_TTL_MS, type SessionStore } from '../auth/sessions.js';
 import type { PasskeyVerifier } from '../auth/webauthn.js';
@@ -28,7 +28,7 @@ export function authRoutes(d: AuthDeps): FastifyPluginAsync {
   const now = d.now ?? Date.now;
   const origin = requireSameOrigin(d.config);
   const challenges = new Map<string, { challenge: string; expiresAt: number }>();
-  let pendingEnroll: { challenge: string; deviceName: string; expiresAt: number } | null = null;
+  let pendingEnroll: { id: string; generation: string; challenge: string; deviceName: string; expiresAt: number } | null = null;
 
   const limited = async (_req: unknown, reply: FastifyReply) => {
     if (!d.limiter.take(now())) return reply.code(429).send({ error: 'rate_limited' });
@@ -44,10 +44,8 @@ export function authRoutes(d: AuthDeps): FastifyPluginAsync {
     });
   }
 
-  function codeError(reply: FastifyReply, code: unknown) {
-    const r = typeof code === 'string' ? d.enroll.check(code, now()) : 'invalid';
-    if (r === 'ok') return null;
-    return reply.code(400).send({ error: r === 'locked' ? 'code_locked' : 'bad_code' });
+  function codeError(reply: FastifyReply, status: EnrollCheck) {
+    return reply.code(400).send({ error: status === 'locked' ? 'code_locked' : 'bad_code' });
   }
 
   return async (app) => {
@@ -63,22 +61,38 @@ export function authRoutes(d: AuthDeps): FastifyPluginAsync {
       '/api/auth/enroll/options',
       { preHandler: [origin, limited] },
       async (req, reply) => {
-        if (codeError(reply, req.body?.code)) return reply;
+        const code = typeof req.body?.code === 'string' ? req.body.code : '';
+        const verification = d.enroll.verify(code, now());
+        if (verification.status !== 'ok') return codeError(reply, verification.status);
         const raw = typeof req.body?.deviceName === 'string' ? req.body.deviceName.trim() : '';
         const deviceName = (raw || '我的手机').slice(0, 40);
         const { options, challenge } = await d.verifier.registrationOptions({ rpId: d.config.rpId, userName: deviceName });
-        pendingEnroll = { challenge, deviceName, expiresAt: now() + ENROLL_PENDING_TTL_MS };
-        return { options };
+        if (!d.enroll.isCurrent(verification.generation, now())) return codeError(reply, 'invalid');
+        const id = randomBytes(16).toString('base64url');
+        pendingEnroll = {
+          id, generation: verification.generation, challenge, deviceName,
+          expiresAt: Math.min(verification.expiresAt, now() + ENROLL_PENDING_TTL_MS),
+        };
+        return { options, challengeId: id };
       },
     );
 
-    app.post<{ Body: { code?: unknown; response?: unknown } }>(
+    app.post<{ Body: { code?: unknown; challengeId?: unknown; response?: unknown } }>(
       '/api/auth/enroll/verify',
       { preHandler: [origin, limited] },
       async (req, reply) => {
-        if (codeError(reply, req.body?.code)) return reply;
         const pending = pendingEnroll;
-        if (!pending || pending.expiresAt <= now()) return reply.code(400).send({ error: 'bad_challenge' });
+        if (!pending || pending.expiresAt <= now() || pending.id !== req.body?.challengeId) {
+          return reply.code(400).send({ error: 'bad_challenge' });
+        }
+        if (!d.enroll.isCurrent(pending.generation, now())) return codeError(reply, 'invalid');
+        const code = typeof req.body?.code === 'string' ? req.body.code : '';
+        const verification = d.enroll.verify(code, now());
+        if (verification.status !== 'ok') return codeError(reply, verification.status);
+        if (pending.generation !== verification.generation) {
+          return reply.code(400).send({ error: 'bad_challenge' });
+        }
+        pendingEnroll = null;
         const cred = await d.verifier.verifyRegistration({
           response: req.body?.response,
           challenge: pending.challenge,
@@ -86,10 +100,9 @@ export function authRoutes(d: AuthDeps): FastifyPluginAsync {
           rpId: d.config.rpId,
         });
         if (!cred) return reply.code(400).send({ error: 'verify_failed' });
-        pendingEnroll = null;
+        if (pending.expiresAt <= now() || !d.enroll.consume(code, pending.generation, now())) return codeError(reply, 'invalid');
         d.devices.add({ ...cred, name: d.devices.uniqueName(pending.deviceName), createdAt: now() });
-        d.enroll.consume();
-        d.audit.write({ deviceId: cred.id, action: 'enroll', detail: pending.deviceName });
+        d.audit.write({ deviceId: cred.id, action: 'enroll' });
         setSession(reply, cred.id);
         return { ok: true };
       },
@@ -125,7 +138,7 @@ export function authRoutes(d: AuthDeps): FastifyPluginAsync {
         });
         if (!r) return reply.code(400).send({ error: 'verify_failed' });
         d.devices.updateCounter(device.id, r.newCounter);
-        d.audit.write({ deviceId: device.id, action: 'login', detail: device.name });
+        d.audit.write({ deviceId: device.id, action: 'login' });
         setSession(reply, device.id);
         return { ok: true };
       },

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ChatStore } from '../../src/web/chat-store.js';
+import { ChatStore, MAX_CHAT_ITEMS } from '../../src/web/chat-store.js';
 import type { ChatItem } from '../../src/shared/types.js';
 
 const u = (id: string): ChatItem => ({ kind: 'user', id, ts: null, text: id });
@@ -40,5 +40,20 @@ describe('ChatStore', () => {
     expect(s.end.value).toBe(150);
     s.setInitial({ mode: 'chat', transcriptId: 'transcript', items: [], before: null, end: 80 });
     expect(s.end.value).toBe(80);
+  });
+
+  it('bounds both live and historical windows while preserving the resume cursor', () => {
+    const s = new ChatStore();
+    s.setInitial({ mode: 'chat', transcriptId: 'transcript', items: [u('initial')], before: 100, end: 200 });
+    s.upsert(Array.from({ length: MAX_CHAT_ITEMS }, (_, i) => u(`live-${i}`)), 300);
+    expect(s.items.value[0]?.id).toBe('live-0');
+    expect(s.items.value).toHaveLength(MAX_CHAT_ITEMS);
+    expect(s.trimmed.value).toBe(true);
+    expect(s.cursor()?.after).toBe(300);
+    s.prependOlder({ mode: 'chat', transcriptId: 'transcript', items: [u('history')], before: null, end: 100 });
+    s.upsert([u('more-live')], 400);
+    expect(s.items.value[0]?.id).toBe('history');
+    expect(s.items.value).toHaveLength(MAX_CHAT_ITEMS);
+    expect(s.cursor()?.after).toBe(400);
   });
 });

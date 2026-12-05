@@ -30,6 +30,28 @@ interface Client {
   token: string | null;
   watch: Watch | null;
   alive: boolean;
+  messages: number;
+  messageWindow: number;
+}
+
+const CLIENT_LIMIT = 16;
+const WATCH_CONCURRENCY = 4;
+const MAX_BUFFERED_BYTES = 1024 * 1024;
+
+function sharedRead<T>(reads: Map<string, Promise<T>>, key: string, read: () => Promise<T>): Promise<T> {
+  const existing = reads.get(key);
+  if (existing) return existing;
+  const pending = read();
+  reads.set(key, pending);
+  return pending;
+}
+
+interface WatchReads {
+  resolve: Map<string, ReturnType<AgentService['resolve']>>;
+  file: Map<string, ReturnType<typeof transcriptState>>;
+  delta: Map<string, ReturnType<typeof readSince>>;
+  activity: Map<string, ReturnType<typeof readActivity>>;
+  screen: Map<string, ReturnType<typeof readScreen>>;
 }
 
 interface Watch {
@@ -42,6 +64,7 @@ interface Watch {
   chatBusy: boolean;
   screenKey: string | null;
   activityKey: string | null;
+  seen: boolean;
 }
 
 export class LiveHub {
@@ -64,11 +87,17 @@ export class LiveHub {
   }
 
   add(socket: WebSocket, token: string | null): void {
+    if (this.clients.size >= CLIENT_LIMIT) {
+      socket.close(1013, 'client limit');
+      return;
+    }
     const client: Client = {
       socket,
       token,
       watch: null,
       alive: true,
+      messages: 0,
+      messageWindow: Date.now(),
     };
     this.clients.add(client);
     socket.on('pong', () => {
@@ -76,25 +105,23 @@ export class LiveHub {
     });
     socket.on('message', (data) => {
       client.alive = true;
-      this.onMessage(client, String(data)).catch(() => undefined);
+      const now = Date.now();
+      if (now - client.messageWindow >= 10_000) {
+        client.messageWindow = now;
+        client.messages = 0;
+      }
+      if (++client.messages > 60) {
+        socket.close(1008, 'message rate');
+        this.remove(client);
+        return;
+      }
+      this.onMessage(client, String(data));
     });
     socket.on('close', () => this.remove(client));
     socket.on('error', () => this.remove(client));
     this.start();
-    this.d.agents
-      .list()
-      .then((snapshot) => {
-        const json = JSON.stringify(snapshot);
-        this.last = snapshot;
-        if (json !== this.lastJson) {
-          // 有变化就推给所有人，避免已连接的客户端错过这次变化
-          this.lastJson = json;
-          for (const c of this.clients) this.send(c, { type: 'agents', snapshot });
-        } else {
-          this.send(client, { type: 'agents', snapshot });
-        }
-      })
-      .catch(() => undefined);
+    if (this.last) this.send(client, { type: 'agents', snapshot: this.last });
+    else void this.tickAgents();
   }
 
   private remove(client: Client): void {
@@ -111,8 +138,14 @@ export class LiveHub {
 
   /** 会话被吊销或过期：立刻以 4401 关闭（不止在握手时检查）。 */
   private dropUnauthorized(): void {
+    const verified = new Map<string | null, boolean>();
     for (const c of [...this.clients]) {
-      if (!deviceForToken(c.token, this.d)) {
+      let authorized = verified.get(c.token);
+      if (authorized === undefined) {
+        try { authorized = deviceForToken(c.token, this.d) !== null; } catch { authorized = false; }
+        verified.set(c.token, authorized);
+      }
+      if (!authorized) {
         c.socket.close(4401, 'unauthorized');
         this.remove(c);
       }
@@ -154,10 +187,17 @@ export class LiveHub {
   }
 
   private send(client: Client, msg: ServerMsg): void {
-    if (client.socket.readyState === client.socket.OPEN) client.socket.send(JSON.stringify(msg));
+    if (client.socket.readyState !== client.socket.OPEN) return;
+    const payload = JSON.stringify(msg);
+    if (client.socket.bufferedAmount + Buffer.byteLength(payload) > MAX_BUFFERED_BYTES) {
+      client.socket.terminate();
+      this.remove(client);
+      return;
+    }
+    client.socket.send(payload);
   }
 
-  private async onMessage(client: Client, raw: string): Promise<void> {
+  private onMessage(client: Client, raw: string): void {
     let msg: unknown;
     try {
       msg = JSON.parse(raw);
@@ -170,7 +210,7 @@ export class LiveHub {
       this.send(client, { type: 'pong' });
       return;
     }
-    if (m.type !== 'watch' || (m.paneId !== null && typeof m.paneId !== 'string')) return;
+    if (m.type !== 'watch' || (m.paneId !== null && (typeof m.paneId !== 'string' || m.paneId.length > 128))) return;
     if (m.paneId === null) {
       client.watch = null;
       return;
@@ -187,19 +227,18 @@ export class LiveHub {
       chatBusy: false,
       screenKey: null,
       activityKey: null,
+      seen: false,
     };
     client.watch = watch;
-    this.d.agents.markSeen(watch.paneId);
-    await this.tickChat(client, watch);
   }
 
   private async tickAgents(): Promise<void> {
     if (this.agentsBusy) return;
     this.agentsBusy = true;
     try {
-      this.dropUnauthorized();
       if (this.clients.size === 0) return;
       const snapshot = await this.d.agents.list();
+      if (this.clients.size === 0) return;
       const json = JSON.stringify(snapshot);
       this.last = snapshot;
       if (json !== this.lastJson) {
@@ -226,13 +265,13 @@ export class LiveHub {
     this.send(client, { type: 'chat_reset', paneId: watch.paneId });
   }
 
-  private async tickChat(client: Client, watch: Watch): Promise<void> {
+  private async tickChat(client: Client, watch: Watch, reads: WatchReads): Promise<void> {
     const after = watch.end;
     if (after === null || watch.chatBusy) return;
     watch.chatBusy = true;
     try {
       let ref = this.d.agents.cachedTranscript(watch.paneId);
-      if (!watch.chat) ref = (await this.d.agents.resolve(watch.paneId))?.transcript;
+      if (!watch.chat) ref = (await sharedRead(reads.resolve, watch.paneId, () => this.d.agents.resolve(watch.paneId)))?.transcript;
       if (client.watch !== watch) return;
       if ((!ref && this.last?.herdr === 'ok' && !this.statusOf(watch.paneId)) || (ref && !ref.format)) {
         this.resetChat(client, watch);
@@ -240,7 +279,8 @@ export class LiveHub {
       }
       const current = ref?.format ? ref : watch.chat;
       if (!current) return;
-      const info = await transcriptState(current).catch(() => null);
+      const fileKey = JSON.stringify([current.root, current.path]);
+      const info = await sharedRead(reads.file, fileKey, () => transcriptState(current)).catch(() => null);
       if (client.watch !== watch) return;
       if (!info || (watch.transcriptId !== null && info.transcriptId !== watch.transcriptId)) {
         this.resetChat(client, watch);
@@ -251,7 +291,8 @@ export class LiveHub {
       if (info.size === after) return;
       const { checked } = watch;
       if (checked?.size === info.size && checked.mtimeMs === info.mtimeMs) return;
-      const delta = await readSince(current, FORMATS[current.format], after, info.transcriptId);
+      const deltaKey = JSON.stringify([current.format, fileKey, info.transcriptId, after]);
+      const delta = await sharedRead(reads.delta, deltaKey, () => readSince(current, FORMATS[current.format], after, info.transcriptId));
       if (client.watch !== watch) return;
       if (delta.reset) this.resetChat(client, watch);
       else {
@@ -266,10 +307,10 @@ export class LiveHub {
     }
   }
 
-  private async tickView(c: Client, w: Watch): Promise<void> {
+  private async tickView(c: Client, w: Watch, reads: WatchReads): Promise<void> {
     const status = this.statusOf(w.paneId);
     if (!w.terminal && status === 'working') {
-      const activity = await readActivity(this.d.herdr, w.paneId).catch(() => null);
+      const activity = await sharedRead(reads.activity, w.paneId, () => readActivity(this.d.herdr, w.paneId)).catch(() => null);
       const key = activity ? JSON.stringify(activity) : null;
       if (activity && c.watch === w && key !== w.activityKey) {
         w.activityKey = key;
@@ -281,7 +322,7 @@ export class LiveHub {
     }
     if (status && (w.terminal || status === 'blocked')) {
       const raw = { pane_id: w.paneId, agent_status: status } as RawAgent;
-      const snap = await readScreen(this.d.herdr, raw).catch(() => null);
+      const snap = await sharedRead(reads.screen, `${w.paneId}|${status}`, () => readScreen(this.d.herdr, raw)).catch(() => null);
       const key = snap ? `${snap.revision}|${status}|${snap.dialog ? JSON.stringify(snap.dialog) : ''}` : null;
       if (snap && c.watch === w && key !== w.screenKey) {
         w.screenKey = key;
@@ -290,21 +331,25 @@ export class LiveHub {
     }
   }
 
-  private async tickClient(c: Client): Promise<void> {
+  private async tickClient(c: Client, reads: WatchReads): Promise<void> {
     const watch = c.watch;
-    if (watch) await Promise.all([this.tickChat(c, watch), this.tickView(c, watch)]);
+    if (!watch || !this.clients.has(c)) return;
+    if (!watch.seen && this.statusOf(watch.paneId)) {
+      watch.seen = true;
+      try { this.d.agents.markSeen(watch.paneId); } catch { /* Read receipts must not interrupt live updates. */ }
+    }
+    await Promise.allSettled([this.tickChat(c, watch, reads), this.tickView(c, watch, reads)]);
   }
 
   private async tickWatch(): Promise<void> {
+    this.dropUnauthorized();
     if (this.watchBusy) return;
     this.watchBusy = true;
     try {
-      for (const c of this.clients) {
-        try {
-          await this.tickClient(c);
-        } catch {
-          // 单个客户端出错（文件被删、herdr 抖动）不影响其他客户端，也不能让进程崩溃
-        }
+      const reads: WatchReads = { resolve: new Map(), file: new Map(), delta: new Map(), activity: new Map(), screen: new Map() };
+      const clients = [...this.clients];
+      for (let i = 0; i < clients.length; i += WATCH_CONCURRENCY) {
+        await Promise.allSettled(clients.slice(i, i + WATCH_CONCURRENCY).map((c) => this.tickClient(c, reads)));
       }
     } finally {
       this.watchBusy = false;

@@ -20,6 +20,8 @@ const CHUNK = 64 * 1024;
 const PAGE_BYTES = 256 * 1024;
 const DELTA_BYTES = 1024 * 1024;
 const LOOKBACK_BYTES = 2 * 1024 * 1024;
+const PAGE_SCAN_BYTES = 2 * 1024 * 1024;
+const MAX_RESULT_BYTES = 512 * 1024;
 
 interface RecordLine {
   offset: number;
@@ -159,6 +161,12 @@ function pageCut(scan: Scan, fmt: TranscriptFormat, minItems: number, maxBytes: 
 }
 
 export class TranscriptChangedError extends Error {}
+export class TranscriptLimitError extends Error {}
+
+function fitsResponse(items: ChatItem[]): boolean {
+  // Include headroom for the surrounding page or live-message metadata.
+  return Buffer.byteLength(JSON.stringify(items)) <= MAX_RESULT_BYTES - 1024;
+}
 
 export async function readPage(
   source: TranscriptFile,
@@ -172,9 +180,12 @@ export async function readPage(
     const scan = await scanBackward(file, Math.min(size, opts.before ?? size), (s) => {
       cut = pageCut(s, fmt, opts.minItems ?? 30, opts.maxBytes ?? PAGE_BYTES);
       return cut !== undefined;
-    });
+    }, PAGE_SCAN_BYTES);
+    if (cut === undefined && !scan.atStart) throw new TranscriptLimitError();
     const records = scan.records.slice(cut ?? 0);
-    return { mode: 'chat', items: parse(fmt, records), before: records[0]?.offset || null, end: scan.end ?? 0, transcriptId };
+    const items = parse(fmt, records);
+    if (!fitsResponse(items)) throw new TranscriptLimitError();
+    return { mode: 'chat', items, before: records[0]?.offset || null, end: scan.end ?? 0, transcriptId };
   } finally {
     await file.close();
   }
@@ -192,7 +203,7 @@ export async function readSince(source: TranscriptFile, fmt: TranscriptFormat, a
     if (size - after > DELTA_BYTES) {
       // Only complete records count toward the reset threshold. A large unfinished line
       // would otherwise cause the client to reload the same page repeatedly.
-      const newest = await scanBackward(file, size, () => true, size - after);
+      const newest = await scanBackward(file, size, () => true, Math.min(size - after, LOOKBACK_BYTES));
       tail = newest.end ?? after;
       if (tail - after > DELTA_BYTES) return { reset: true };
     }
@@ -213,7 +224,7 @@ export async function readSince(source: TranscriptFile, fmt: TranscriptFormat, a
     const older = parse(fmt, records.filter((r) => r.next <= after));
     const previous = new Map(older.map((item) => [item.id, JSON.stringify(item)]));
     const items = parse(fmt, records).filter((item) => previous.get(item.id) !== JSON.stringify(item));
-    return { reset: false, items, end };
+    return fitsResponse(items) ? { reset: false, items, end } : { reset: true };
   } finally {
     await file.close();
   }

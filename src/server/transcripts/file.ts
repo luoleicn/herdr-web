@@ -10,7 +10,7 @@ export function insideDirectory(root: string, path: string): boolean {
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
-export async function resolveClaudeFile(path: string, root: string): Promise<string | null> {
+export async function resolveTranscriptFile(path: string, root: string): Promise<string | null> {
   if (!isAbsolute(path)) return null;
   try {
     const canonical = await realpath(path);

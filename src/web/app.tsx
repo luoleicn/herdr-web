@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'preact/hooks';
-import { api, OfflineError, UNAUTHORIZED_EVENT, type Me } from './api';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { api, AuthError, UNAUTHORIZED_EVENT, type Me } from './api';
 import { parseRoute, navigate, type Route } from './router';
 import { Login } from './pages/Login';
 import { Enroll } from './pages/Enroll';
@@ -8,6 +8,20 @@ import { AgentDetail } from './pages/AgentDetail';
 import { ensureLive, liveState, snapshot, stopLive } from './state';
 
 type MeState = { status: 'loading' } | { status: 'offline' } | { status: 'ready'; me: Me };
+const LOGOUT_PENDING = 'herdr-web:logout-pending';
+
+function pendingLogout() {
+  try { return sessionStorage.getItem(LOGOUT_PENDING) === '1'; } catch { return false; }
+}
+
+function saveLogout(pending: boolean) {
+  try {
+    if (pending) sessionStorage.setItem(LOGOUT_PENDING, '1');
+    else sessionStorage.removeItem(LOGOUT_PENDING);
+  } catch {
+    // The active page still retains its local logout state when storage is unavailable.
+  }
+}
 
 function useRoute(): Route {
   const [route, setRoute] = useState(() => parseRoute(location.hash));
@@ -22,26 +36,32 @@ function useRoute(): Route {
 export function App() {
   const route = useRoute();
   const [me, setMe] = useState<MeState>({ status: 'loading' });
+  const [logoutState, setLogoutState] = useState<'pending' | 'failed' | null>(() => pendingLogout() ? 'failed' : null);
+  const meRequest = useRef(0);
+  const logoutInFlight = useRef(false);
 
   async function refreshMe() {
+    const request = ++meRequest.current;
     try {
-      setMe({ status: 'ready', me: await api.me() });
-    } catch (e) {
-      setMe(e instanceof OfflineError ? { status: 'offline' } : { status: 'loading' });
+      const result = await api.me();
+      if (request === meRequest.current) setMe({ status: 'ready', me: result });
+    } catch {
+      if (request === meRequest.current) setMe({ status: 'offline' });
     }
   }
 
   useEffect(() => {
-    void refreshMe();
+    if (logoutState) void logout();
+    else void refreshMe();
   }, []);
 
   useEffect(() => {
-    if (me.status !== 'offline') return;
+    if (logoutState || me.status !== 'offline') return;
     const retry = setTimeout(() => void refreshMe(), 30_000);
     return () => clearTimeout(retry);
-  }, [me]);
+  }, [me, logoutState]);
 
-  const authed = me.status === 'ready' && me.me.authenticated;
+  const authed = !logoutState && me.status === 'ready' && me.me.authenticated;
   useEffect(() => {
     if (authed) ensureLive();
   }, [authed]);
@@ -63,11 +83,31 @@ export function App() {
   }, [liveState.value]);
 
   async function logout() {
-    await api.logout().catch(() => undefined);
+    if (logoutInFlight.current) return;
+    logoutInFlight.current = true;
+    meRequest.current++;
+    saveLogout(true);
+    setLogoutState('pending');
     stopLive();
-    void refreshMe();
+    try {
+      await api.logout();
+    } catch (err) {
+      if (!(err instanceof AuthError)) {
+        setLogoutState('failed');
+        return;
+      }
+    } finally {
+      logoutInFlight.current = false;
+    }
+    meRequest.current++;
+    setMe({ status: 'ready', me: { authenticated: false, displayName: me.status === 'ready' ? me.me.displayName : '' } });
+    saveLogout(false);
+    setLogoutState(null);
   }
 
+  if (logoutState) return logoutState === 'pending'
+    ? <div class="center-note">正在退出…</div>
+    : <div class="center-note"><button onClick={() => void logout()}>退出未确认，点此重试</button></div>;
   if (me.status === 'loading') return <div class="center-note">加载中…</div>;
   if (me.status === 'offline') {
     return (

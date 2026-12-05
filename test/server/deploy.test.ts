@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildTunnelArgs } from '../../src/server/deploy/tunnel.js';
@@ -229,10 +229,40 @@ printf '%s|%s' "$HTTP2_LISTEN" "$HTTP2_DIRECTIVE"
     expect(spawnSync('bash', ['-n'], { input: dedicated() }).status).toBe(0);
   });
 
-  it('dedicated mode restores on failure', () => {
+  it('restores existing files and removes new files on a failed transaction', () => {
     const s = dedicated();
-    expect(s).toMatch(/restore_nginx\(\) \{[^}]*cp -p "\$NGINX_BAK" "\$NGINX_CONF"[^}]*rm -f \/etc\/nginx\/herdr-web\/site\.conf/s);
-    expect(s.match(/nginx -t \|\| \{ restore_nginx; exit 1; \}/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(s).toContain('trap finish EXIT');
+    const fns = s.slice(s.indexOf('# BEGIN functions'), s.indexOf('# END functions'));
+    const finish = s.slice(s.indexOf('finish() {'), s.indexOf("trap 'exit 130' INT"));
+    const dir = mkdtempSync(join(tmpdir(), 'hw-rollback-'));
+    const r = spawnSync('bash', ['-c', `set -euo pipefail
+${fns}
+MANAGED=()
+TRANSACTION="$1/backup"
+LOCK_DIR="$1/lock"
+mkdir "$TRANSACTION" "$LOCK_DIR"
+SSH_CHANGED=no
+NGINX_CHANGED=no
+SSH_DIR_CREATED=no
+ACCOUNT_CREATED=no
+${finish}
+printf 'old' > "$1/site"
+ln -s site "$1/cert"
+remember_file "$1/site"
+remember_file "$1/cert"
+remember_file "$1/cron"
+printf 'new' > "$1/site"
+rm "$1/cert"
+printf 'new' > "$1/cert"
+printf 'new' > "$1/cron"
+false
+`, 'rollback-test', dir], { encoding: 'utf8' });
+    expect(r.status, r.stderr).toBe(1);
+    expect(r.stderr).toContain('已恢复本次修改的文件');
+    expect(readFileSync(join(dir, 'site'), 'utf8')).toBe('old');
+    expect(readlinkSync(join(dir, 'cert'))).toBe('site');
+    expect(existsSync(join(dir, 'cron'))).toBe(false);
+    expect(existsSync(join(dir, 'lock'))).toBe(false);
   });
 
   it('moves the include from the shared site to the end of the http block', () => {

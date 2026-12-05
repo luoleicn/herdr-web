@@ -64,7 +64,11 @@ node dist/server/cli.js enroll
 
 ### 设备管理
 
-`devices` 列出已绑定设备，`revoke <名称>` 吊销设备并让它的会话立即失效。审计日志在 `~/.local/state/herdr-web/audit.log`。
+`devices` 列出已绑定设备，`revoke <名称>` 吊销设备并让它的会话立即失效。审计日志在 `~/.local/state/herdr-web/audit.log`，记录操作类型、目标和结果。日志按 1 MiB 轮换，保留当前文件和一份历史文件。
+
+### 健康检查
+
+`/herdr/healthz` 检查网关进程能否响应。`/herdr/readyz` 检查工作站的 Herdr 连接和协议兼容性，不可用时返回 HTTP 503。网关复用近期探测结果，缓存 10 秒。
 
 ## 开发
 

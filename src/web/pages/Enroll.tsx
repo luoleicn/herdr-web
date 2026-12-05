@@ -20,9 +20,9 @@ export function Enroll(props: { onDone(): void }) {
     setBusy(true);
     setError('');
     try {
-      const { options } = await api.enrollOptions(code, name);
+      const { options, challengeId } = await api.enrollOptions(code, name);
       const response = await startRegistration({ optionsJSON: options as never });
-      await api.enrollVerify(code, response);
+      await api.enrollVerify(code, challengeId, response);
       props.onDone();
     } catch (err) {
       if (err instanceof OfflineError) setError('电脑离线');
