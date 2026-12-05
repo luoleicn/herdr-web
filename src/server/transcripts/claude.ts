@@ -89,6 +89,20 @@ export function isClaudePromptRecord(rec: unknown): boolean {
   return userTexts(content).some((t) => t.trim().length > 0);
 }
 
+export function claudeToolRefs(rec: unknown): { calls: string[]; results: string[] } {
+  const calls: string[] = [];
+  const results: string[] = [];
+  if (!relevant(rec)) return { calls, results };
+  const content = (rec.message as Obj).content;
+  if (!Array.isArray(content)) return { calls, results };
+  for (const b of content) {
+    if (!isObj(b)) continue;
+    if (rec.type === 'assistant' && b.type === 'tool_use' && typeof b.id === 'string') calls.push(b.id);
+    if (rec.type === 'user' && b.type === 'tool_result' && typeof b.tool_use_id === 'string') results.push(b.tool_use_id);
+  }
+  return { calls, results };
+}
+
 function resultText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
@@ -100,13 +114,13 @@ function resultText(content: unknown): string {
   return '';
 }
 
-export function parseClaudeRecords(records: unknown[]): ChatItem[] {
+export function parseClaudeRecords(records: unknown[], offsets?: number[]): ChatItem[] {
   const items: ChatItem[] = [];
   const tools = new Map<string, ToolItem>();
 
-  for (const rec of records) {
+  for (const [index, rec] of records.entries()) {
     if (!relevant(rec)) continue;
-    const uuid = typeof rec.uuid === 'string' ? rec.uuid : '';
+    const uuid = typeof rec.uuid === 'string' && rec.uuid ? rec.uuid : `line-${offsets?.[index] ?? index}`;
     const when = ts(rec);
     const content = (rec.message as Obj).content;
 

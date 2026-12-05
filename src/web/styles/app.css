@@ -101,6 +101,14 @@ code, pre, .mono { font-family: ui-monospace, Menlo, "SF Mono", monospace; }
 .ai ul, .ai ol { padding-left: 20px; margin: 4px 0; }
 .ai code { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; background: var(--code); color: var(--code-fg); padding: 1px 5px; border-radius: 5px; }
 .ai pre { background: var(--code); color: var(--code-fg); padding: 10px 12px; border-radius: 10px; overflow-x: auto; font-size: 12px; }
+.working-bubble { align-self: flex-start; display: flex; align-items: center; gap: 8px; padding: 7px 11px; border-radius: 14px;
+  background: var(--card2); color: var(--code-fg); font-size: 12.5px; }
+.working-dots { display: flex; align-items: center; gap: 3px; flex-shrink: 0; color: var(--accent); }
+.working-dots > span { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: working-dot 1.2s ease-in-out infinite; }
+.working-dots > span:nth-child(2) { animation-delay: 120ms; }
+.working-dots > span:nth-child(3) { animation-delay: 240ms; }
+@keyframes working-dot { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .working-dots > span { animation: none; } }
 .ai pre code { background: none; padding: 0; }
 .ai a { color: var(--accent); }
 .ai blockquote { margin: 4px 0; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }

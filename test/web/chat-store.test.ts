@@ -10,7 +10,7 @@ const tool = (id: string, status: 'ok' | 'pending'): ChatItem => ({
 describe('ChatStore', () => {
   it('upsert replaces in place', () => {
     const s = new ChatStore();
-    s.setInitial({ mode: 'chat', items: [u('a'), u('b'), tool('t', 'pending')], before: 100 });
+    s.setInitial({ mode: 'chat', items: [u('a'), u('b'), tool('t', 'pending')], before: 100, end: 220 });
     s.upsert([tool('t', 'ok'), u('c')]);
     expect(s.items.value.map((i) => i.id)).toEqual(['a', 'b', 't', 'c']);
     expect(s.items.value[2]).toMatchObject({ status: 'ok' });
@@ -18,16 +18,27 @@ describe('ChatStore', () => {
 
   it('prepend older', () => {
     const s = new ChatStore();
-    s.setInitial({ mode: 'chat', items: [u('c'), u('d')], before: 100 });
-    s.prependOlder({ mode: 'chat', items: [u('a'), u('b')], before: null });
+    s.setInitial({ mode: 'chat', items: [u('c'), u('d')], before: 100, end: 220 });
+    s.prependOlder({ mode: 'chat', items: [u('a'), u('b')], before: null, end: 100 });
     expect(s.items.value.map((i) => i.id)).toEqual(['a', 'b', 'c', 'd']);
     expect(s.before.value).toBeNull();
+    expect(s.end.value).toBe(220);
   });
 
   it('prepend ignores items already present', () => {
     const s = new ChatStore();
-    s.setInitial({ mode: 'chat', items: [u('b'), u('c')], before: 50 });
-    s.prependOlder({ mode: 'chat', items: [u('a'), u('b')], before: 10 });
+    s.setInitial({ mode: 'chat', items: [u('b'), u('c')], before: 50, end: 200 });
+    s.prependOlder({ mode: 'chat', items: [u('a'), u('b')], before: 10, end: 50 });
     expect(s.items.value.map((i) => i.id)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('advances the resume position and accepts a new position on reset', () => {
+    const s = new ChatStore();
+    s.setInitial({ mode: 'chat', items: [], before: null, end: 100 });
+    s.upsert([], 150);
+    s.upsert([], 120);
+    expect(s.end.value).toBe(150);
+    s.setInitial({ mode: 'chat', items: [], before: null, end: 80 });
+    expect(s.end.value).toBe(80);
   });
 });

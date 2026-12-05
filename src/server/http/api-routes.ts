@@ -53,14 +53,13 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
 
     app.get<PaneParams & { Querystring: { before?: string } }>('/api/agents/:paneId/chat', async (req) => {
       const raw = req.query.before;
-      if (raw !== undefined && !/^\d+$/.test(raw)) throw new PolicyError('bad_request');
+      const before = raw === undefined ? undefined : Number(raw);
+      if (raw !== undefined && (!/^\d+$/.test(raw) || !Number.isSafeInteger(before))) throw new PolicyError('bad_request');
       const r = await d.agents.resolve(req.params.paneId);
       if (!r) throw new PolicyError('not_agent_pane');
       d.agents.markSeen(req.params.paneId);
       if (!r.transcript.format) return { mode: 'terminal', reason: r.transcript.reason };
-      return readPage(r.transcript.path, FORMATS[r.transcript.format], {
-        before: raw === undefined ? undefined : Number(raw),
-      });
+      return readPage(r.transcript.path, FORMATS[r.transcript.format], { before });
     });
 
     app.get<PaneParams>('/api/agents/:paneId/screen', async (req) => {

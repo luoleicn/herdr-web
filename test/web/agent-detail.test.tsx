@@ -2,25 +2,27 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, waitFor, fireEvent } from '@testing-library/preact';
 import { AgentDetail } from '../../src/web/pages/AgentDetail.js';
-import { liveState, snapshot } from '../../src/web/state.js';
+import { activity, handleServerMsg, liveState } from '../../src/web/state.js';
+import type { LiveHandle } from '../../src/web/live.js';
 import { summary } from './fixtures.js';
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   liveState.value = 'connecting';
+  activity.value = null;
 });
 
 function stubFetch() {
   const f = vi.fn(async (url: string) => {
-    const body = String(url).includes('/chat') ? { mode: 'chat', items: [], before: null } : { ok: true };
+    const body = String(url).includes('/chat') ? { mode: 'chat', items: [], before: null, end: 42 } : { ok: true };
     return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
   });
   vi.stubGlobal('fetch', f);
   return f;
 }
 
-const liveStub = () => ({ watch: vi.fn(), touch: vi.fn(), resume: vi.fn(), close: vi.fn() });
+const liveStub = () => ({ watch: vi.fn<LiveHandle['watch']>(), touch: vi.fn(), resume: vi.fn(), close: vi.fn() });
 
 describe('AgentDetail', () => {
   it('shows pause state and resumes on tap', async () => {
@@ -39,16 +41,51 @@ describe('AgentDetail', () => {
     await findByText('电脑离线');
   });
 
-  it('re-fetches the chat when the connection reopens', async () => {
+  it('resumes from the received position without re-fetching when the connection reopens', async () => {
     const f = stubFetch();
+    const live = liveStub();
     liveState.value = 'open';
-    render(<AgentDetail paneId="w1:p1" agent={summary({ paneId: 'w1:p1' })} live={liveStub()} />);
+    const { findByText } = render(<AgentDetail paneId="w1:p1" agent={summary({ paneId: 'w1:p1' })} live={live} />);
     const chats = () => f.mock.calls.filter((c) => String(c[0]).includes('/chat')).length;
-    await waitFor(() => expect(chats()).toBe(1));
-    liveState.value = 'hidden';
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => expect(live.watch.mock.calls.at(-1)?.[2]?.()).toBe(42));
+    liveState.value = 'offline';
+    await findByText('电脑离线');
     liveState.value = 'open';
-    await waitFor(() => expect(chats()).toBe(2));
-    expect(snapshot.value).toBeNull();
+    handleServerMsg({ type: 'chat_upsert', paneId: 'w1:p1', end: 80, items: [{ kind: 'assistant', id: 'a', ts: null, markdown: '补上的回复' }] });
+    await findByText('补上的回复');
+    expect(live.watch.mock.calls.at(-1)?.[2]?.()).toBe(80);
+    expect(chats()).toBe(1);
+  });
+
+  it('fetches a replacement page after chat_reset', async () => {
+    const f = stubFetch();
+    const live = liveStub();
+    const { findByText, queryByText } = render(<AgentDetail paneId="w1:p1" agent={summary({ paneId: 'w1:p1' })} live={live} />);
+    await waitFor(() => expect(live.watch.mock.calls.at(-1)?.[2]?.()).toBe(42));
+    handleServerMsg({ type: 'chat_upsert', paneId: 'w1:p1', end: 80, items: [{ kind: 'assistant', id: 'a', ts: null, markdown: '旧回复' }] });
+    await findByText('旧回复');
+    handleServerMsg({ type: 'chat_reset', paneId: 'w1:p1' });
+    await findByText('还没有对话');
+    expect(queryByText('旧回复')).toBeNull();
+    expect(live.watch.mock.calls.at(-1)?.[2]?.()).toBe(42);
+    expect(f.mock.calls.filter((c) => String(c[0]).includes('/chat'))).toHaveLength(2);
+  });
+
+  it('shows the working bubble for this pane only while working in chat', async () => {
+    stubFetch();
+    const live = liveStub();
+    const paneId = 'w1:p1';
+    const agent = summary({ paneId, status: 'working' });
+    activity.value = { paneId: 'w1:p2', activity: { elapsedSec: 72, tokens: '1.2k' } };
+    const { findByText, rerender, queryByText, getByRole } = render(<AgentDetail paneId={paneId} agent={agent} live={live} />);
+    await findByText('正在输出…');
+    handleServerMsg({ type: 'activity', paneId, activity: { elapsedSec: 72, tokens: '1.2k' } });
+    await findByText('正在输出 · 1分12秒 · ↓ 1.2k tokens');
+    fireEvent.click(getByRole('button', { name: '终端' }));
+    expect(queryByText(/正在输出/)).toBeNull();
+    fireEvent.click(getByRole('button', { name: '对话' }));
+    await findByText('正在输出…');
+    rerender(<AgentDetail paneId={paneId} agent={{ ...agent, status: 'done' }} live={live} />);
+    expect(queryByText(/正在输出/)).toBeNull();
   });
 });

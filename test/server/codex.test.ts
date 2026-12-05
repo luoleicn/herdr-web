@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { parseCodexRecords, isCodexPromptRecord, findCodexRollout } from '../../src/server/transcripts/codex.js';
+import { parseCodexRecords, isCodexPromptRecord, findCodexRollout, codexToolRefs } from '../../src/server/transcripts/codex.js';
 
 const records = readFileSync(resolve(import.meta.dirname, '../fixtures/codex/rollout-basic.jsonl'), 'utf8')
   .trim()
@@ -56,6 +56,13 @@ describe('codex transcript', () => {
   it('prompt detection', () => {
     const idx = records.map((r, i) => (isCodexPromptRecord(r) ? i : -1)).filter((i) => i >= 0);
     expect(idx).toEqual([3]);
+  });
+
+  it('locates function and custom tool boundaries', () => {
+    const refs = (type: string) => codexToolRefs({ type: 'response_item', payload: { type, call_id: 'c1' } });
+    for (const type of ['function_call', 'custom_tool_call']) expect(refs(type)).toEqual({ calls: ['c1'], results: [] });
+    for (const type of ['function_call_output', 'custom_tool_call_output']) expect(refs(type)).toEqual({ calls: [], results: ['c1'] });
+    expect(refs('message')).toEqual({ calls: [], results: [] });
   });
 
   it('locate unique', async () => {

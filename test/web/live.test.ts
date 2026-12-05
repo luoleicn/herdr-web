@@ -77,6 +77,19 @@ describe('live connection', () => {
     expect(last().sent[1]).toBe('{"type":"watch","paneId":"w1:p1","terminal":true}');
   });
 
+  it('reads the latest resume position on reconnect', () => {
+    let position = 10;
+    const l = make();
+    last().open();
+    l.watch('w1:p1', false, () => position);
+    expect(JSON.parse(last().sent.at(-1)!)).toMatchObject({ after: 10 });
+    position = 20;
+    last().serverClose(1006);
+    vi.advanceTimersByTime(1000);
+    last().open();
+    expect(JSON.parse(last().sent[0]!)).toEqual({ type: 'watch', paneId: 'w1:p1', terminal: false, after: 20 });
+  });
+
   it('hidden closes immediately', () => {
     make();
     last().open();
