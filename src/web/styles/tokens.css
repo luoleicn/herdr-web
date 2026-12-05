@@ -1,0 +1,62 @@
+/* 设计变量，取自 docs/superpowers/specs/assets/2026-12-05-herdr-web-ui-mockup.html */
+:root {
+  --bg: #f4f4f7;
+  --card: #fff;
+  --card2: #f0f0f4;
+  --text: #16161a;
+  --muted: #8a8a96;
+  --line: #e6e6ec;
+  --accent: #5b5bd6;
+  --accent-fg: #fff;
+  --me: #5b5bd6;
+  --me-fg: #fff;
+  --code: #f3f3f7;
+  --code-fg: #3a3a46;
+  --shadow: 0 1px 2px rgba(20, 20, 40, 0.06), 0 4px 14px rgba(20, 20, 40, 0.05);
+  --amber-bg: #fff7e8;
+  --amber: #e08a00;
+  --green: #1fa463;
+  --blue: #3b82f6;
+  --gray: #a1a1aa;
+  --red: #e5484d;
+  --sheet: #fff;
+  --claude-bg: #f3e6dc;
+  --claude-fg: #d9773b;
+  --codex-bg: #e7e7ec;
+  --codex-fg: #222;
+  --term-bg: #111114;
+  --term-fg: #e4e4ea;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b0b0f;
+    --card: #16161c;
+    --card2: #1d1d25;
+    --text: #ededf2;
+    --muted: #8b8b9a;
+    --line: #24242d;
+    --accent: #8b7cf6;
+    --accent-fg: #fff;
+    --me: #2a2640;
+    --me-fg: #e9e6ff;
+    --code: #101016;
+    --code-fg: #c9c9d6;
+    --shadow: 0 0 0 1px #20202a;
+    --amber-bg: #2a2112;
+    --amber: #f5b041;
+    --green: #3ddc97;
+    --blue: #60a5fa;
+    --gray: #5d5d6b;
+    --red: #ff6369;
+    --sheet: #17171e;
+    --claude-bg: #2e211a;
+    --claude-fg: #f0935a;
+    --codex-bg: #23232b;
+    --codex-fg: #ddd;
+    --term-bg: #08080b;
+    --term-fg: #e4e4ea;
+    color-scheme: dark;
+  }
+}

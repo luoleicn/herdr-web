@@ -1,0 +1,36 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, "SF Pro Text", "Inter", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  min-height: 100dvh;
+}
+button { font: inherit; color: inherit; border: none; background: none; cursor: pointer; }
+input, textarea { font: inherit; color: inherit; }
+code, pre, .mono { font-family: ui-monospace, Menlo, "SF Mono", monospace; }
+
+.page { padding: calc(env(safe-area-inset-top) + 8px) 0 calc(env(safe-area-inset-bottom) + 16px); }
+.muted { color: var(--muted); }
+.error-text { color: var(--red); font-size: 13px; margin-top: 8px; }
+
+/* ---------- 登录 / 绑定 ---------- */
+.auth { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+.auth-card { width: 100%; max-width: 360px; text-align: center; }
+.auth-logo { width: 64px; height: 64px; border-radius: 18px; margin: 0 auto 16px; display: grid; place-items: center;
+  background: var(--claude-bg); color: var(--claude-fg); font-size: 30px; font-weight: 700; }
+.auth h1 { font-size: 24px; margin: 0 0 4px; letter-spacing: -0.3px; }
+.auth p { margin: 0 0 24px; }
+.field { width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px;
+  font-size: 16px; margin-bottom: 10px; outline: none; }
+.field:focus { border-color: var(--accent); }
+.field.code { text-align: center; letter-spacing: 3px; text-transform: uppercase; font-family: ui-monospace, Menlo, monospace; }
+.btn { display: block; width: 100%; border-radius: 14px; padding: 13px 0; text-align: center; font-size: 15px; font-weight: 650; }
+.btn.pri { background: var(--accent); color: var(--accent-fg); }
+.btn.sec { background: var(--card2); color: var(--text); }
+.btn.dan { background: color-mix(in srgb, var(--red) 12%, transparent); color: var(--red); }
+.btn:disabled { opacity: 0.55; }
+.link { color: var(--accent); font-size: 14px; margin-top: 18px; display: inline-block; text-decoration: none; }
+.center-note { min-height: 60dvh; display: grid; place-items: center; color: var(--muted); }
