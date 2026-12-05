@@ -1,0 +1,193 @@
+import { stat } from 'node:fs/promises';
+import { basename } from 'node:path';
+import type { AgentStatus, AgentSummary, AgentsSnapshot, Dialog, WorkspaceGroup } from '../../shared/types.js';
+import type { Config } from '../config.js';
+import { HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
+import type { AgentListResult, PaneReadResult, RawAgent, SnapshotResult, WorkspaceListResult } from '../herdr/types.js';
+import { FORMATS, lastAssistantLine } from '../transcripts/paging.js';
+import { locateTranscript, type TranscriptRef } from './locate.js';
+import type { SeenStore } from './seen.js';
+
+export const SUPPORTED_PROTOCOLS = [22];
+const REF_TTL_MS = 30_000;
+const PREVIEW_MAX = 120;
+
+export type DialogParser = (screen: string) => Dialog | null;
+
+export interface AgentServiceDeps {
+  herdr: HerdrClient;
+  config: Config;
+  seen: SeenStore;
+  now?: () => number;
+  dialogParser?: DialogParser;
+  procStart?: (pid: number) => Promise<number | null>;
+}
+
+function lastNonEmptyLine(text: string): string {
+  const lines = text.split('\n').map((l) => l.trim()).filter((l) => l.length > 0);
+  return clip(lines.at(-1) ?? '');
+}
+
+function firstNonEmptyLine(text: string): string {
+  return clip(text.split('\n').map((l) => l.trim()).find((l) => l.length > 0) ?? '');
+}
+
+function clip(s: string): string {
+  return s.length > PREVIEW_MAX ? `${s.slice(0, PREVIEW_MAX)}…` : s;
+}
+
+function paneNumber(paneId: string): number {
+  const m = /:p(\d+)$/.exec(paneId);
+  return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
+}
+
+export class AgentService {
+  private protocolOk: boolean | null = null;
+  private readonly refs = new Map<string, { key: string; ref: TranscriptRef; at: number }>();
+  private readonly previews = new Map<string, { key: string; text: string }>();
+  private readonly changes = new Map<string, { seq: number; at: number | null }>();
+  private readonly completions = new Map<string, number>();
+  private readonly now: () => number;
+  private readonly dialogParser: DialogParser;
+
+  constructor(private readonly d: AgentServiceDeps) {
+    this.now = d.now ?? Date.now;
+    this.dialogParser = d.dialogParser ?? (() => null);
+  }
+
+  async list(): Promise<AgentsSnapshot> {
+    const displayName = this.d.config.displayName;
+    try {
+      if (this.protocolOk === null) {
+        const s = await this.d.herdr.request<SnapshotResult>('session.snapshot', {});
+        this.protocolOk = SUPPORTED_PROTOCOLS.includes(s.snapshot.protocol);
+      }
+      if (!this.protocolOk) return { herdr: 'incompatible', displayName, groups: [] };
+
+      const [ws, al] = await Promise.all([
+        this.d.herdr.request<WorkspaceListResult>('workspace.list', {}),
+        this.d.herdr.request<AgentListResult>('agent.list', {}),
+      ]);
+      const summaries = await Promise.all(al.agents.map((a) => this.summarize(a, al.agents)));
+      const groups: WorkspaceGroup[] = [...ws.workspaces]
+        .sort((a, b) => a.number - b.number)
+        .map((w) => ({
+          workspaceId: w.workspace_id,
+          label: w.label,
+          agents: summaries.filter((s) => s.workspaceId === w.workspace_id).sort(compareAgents),
+        }));
+      return { herdr: 'ok', displayName, groups };
+    } catch (e) {
+      if (e instanceof HerdrUnavailableError) {
+        this.protocolOk = null;
+        return { herdr: 'unavailable', displayName, groups: [] };
+      }
+      throw e;
+    }
+  }
+
+  /** 实时查询一个 pane 当前的 agent（不存在或没有 agent 时为 null）。 */
+  async resolve(paneId: string): Promise<{ raw: RawAgent; transcript: TranscriptRef } | null> {
+    const al = await this.d.herdr.request<AgentListResult>('agent.list', {});
+    const raw = al.agents.find((a) => a.pane_id === paneId);
+    if (!raw) return null;
+    return { raw, transcript: await this.ref(raw, al.agents) };
+  }
+
+  markSeen(paneId: string): void {
+    this.d.seen.set(paneId, this.completions.get(paneId) ?? 0);
+  }
+
+  private async summarize(a: RawAgent, all: RawAgent[]): Promise<AgentSummary> {
+    const ref = await this.ref(a, all);
+    const seq = a.completion_seq ?? 0;
+    this.completions.set(a.pane_id, seq);
+    const observedAt = this.observe(a);
+    let lastActivityAt: number | null = observedAt;
+    if (ref.format) {
+      lastActivityAt = (await stat(ref.path).catch(() => null))?.mtimeMs ?? observedAt;
+    }
+    return {
+      paneId: a.pane_id,
+      workspaceId: a.workspace_id,
+      kind: a.agent,
+      title: a.terminal_title_stripped?.trim() || a.agent,
+      cwd: a.cwd,
+      cwdName: basename(a.cwd) || a.cwd,
+      status: a.agent_status,
+      preview: await this.preview(a, ref),
+      lastActivityAt,
+      unseen: seq > this.d.seen.get(a.pane_id) && (a.agent_status === 'done' || a.agent_status === 'idle'),
+      chatMode: ref.format ? 'chat' : 'terminal',
+    };
+  }
+
+  private observe(a: RawAgent): number | null {
+    const prev = this.changes.get(a.pane_id);
+    if (!prev) {
+      this.changes.set(a.pane_id, { seq: a.state_change_seq, at: null });
+      return null;
+    }
+    if (prev.seq !== a.state_change_seq) {
+      prev.seq = a.state_change_seq;
+      prev.at = this.now();
+    }
+    return prev.at;
+  }
+
+  private async ref(a: RawAgent, all: RawAgent[]): Promise<TranscriptRef> {
+    const key = `${a.agent}|${a.agent_session?.value ?? ''}|${a.cwd}`;
+    const cached = this.refs.get(a.pane_id);
+    if (cached && cached.key === key && (cached.ref.format === 'claude' || this.now() - cached.at < REF_TTL_MS)) {
+      return cached.ref;
+    }
+    const ref = await locateTranscript(a, {
+      herdr: this.d.herdr,
+      config: this.d.config,
+      all,
+      procStart: this.d.procStart,
+    });
+    this.refs.set(a.pane_id, { key, ref, at: this.now() });
+    return ref;
+  }
+
+  private async preview(a: RawAgent, ref: TranscriptRef): Promise<string> {
+    const key = `${a.revision}|${a.agent_status}|${ref.format ?? ''}`;
+    const cached = this.previews.get(a.pane_id);
+    if (cached && cached.key === key) return cached.text;
+    let text = '';
+    try {
+      if (a.agent_status === 'blocked') {
+        const screen = await this.readVisible(a.pane_id);
+        const dialog = this.dialogParser(screen);
+        text = dialog ? firstNonEmptyLine(dialog.detail) || clip(dialog.title) : lastNonEmptyLine(screen);
+      } else if (ref.format) {
+        text = (await lastAssistantLine(ref.path, FORMATS[ref.format])) ?? '';
+      } else {
+        text = lastNonEmptyLine(await this.readVisible(a.pane_id));
+      }
+    } catch (e) {
+      if (e instanceof HerdrUnavailableError) throw e;
+      text = '';
+    }
+    this.previews.set(a.pane_id, { key, text });
+    return text;
+  }
+
+  private async readVisible(paneId: string): Promise<string> {
+    const r = await this.d.herdr.request<PaneReadResult>('pane.read', {
+      pane_id: paneId,
+      source: 'visible',
+      format: 'text',
+    });
+    return r.read.text;
+  }
+}
+
+const RANK: Record<AgentStatus, number> = { blocked: 0, working: 2, done: 3, idle: 3, unknown: 3 };
+
+function compareAgents(a: AgentSummary, b: AgentSummary): number {
+  const ra = a.unseen && a.status !== 'blocked' ? 1 : RANK[a.status];
+  const rb = b.unseen && b.status !== 'blocked' ? 1 : RANK[b.status];
+  return ra - rb || paneNumber(a.paneId) - paneNumber(b.paneId);
+}
