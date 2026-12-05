@@ -1,0 +1,89 @@
+import { describe, it, expect } from 'vitest';
+import { mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SessionStore, SESSION_TTL_MS } from '../../src/server/auth/sessions.js';
+import { DeviceStore } from '../../src/server/auth/devices.js';
+import { EnrollCodes } from '../../src/server/auth/enroll.js';
+import { TokenBucket } from '../../src/server/auth/ratelimit.js';
+
+const dir = () => join(mkdtempSync(join(tmpdir(), 'hw-auth-')), 'data');
+const T0 = 1_800_000_000_000;
+
+describe('auth stores', () => {
+  it('session expiry', () => {
+    const s = new SessionStore(join(dir(), 'sessions.json'));
+    const token = s.create('dev-1', T0);
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(SESSION_TTL_MS).toBe(2_592_000_000);
+    expect(s.verify(token, T0 + SESSION_TTL_MS - 1)).toEqual({ deviceId: 'dev-1' });
+    expect(s.verify(token, T0 + SESSION_TTL_MS)).toBeNull();
+    expect(s.verify('not-a-token', T0)).toBeNull();
+  });
+
+  it('session file has no raw token', () => {
+    const file = join(dir(), 'sessions.json');
+    const s = new SessionStore(file);
+    const token = s.create('dev-1', T0);
+    expect(readFileSync(file, 'utf8')).not.toContain(token);
+    expect(new SessionStore(file).verify(token, T0)).toEqual({ deviceId: 'dev-1' });
+  });
+
+  it('revoke device kills sessions', () => {
+    const s = new SessionStore(join(dir(), 'sessions.json'));
+    const a = s.create('dev-1', T0);
+    const b = s.create('dev-2', T0);
+    s.revokeDevice('dev-1');
+    expect(s.verify(a, T0)).toBeNull();
+    expect(s.verify(b, T0)).toEqual({ deviceId: 'dev-2' });
+    s.revoke(b);
+    expect(s.verify(b, T0)).toBeNull();
+  });
+
+  it('enroll lifecycle', () => {
+    const file = join(dir(), 'enroll.json');
+    const e = new EnrollCodes(file);
+    expect(e.check('ABCD-EFGH', T0)).toBe('none');
+    const code = e.issue(T0);
+    expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
+    expect(e.check(code, T0)).toBe('ok');
+    expect(e.check(code.toLowerCase().replace('-', ''), T0)).toBe('ok');
+    expect(e.check(code, T0 + 10 * 60 * 1000)).toBe('expired');
+
+    const code2 = e.issue(T0);
+    for (let i = 0; i < 5; i++) expect(e.check('0000-0000', T0)).toBe('invalid');
+    expect(e.check(code2, T0)).toBe('locked');
+
+    const code3 = e.issue(T0);
+    expect(new EnrollCodes(file).check(code3, T0)).toBe('ok');
+    e.consume();
+    expect(e.check(code3, T0)).toBe('none');
+  });
+
+  it('devices', () => {
+    const d = new DeviceStore(join(dir(), 'devices.json'));
+    d.add({ id: 'cred-1', name: '我的手机', publicKey: 'pk', counter: 0, createdAt: T0 });
+    d.updateCounter('cred-1', 7);
+    expect(d.get('cred-1')?.counter).toBe(7);
+    expect(d.remove('我的手机')?.id).toBe('cred-1');
+    expect(d.list()).toEqual([]);
+    expect(d.remove('nope')).toBeNull();
+  });
+
+  it('perms', () => {
+    const base = dir();
+    const s = new SessionStore(join(base, 'sessions.json'));
+    s.create('dev-1', T0);
+    expect(statSync(join(base, 'sessions.json')).mode & 0o777).toBe(0o600);
+    expect(statSync(base).mode & 0o777).toBe(0o700);
+  });
+
+  it('token bucket', () => {
+    const b = new TokenBucket({ capacity: 10, refillPerMs: 10 / 60_000 });
+    const results = Array.from({ length: 11 }, () => b.take(T0));
+    expect(results.slice(0, 10).every(Boolean)).toBe(true);
+    expect(results[10]).toBe(false);
+    expect(b.take(T0 + 6000)).toBe(true);
+    expect(b.take(T0 + 6000)).toBe(false);
+  });
+});
