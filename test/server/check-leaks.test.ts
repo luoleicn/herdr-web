@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 const script = resolve(import.meta.dirname, '../../scripts/check-leaks.sh');
+const sessionId = ['session', '01ExampleSession01234567'].join('_');
 
 function repo(patterns: string | null): string {
   const dir = mkdtempSync(join(tmpdir(), 'hw-leaks-'));
@@ -23,6 +24,19 @@ function stage(dir: string, name: string, content: string): void {
 
 function run(dir: string, ...args: string[]) {
   return spawnSync('bash', [script, ...args], { cwd: dir, encoding: 'utf8' });
+}
+
+function commit(dir: string, message: string): string {
+  execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', message], { cwd: dir });
+  return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+}
+
+function checkPush(dir: string, tip: string, base: string) {
+  return spawnSync('bash', [script, '--push'], {
+    cwd: dir,
+    encoding: 'utf8',
+    input: `HEAD ${tip} refs/heads/published ${base}\n`,
+  });
 }
 
 describe('check-leaks.sh', () => {
@@ -62,7 +76,7 @@ describe('check-leaks.sh', () => {
   it('checks the destination blob of a rename', () => {
     const dir = repo('synthetic-marker\n');
     stage(dir, 'old.txt', 'synthetic-marker\n');
-    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'Fixture'], { cwd: dir });
+    commit(dir, 'Fixture');
     execFileSync('git', ['mv', 'old.txt', 'new.txt'], { cwd: dir });
     expect(run(dir).status).toBe(1);
   });
@@ -77,12 +91,47 @@ describe('check-leaks.sh', () => {
 
   it('always rejects Claude session links, in messages and staged files', () => {
     const dir = repo(null);
-    const link = ['https://claude.ai/code/', 'session_', '01AbCdEfGhIjKlMnOpQrStUv'].join('');
+    const link = `https://claude.ai/code/${sessionId}`;
     writeFileSync(join(dir, 'message.txt'), `feat: x\n\nClaude-Session: ${link}\n`);
     expect(run(dir, '--message', 'message.txt').status).toBe(1);
     writeFileSync(join(dir, 'ok.txt'), 'feat: x\n\nGenerated with Claude Code\n');
     expect(run(dir, '--message', 'ok.txt').status).toBe(0);
     stage(dir, 'notes.md', `see ${link}\n`);
     expect(run(dir).status).toBe(1);
+  });
+
+  it('rejects standalone Claude session IDs and shared links', () => {
+    const dir = repo(null);
+    stage(dir, 'notes.md', `Session ${sessionId}\n`);
+    expect(run(dir).status).toBe(1);
+    const sharedLink = ['https://claude.ai/share/', 'fixture-link'].join('');
+    writeFileSync(join(dir, 'message.txt'), `See ${sharedLink}\n`);
+    expect(run(dir, '--message', 'message.txt').status).toBe(1);
+  });
+
+  it('blocks a push whose earlier commit contains a session ID, even after removal', () => {
+    const dir = repo(null);
+    stage(dir, 'notes.md', 'Generated with Claude Code\n');
+    const base = commit(dir, 'Initial notes');
+    stage(dir, 'notes.md', `Session ${sessionId}\n`);
+    commit(dir, 'Draft notes');
+    stage(dir, 'notes.md', 'Generated with Claude Code\n');
+    const tip = commit(dir, 'Clean notes');
+
+    const result = checkPush(dir, tip, base);
+    expect(result.status).toBe(1);
+    expect(result.stdout + result.stderr).not.toContain(sessionId);
+  });
+
+  it('checks commit messages in a new branch and allows generic attribution', () => {
+    const dir = repo(null);
+    stage(dir, 'notes.md', 'Generated with Claude Code\n');
+    const base = commit(dir, 'Initial notes\n\nGenerated with Claude Code');
+    const newBranch = '0'.repeat(base.length);
+    expect(checkPush(dir, base, newBranch).status).toBe(0);
+
+    stage(dir, 'notes.md', 'Updated notes\n');
+    const tip = commit(dir, `Update notes\n\nClaude-Session: ${sessionId}`);
+    expect(checkPush(dir, tip, newBranch).status).toBe(1);
   });
 });

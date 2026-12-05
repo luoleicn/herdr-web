@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 检查实际要提交的内容。命中时只报告来源，避免把敏感值打印到日志。
+# 检查暂存内容、提交信息和即将推送的 Git 对象。命中时只报告来源类型。
 set -euo pipefail
 umask 077
 
@@ -8,13 +8,18 @@ tmp=$(mktemp -d) || exit 2
 trap 'rm -rf -- "$tmp"' EXIT
 
 rules="$tmp/rules"
-printf '%s\n' 'BEGIN ([[:alnum:]]+ )*PRIVATE KEY' > "$rules"
-# Claude 会话链接带着个人会话 id，不进公开仓库（可以写 "Generated with Claude Code"）
-printf '%s\n' 'claude\.ai/code/session_' >> "$rules"
-if [ -f "$root/private/leak-patterns.txt" ]; then
+printf '%s\n' \
+  'BEGIN ([[:alnum:]]+ )*PRIVATE KEY' \
+  'claude\.ai/(code/(session[_/]|shared?/)|share/)[[:alnum:]_-]{8,}' \
+  '(^|[^[:alnum:]_])session_01[[:alnum:]]{16,}' \
+  '^[[:blank:]]*Claude-Session:[[:blank:]]*[^[:space:]]' > "$rules"
+# 推送可能包含旧历史。私有清单只用于新建提交时的检查。
+if [ "${1:-}" = --push ]; then
+  :
+elif [ -f "$root/private/leak-patterns.txt" ]; then
   awk '!/^[[:space:]]*(#|$)/' "$root/private/leak-patterns.txt" >> "$rules"
 else
-  echo 'check-leaks: 未找到本地敏感词清单，只检查私钥标记' >&2
+  echo 'check-leaks: 未找到本地敏感词清单，使用内置规则' >&2
 fi
 
 blocked=0
@@ -39,8 +44,36 @@ scan() {
   check_result "$1" "$code"
 }
 
+scan_push() {
+  local local_oid remote_oid
+  local -a codes=(0 0)
+  while read -r _ local_oid _ remote_oid; do
+    # 全零的本地对象代表删除远端引用。
+    [[ "$local_oid" =~ ^0+$ ]] && continue
+    printf '%s\n' "$local_oid"
+    if ! [[ "$remote_oid" =~ ^0+$ ]] && git cat-file -e "$remote_oid" 2>/dev/null; then
+      printf '^%s\n' "$remote_oid"
+    fi
+  done > "$tmp/refs"
+  [ -s "$tmp/refs" ] || return 0
+
+  if ! git rev-list --objects --no-object-names --stdin < "$tmp/refs" > "$tmp/objects" 2>/dev/null; then
+    echo 'check-leaks: 无法列出即将推送的对象' >&2
+    exit 2
+  fi
+  # 同一对象只读一次。提交信息、标签说明和文件内容都在此检查。
+  git cat-file --batch < "$tmp/objects" 2>/dev/null | match || codes=("${PIPESTATUS[@]}")
+  if [ "${codes[0]}" -ne 0 ]; then
+    echo 'check-leaks: 无法读取即将推送的对象' >&2
+    exit 2
+  fi
+  check_result '即将推送的 Git 对象' "${codes[1]}"
+}
+
 if [ "${1:-}" = --message ] && [ "$#" -eq 2 ]; then
   scan '提交信息' < "$2"
+elif [ "${1:-}" = --push ] && [ "$#" -eq 1 ]; then
+  scan_push
 elif [ "$#" -eq 0 ]; then
   cd "$root"
   # A rename is a removal plus a new destination, so its staged blob is checked too.
@@ -59,7 +92,7 @@ elif [ "$#" -eq 0 ]; then
     fi
   done < "$tmp/index"
 else
-  echo '用法：check-leaks.sh [--message 提交信息文件]' >&2
+  echo '用法：check-leaks.sh [--message 提交信息文件 | --push]' >&2
   exit 2
 fi
 

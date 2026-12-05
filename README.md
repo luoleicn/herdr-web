@@ -63,7 +63,7 @@ node dist/server/cli.js enroll
 
 设备管理：`devices` 列出已绑定设备，`revoke <名称>` 吊销设备并让它的会话立即失效。审计日志在 `~/.local/state/herdr-web/audit.log`。
 
-开发可运行 `npm test` 和 `npm run typecheck`。运行一次 `bash scripts/install-hooks.sh` 启用暂存内容和提交信息检查。敏感词清单保存在不进仓库的 `private/leak-patterns.txt`，检查结果只报告命中位置的类型。
+开发可运行 `npm test` 和 `npm run typecheck`。运行一次 `bash scripts/install-hooks.sh` 启用 Git 钩子。暂存内容和提交信息检查也使用 `private/leak-patterns.txt` 中的本地敏感词。推送前会用内置规则检查即将上传的 Git 对象。命中时只报告来源类型。
 
 ## 安全前提
 
