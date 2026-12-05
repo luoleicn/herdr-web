@@ -48,7 +48,6 @@ export function App() {
   }, [liveState.value]);
 
   async function logout() {
-    if (!confirm('退出登录？')) return;
     await api.logout().catch(() => undefined);
     stopLive();
     void refreshMe();
@@ -80,6 +79,7 @@ export function App() {
       snapshot={snapshot.value}
       live={liveState.value}
       displayName={me.me.displayName}
+      deviceName={me.me.deviceName}
       onResume={() => live.resume()}
       onLogout={() => void logout()}
     />

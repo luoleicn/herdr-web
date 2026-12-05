@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, fireEvent, cleanup, within } from '@testing-library/preact';
 import { AgentCard } from '../../src/web/components/AgentCard.js';
 import { ConnectionBanner } from '../../src/web/components/ConnectionBanner.js';
@@ -60,5 +60,22 @@ describe('agent list ui', () => {
     expect(container.textContent).toContain('没有 agent');
     fireEvent.click(within(container.querySelector('.chips') as HTMLElement).getByText('进行中'));
     expect(container.querySelectorAll('.item')).toHaveLength(2);
+  });
+
+  it('account menu logs out without window.confirm', () => {
+    const confirmSpy = vi.spyOn(window, 'confirm');
+    let out = 0;
+    const { container, getByLabelText, getByText, queryByText } = render(
+      <AgentList snapshot={snapshot()} live="open" displayName="my-workstation" deviceName="我的手机" onResume={() => {}} onLogout={() => out++} />,
+    );
+    expect(queryByText('退出登录')).toBeNull();
+    fireEvent.click(getByLabelText('账户'));
+    expect(container.textContent).toContain('已登录：我的手机');
+    fireEvent.click(getByText('取消'));
+    expect(queryByText('退出登录')).toBeNull();
+    fireEvent.click(getByLabelText('账户'));
+    fireEvent.click(getByText('退出登录'));
+    expect(out).toBe(1);
+    expect(confirmSpy).not.toHaveBeenCalled();
   });
 });

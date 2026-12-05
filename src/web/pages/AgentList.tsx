@@ -10,10 +10,12 @@ export function AgentList(props: {
   snapshot: AgentsSnapshot | null;
   live: LiveState;
   displayName: string;
+  deviceName?: string;
   onResume(): void;
   onLogout(): void;
 }) {
   const [filter, setFilter] = useState<Filter>('all');
+  const [menu, setMenu] = useState(false);
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30_000);
@@ -35,12 +37,34 @@ export function AgentList(props: {
             onResume={props.onResume}
           />
         </div>
-        <button class="avatar" aria-label="退出登录" onClick={props.onLogout}>
+        <button class="avatar" aria-label="账户" onClick={() => setMenu(!menu)}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
+            <circle cx="12" cy="8" r="4" />
+            <path d="M4 21c0-4 3.6-7 8-7s8 3 8 7" />
           </svg>
         </button>
       </div>
+      {menu && (
+        <>
+          <div class="menu-backdrop" onClick={() => setMenu(false)} />
+          <div class="menu" role="dialog">
+            <div class="menu-title">已登录：{props.deviceName ?? '这台手机'}</div>
+            <div class="menu-sub">退出后需要重新用 Face ID / 指纹登录</div>
+            <button
+              class="btn dan"
+              onClick={() => {
+                setMenu(false);
+                props.onLogout();
+              }}
+            >
+              退出登录
+            </button>
+            <button class="btn sec" onClick={() => setMenu(false)}>
+              取消
+            </button>
+          </div>
+        </>
+      )}
       <FilterChips value={filter} counts={counts(groups)} onChange={setFilter} />
       {props.snapshot === null && <div class="center-note">加载中…</div>}
       {shown.map((g) => (
