@@ -173,6 +173,7 @@ describe('deploy rendering', () => {
       '--server letsencrypt',
       'certbot certonly --webroot',
       'location = / { return 302 /herdr/; }',
+      'absolute_redirect off;',
     ]) expect(s, want).toContain(want);
   });
 
