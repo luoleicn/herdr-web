@@ -27,6 +27,8 @@
 
 ## 安装与部署
 
+下面是使用公网 VPS 和 nginx 的部署方式。如果没有自己的 HTTPS 域名，或希望直接在工作站接入隧道服务，请看[没有自己的 HTTPS 域名](#没有自己的-https-域名)。
+
 前提条件
 
 - 工作站上已在运行 herdr（协议 22），并安装了 Node ≥ 22、OpenSSH 客户端和 systemd 用户服务。
@@ -61,6 +63,47 @@ node dist/server/cli.js enroll
 2. 在 `config.toml` 里把 `public_origin` 设成 `https://herdr.example.com`，在 `[server]` 下设 `site_mode = "dedicated"`。公网使用非标准端口时，把端口写进 `public_origin`，例如 `https://herdr.example.com:8443`。nginx 默认监听该端口，前面有分流程序时用 `tls_listen` 指定 nginx 的实际监听地址和端口。
 3. 运行 `server-setup --apply`。它会生成独立的 nginx 站点，用服务器上的 acme.sh 或 certbot 签发证书，每天检查这一张证书并在续期后重载 nginx。支持 `/etc/cron.d` 的系统写入 `/etc/cron.d/herdr-web-cert`，使用 daily run-parts 的系统写入 `/etc/periodic/daily/herdr-web-cert`。
 4. 重启网关后，用 `enroll` 在新地址上重新绑定手机（passkey 绑定的是域名），再用 `revoke` 吊销旧设备。
+
+### 没有自己的 HTTPS 域名
+
+Passkey 绑定和登录需要手机浏览器能访问的稳定 HTTPS 域名。这个域名可以由第三方提供。每次启动都换地址的临时隧道会影响已绑定的 Passkey。 [WebAuthn 规范](https://www.w3.org/TR/webauthn-3/#relying-party-identifier)
+
+#### 有公网 VPS：Duck DNS + Let’s Encrypt
+
+1. 在 Duck DNS 注册一个子域名，例如 `your-name.duckdns.org`，把 A 记录指向 VPS 的公网 IPv4。只有 VPS 可以通过 IPv6 提供网站时，再配置指向它的 AAAA 记录。 [Duck DNS 配置说明](https://www.duckdns.org/spec.jsp)
+2. 在工作站运行前面的构建和 `init` 命令。在本地 `config.toml` 中设 `public_origin = "https://your-name.duckdns.org"`。把 `[server]` 中的 `host`、`ssh_port` 和 `admin_user` 填成 VPS 的 SSH 连接信息，并设置 `site_mode = "dedicated"`。
+3. 确认 VPS 的公网 80 端口可用于证书验证，HTTPS 端口可供手机访问。按[独立子域名](#独立子域名推荐)的流程检查并应用 `server-setup`，再运行 `install-services` 和 `enroll`。Duck DNS 提供域名解析，部署脚本通过 acme.sh 或 certbot 签发和安排证书续期。 [Let’s Encrypt 验证说明](https://letsencrypt.org/docs/challenge-types/#http-01-challenge)
+
+#### 没有 VPS：ngrok 或 Tailscale
+
+在运行 Herdr 的工作站构建应用并生成本地配置：
+
+```bash
+npm ci && npm run build
+node dist/server/cli.js init
+```
+
+选择一个入口，在同一台工作站上运行对应服务。以下命令使用默认的网关端口 `8080`。
+
+- **ngrok 公网入口**：安装并登录 ngrok 后运行 `ngrok http 8080`。使用账号分配的固定 `https://…ngrok-free.dev` 地址。免费入口首次访问可能显示提示页，进入站点后再绑定设备。 [ngrok 快速入门](https://ngrok.com/docs/gateway/endpoints/agent-cli-quickstart) · [提示页说明](https://ngrok.com/docs/faq/browser-warning)
+- **Tailscale Serve 私网入口**：让手机和工作站加入同一个 Tailnet，在工作站运行 `tailscale serve --bg 8080`，使用命令返回的 `https://…ts.net` 地址。首次启用时按提示配置 MagicDNS 和 HTTPS。 [Tailscale Serve 文档](https://tailscale.com/docs/reference/tailscale-cli/serve)
+- **Tailscale Funnel 公网入口**：需要让 Tailnet 之外的手机直接访问时，选择 `tailscale funnel --bg 8080`，并使用返回的 HTTPS 地址。Funnel 会把这项服务开放到公网，Serve 适合仅在 Tailnet 内使用。 [Tailscale Funnel 文档](https://tailscale.com/docs/reference/tailscale-cli/funnel)
+
+把实际入口的 `https://主机名` 填入 `~/.config/herdr-web/config.toml` 的 `public_origin`。端口若出现在手机访问地址中，也一并填写。`/herdr/` 是页面路径，`public_origin` 只填写源地址。保留 `[server]` 中的示例字段即可；这条部署路径用 `serve` 启动网关，跳过 `server-setup` 和 `install-services`。
+
+在工作站启动网关，保持网关和所选的隧道服务运行：
+
+```bash
+node dist/server/cli.js serve
+```
+
+在手机打开 HTTPS 地址下的 `/herdr/readyz`，确认返回 `{"ok":true}`。再在工作站的另一个终端生成一次性绑定码：
+
+```bash
+node dist/server/cli.js enroll
+```
+
+打开 `enroll` 打印的 `/herdr/#/enroll` 入口，用一次性绑定码注册 Passkey。
 
 ### 设备管理
 
