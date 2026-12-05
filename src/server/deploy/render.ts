@@ -23,10 +23,32 @@ export function readOfflineHtml(): string {
   return template('offline.html');
 }
 
+/** 需要 WebSocket 升级的路径。echo 只在部署检查阶段使用（Task 20 移除）。 */
+export const WS_PATHS = ['/herdr/api/live', '/herdr/api/echo'];
+
+function wsLocation(path: string, remotePort: number): string {
+  return [
+    `location = ${path} {`,
+    '    if ($scheme = http) { return 301 https://$host$request_uri; }',
+    `    proxy_pass http://127.0.0.1:${remotePort};`,
+    '    proxy_http_version 1.1;',
+    '    proxy_set_header Host $host;',
+    '    proxy_set_header Upgrade $http_upgrade;',
+    '    proxy_set_header Connection "upgrade";',
+    '    proxy_connect_timeout 3s;',
+    '    proxy_read_timeout 3600s;',
+    '    proxy_send_timeout 3600s;',
+    '    proxy_buffering off;',
+    '    error_page 502 504 =503 @herdr_offline;',
+    '}',
+  ].join('\n');
+}
+
 export function renderNginxLocations(c: Config): string {
   return fill(template('nginx-locations.conf.tmpl'), {
     RP_ID: c.rpId,
     REMOTE_PORT: String(c.server.remotePort),
+    WS_LOCATIONS: WS_PATHS.map((p) => wsLocation(p, c.server.remotePort)).join('\n\n'),
   });
 }
 

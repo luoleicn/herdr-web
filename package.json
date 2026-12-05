@@ -14,7 +14,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.server.json --noEmit",
-    "build:server": "tsc -p tsconfig.server.json",
+    "build:server": "tsc -p tsconfig.server.json && chmod +x dist/server/cli.js",
     "build": "npm run build:server",
     "check:leaks": "bash scripts/check-leaks.sh"
   },
