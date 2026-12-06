@@ -56,26 +56,34 @@ node dist/server/cli.js enroll
 
 `install-services` checks and enables systemd linger for the current workstation user so the gateway and tunnel can run after boot, before you log in. If the system requires administrator authorization, have an administrator run `loginctl enable-linger <WORKSTATION_USER>` and retry the installation.
 
-### Install the Codex session hook on your workstation
+### Identify Codex conversations on your phone
 
-If you use Codex from your phone, install the official Herdr integration as the workstation user who runs Herdr and Codex. The workstation needs Herdr and Python 3.
+The gateway identifies the conversation in each Codex pane from the thread ID in the Codex terminal title. Several Codex agents in one directory, `/new`, `/resume`, and renames do not affect it. This needs Codex 0.174 or later. Earlier versions show one configuration warning and start normally; their panes rely on the screen matching described below.
 
-```bash
-herdr integration install codex
-herdr integration status
+Add the following to `~/.codex/config.toml` for the workstation user who runs Herdr and Codex:
+
+```toml
+[tui]
+terminal_title = ["thread-name", "project-name", "thread-id"]
 ```
 
-Start a new Codex session inside a Herdr pane and send its first prompt. If Codex asks for hook review, open `/hooks`, inspect the Herdr `SessionStart` command, and trust it. After building the project and initializing the local configuration, run the following check in another workstation terminal.
+Codex sessions started afterwards show titles such as `Fix login | my-project | 0190aaaa-bbbb-7ccc-8ddd-0001e...`. A Codex session that is already running does not need a restart: run `/title` once in its pane and add thread-id to the title items. The gateway adds this setting to every Codex it starts from the phone, including Continue.
+
+After building the project and initializing the local configuration, check which panes already show a thread ID:
 
 ```bash
-node dist/server/cli.js codex-hook-status
+node dist/server/cli.js codex-title-status
 ```
 
-The command reports how many Codex panes have a native session reference. For example, `2/2` means both have reported. For `0/2`, check hook trust and confirm that the sessions started inside Herdr. To verify session switches, start two distinct test sessions in the same working directory and run `node dist/server/cli.js codex-hook-status --verify-switch`. Follow the prompts to run `/new` in one pane and restore its original session with `/resume`. Start a turn in the new or resumed session before pressing Enter to sample it. The check reads state, compares it in memory, and omits IDs from its output.
+The output contains only counts and the IDs of panes without a thread ID, such as `w1:p2`. It never prints thread IDs.
 
-The gateway prefers the native reference reported by Herdr. When it is missing, the gateway can match a full thread title and working directory, falling back to the terminal if the result is ambiguous. Returning to a thread Codex still has loaded can leave the previous reference in place. If the native reference and a unique title match point to different transcripts, the gateway shows the terminal and withholds write access until the mapping agrees. The hook sends the pane and session IDs to Herdr through a Unix socket on the workstation. The event may also contain the local transcript path, and the official script briefly stores its input in a temporary file. Keep real hook events and machine-specific configuration on the workstation.
+The gateway shows the terminal rather than risk showing another conversation:
 
-Herdr maintains the hook. Use the Herdr command above to install and update the integration. [Official Linux hook source for Herdr v0.9.5](https://github.com/herdrdev/herdr/blob/v0.9.5/src/integration/assets/codex/herdr-agent-state.sh)
+- A thread ID in the title must match exactly one thread of that pane's directory in the Codex state database, and the transcript header must agree. Until Codex writes the transcript, the phone shows "No conversation yet. It appears after the first message."
+- For older panes without an ID in the title, the gateway compares the latest sent messages on screen and shows the chat only when exactly one thread contains them.
+- Otherwise the phone shows the terminal, where you can still type and approve.
+
+Thread IDs stay on the workstation; titles sent to the phone omit them. You can keep the Herdr Codex integration (`herdr integration install codex`), but the gateway does not rely on its session reports: when Codex runs hooks in its shared background service, a report can reach the wrong pane.
 
 ### View Antigravity CLI (AGY) chats on your phone
 
