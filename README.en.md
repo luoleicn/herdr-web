@@ -226,7 +226,7 @@ The gateway detects installed agents through the workstation user's login shell 
 
 ### Send images and files
 
-The ＋ at the far left of the chat input opens your phone's picker (photo library, camera, or files), and you can pick several at once. Pasting an image into the input also attaches it. Uploads start right away, with progress on each thumbnail; tap Retry if one fails or × to remove it. You can send once every upload finishes, with or without text.
+The ＋ at the far left of the chat input opens your phone's picker (photo library, camera, or files), and you can pick several at once. Pasting an image into the input also attaches it. While the agent is running, that spot shows Stop instead, and ＋ returns when the agent finishes. Uploads start right away, with progress on each thumbnail; tap Retry if one fails or × to remove it. You can send once every upload finishes, with or without text.
 
 - Images are resized on the phone to at most 2048 pixels on the long edge and converted to JPEG, including iPhone HEIC photos, so they're usually a few hundred KB. Images the phone can't decode are sent as files.
 - Each image can be up to 8 MiB and each file up to 20 MiB, with at most 4 attachments per message. Commands that start with `/` can't include attachments.

@@ -235,17 +235,21 @@ export function Composer(props: {
       <div key="comp-input" class="comp">
         {props.onUpload && (
           <>
-            <button
-              type="button"
-              class="attach-btn"
-              aria-label={t('addAttachment')}
-              disabled={props.disabled || items.length >= MAX_ATTACHMENTS}
-              onClick={() => fileInput.current?.click()}
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
-                <path d="M12 5v14M5 12h14" />
-              </svg>
-            </button>
+            {/* agent 运行时这个位置留给「中断」；已经加上的附件照常上传和发送 */}
+            {!props.working && (
+              <button
+                type="button"
+                class="attach-btn"
+                aria-label={t('addAttachment')}
+                disabled={props.disabled || items.length >= MAX_ATTACHMENTS}
+                onClick={() => fileInput.current?.click()}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </button>
+            )}
+            {/* 选择器一直挂着：点了加号后 agent 才开始运行，选好的文件也不会丢 */}
             <input
               ref={fileInput}
               type="file"
