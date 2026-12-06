@@ -13,7 +13,8 @@ import type { SessionStore } from '../auth/sessions.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
 import type { RawAgent } from '../herdr/types.js';
 import { PolicyError, assertAgentPane, assertAgentTarget, textParam, toHerdrKeys } from '../policy.js';
-import { currentDialog, readScreen, readVisible } from '../screen.js';
+import { readDialog, type ScreenDialog } from '../dialog.js';
+import { readScreen, readVisible } from '../screen.js';
 import { FORMATS, TranscriptChangedError, readPage } from '../transcripts/paging.js';
 import { openImage } from '../transcripts/image-files.js';
 import { isIdentity, opaqueIdentity } from '../identity.js';
@@ -44,6 +45,9 @@ const REJECT_WAIT_MS = 10_000;
 // 离开 Codex 的 Hooks 界面后等它重绘：慢终端上可能要超过半秒
 const HOOKS_EXIT_WAIT_MS = 1500;
 const HOOKS_EXIT_POLL_MS = 75;
+// 数字键只移动光标的选择题：等画面显示光标到位再按回车
+const CHOICE_FOCUS_WAIT_MS = 1500;
+const CHOICE_FOCUS_POLL_MS = 100;
 const MAX_IMAGE_REQUESTS = 4;
 const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
 
@@ -165,10 +169,33 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       return true;
     }
 
+    const sameDialog = (now: ScreenDialog | null, seen: { title?: unknown; detail?: unknown } | undefined) =>
+      !!now && now.dialog.title === seen?.title && now.dialog.detail === seen?.detail;
+
     async function checkDialog(paneId: string, seen: { title?: unknown; detail?: unknown } | undefined) {
-      if (seen === undefined) return;
-      const now = await currentDialog(d.herdr, paneId);
-      if (!now || now.title !== seen?.title || now.detail !== seen?.detail) throw new OperationError('dialog_changed', 409);
+      if (seen === undefined) return null;
+      const now = readDialog(await readVisible(d.herdr, paneId));
+      if (!sameDialog(now, seen)) throw new OperationError('dialog_changed', 409);
+      return now;
+    }
+
+    /**
+     * 选中一项：多数确认框按数字键就选中；Claude 带预览的单选题按数字键只移动光标，
+     * 要等画面显示光标到了这一项再按回车（两个键一起发，回车可能落在旧光标上）。
+     */
+    async function choose(markTouched: () => void, paneId: string, key: string, seen: { title?: unknown; detail?: unknown }) {
+      await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: [key] });
+      for (let waited = 0; waited <= CHOICE_FOCUS_WAIT_MS; waited += CHOICE_FOCUS_POLL_MS) {
+        const now = readDialog(await readVisible(d.herdr, paneId));
+        // 问题已经答完或换成了别的：不再补回车
+        if (!sameDialog(now, seen)) return;
+        if (now!.focused === key) {
+          await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: ['enter'] });
+          return;
+        }
+        await delay(CHOICE_FOCUS_POLL_MS);
+      }
+      throw new OperationError('dialog_choice_unconfirmed', 409);
     }
 
     app.get('/api/agents', async () => d.agents.list());
@@ -246,7 +273,13 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         const paneId = req.params.paneId;
         // 先确认是 agent 的 pane，再读它的画面
         const raw = await assertAgentTarget(d.agents, paneId, req.headers['x-herdr-agent']);
-        await checkDialog(raw.pane_id, req.body?.dialog);
+        const seen = req.body?.dialog;
+        const now = await checkDialog(raw.pane_id, seen);
+        const [key] = keys;
+        if (now?.digitOnlyFocuses && keys.length === 1 && now.dialog.options.some((o) => o.key === key)) {
+          await choose(markTouched, raw.pane_id, key!, seen!);
+          return;
+        }
         await dispatch(markTouched, 'agent.send_keys', { target: raw.pane_id, keys });
       }),
     );

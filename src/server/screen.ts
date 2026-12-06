@@ -33,8 +33,3 @@ export function fallbackDialog(visible: string): Dialog {
     .slice(-8);
   return { title: DEFAULT_TITLE, detail: lines.join('\n'), options: [] };
 }
-
-/** 当前画面上的确认框（认不出时为 null）。 */
-export async function currentDialog(herdr: HerdrClient, paneId: string): Promise<Dialog | null> {
-  return parseDialog(await readVisible(herdr, paneId));
-}

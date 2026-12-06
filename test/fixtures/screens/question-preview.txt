@@ -1,0 +1,20 @@
+● I need one decision before going on.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Database
+
+│ The app needs somewhere to keep its records. Which database should it use?
+
+  1. Postgres                     ┌──────────────────────────────┐
+    (Recommended)                 │ Steps:                       │
+  2. SQLite                       │ 1. Create the schema         │
+❯ 3. Plain JSON files             │ 2. Point the app at it       │
+                                  │ 3. Restart the server        │
+                                  └──────────────────────────────┘
+
+                                  Notes: press n to add notes
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Chat about this
+
+Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel
