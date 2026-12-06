@@ -4,11 +4,10 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathS
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createInterface } from 'node:readline';
 import { defaultConfigPath, loadConfig, type Config } from './config.js';
 import { renderNginxLocations, renderServerSetup, renderUnits, readOfflineHtml } from './deploy/render.js';
 import { HerdrClient } from './herdr/client.js';
-import { checkCodexHook } from './herdr/codex-hook.js';
+import { checkCodexTitles } from './herdr/codex-title.js';
 import { AuditLog } from './audit.js';
 import { DeviceStore } from './auth/devices.js';
 import { EnrollCodes } from './auth/enroll.js';
@@ -40,7 +39,7 @@ const USAGE = `用法: herdr-web <命令>
   server-setup --apply        通过 SSH 在服务器上执行配置脚本
   install-services            安装并启动 systemd 用户服务（网关 + 隧道）
   status                      检查 herdr / 网关 / 隧道 / 公网访问
-  codex-hook-status [--verify-switch]  检查 Codex 原生会话上报，可交互验证切换
+  codex-title-status  检查 Codex 窗格的标题里是否带线程 ID
   enroll                      生成手机绑定码（10 分钟有效）
   devices                     列出已绑定的设备
   revoke <名称或id>           吊销设备并让它的所有会话失效
@@ -206,22 +205,14 @@ async function cmdStatus(io: CliIO, deps: Partial<CliDeps>): Promise<number> {
   return allOk ? 0 : 1;
 }
 
-async function cmdCodexHookStatus(args: string[], io: CliIO): Promise<number> {
-  const verify = args.length === 1 && args[0] === '--verify-switch';
-  if (args.length && !verify) { io.stderr(USAGE); return 2; }
-  if (verify && !process.stdin.isTTY) { io.stderr('请在交互式终端验证会话切换。\n'); return 2; }
+async function cmdCodexTitleStatus(args: string[], io: CliIO): Promise<number> {
+  if (args.length) { io.stderr(USAGE); return 2; }
   const herdr = new HerdrClient({ socketPath: loadConfig().herdr.socket, timeoutMs: 3000 });
-  const input = verify ? createInterface({ input: process.stdin }) : null;
-  const lines = input?.[Symbol.asyncIterator]();
   try {
-    return await checkCodexHook(herdr, line => io.stdout(line), lines && (async () => {
-      if ((await lines.next()).done) throw new Error('input closed');
-    }));
+    return await checkCodexTitles(herdr, (line) => io.stdout(line));
   } catch {
     io.stderr('检查未完成，请确认本机 Herdr 可访问并在终端中重试。\n');
     return 1;
-  } finally {
-    input?.close();
   }
 }
 
@@ -288,8 +279,8 @@ export async function runCli(argv: string[], io: CliIO, deps: Partial<CliDeps> =
         return cmdInstallServices(io);
       case 'status':
         return await cmdStatus(io, deps);
-      case 'codex-hook-status':
-        return await cmdCodexHookStatus(argv.slice(1), io);
+      case 'codex-title-status':
+        return await cmdCodexTitleStatus(args, io);
       case 'serve':
         return await cmdServe(io);
       case 'enroll':
