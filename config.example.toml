@@ -33,6 +33,9 @@ codex_sessions = "~/.codex/sessions"
 agy_brain = "~/.gemini/antigravity-cli/brain"
 # 项目和原生会话产物目录之外，允许手机读取的额外图片目录。
 # image_roots = ["~/agent-screenshots"]
+# 手机发来的图片和文件默认存在系统临时目录下（例如 /tmp/herdr-web-<用户编号>/uploads），保留 3 天、总量 500 MiB。
+# 服务管理器给网关单独的 /tmp（例如 systemd 的 PrivateTmp）时，agent 看不到这些文件，需要改到双方都能访问的目录。
+# upload_dir = "~/.cache/herdr-web/uploads"
 
 
 # 手机上新建 agent：默认用登录 shell 检测本机装了哪些（claude、codex、agy）。

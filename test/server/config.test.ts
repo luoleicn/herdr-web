@@ -33,6 +33,15 @@ describe('config', () => {
     expect(c.herdr.socket).toBe(join(homedir(), '.config/herdr/herdr.sock'));
   });
 
+  it('keeps phone uploads under the system temp directory unless upload_dir moves them', () => {
+    const uid = process.getuid?.() ?? 'user';
+    expect(loadConfig(writeTmp(example)).paths.uploadDir).toBe(join(tmpdir(), `herdr-web-${uid}`, 'uploads'));
+    const moved = example.replace('# upload_dir = "~/.cache/herdr-web/uploads"', 'upload_dir = "~/.cache/herdr-web/uploads"');
+    expect(loadConfig(writeTmp(moved)).paths.uploadDir).toBe(join(homedir(), '.cache/herdr-web/uploads'));
+    const relative = example.replace('# upload_dir = "~/.cache/herdr-web/uploads"', 'upload_dir = "uploads"');
+    expect(() => loadConfig(writeTmp(relative))).toThrow(/upload_dir/);
+  });
+
   it('rejects non-https origin except localhost', () => {
     expect(() =>
       loadConfig(writeTmp(example.replace('https://example.com', 'http://example.com'))),

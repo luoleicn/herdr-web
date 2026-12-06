@@ -57,6 +57,22 @@ describe('deploy rendering', () => {
     expect(n).not.toContain('{{');
   });
 
+  it('gives uploads their own location that streams to the gateway', () => {
+    const n = renderNginxLocations(testConfig());
+    const upload = n.slice(n.indexOf('location = /herdr/api/uploads {'), n.indexOf('location ^~ /herdr/ {'));
+    for (const want of [
+      'if ($scheme = http) { return 301 https://example.com$request_uri; }',
+      'proxy_pass http://127.0.0.1:18080;',
+      'proxy_request_buffering off;',
+      'proxy_buffering off;',
+      'client_max_body_size 21m;',
+      'error_page 502 504 =503 @herdr_offline;',
+    ]) expect(upload, want).toContain(want);
+    expect(n.slice(n.indexOf('location ^~ /herdr/ {'))).toContain('client_max_body_size 64k;');
+    // 共享站点和独立站点都 include 同一份 locations.conf
+    expect(setupScript()).toContain('location = /herdr/api/uploads {');
+  });
+
   it('server setup script', () => {
     const s = setupScript();
     expect(s).not.toContain('{{');
@@ -201,8 +217,8 @@ describe('deploy rendering', () => {
     const config = testConfig((t) => t.replace('https://example.com', 'https://example.com:8443'));
     const nginxLocations = renderNginxLocations(config);
     const script = renderServerSetup(config, { tunnelPublicKey: pub, nginxLocations, offlineHtml: '' });
-    expect(nginxLocations.match(/https:\/\/example\.com:8443\$request_uri/g)).toHaveLength(2);
-    expect(nginxLocations.match(/proxy_set_header Host \$http_host;/g)).toHaveLength(2);
+    expect(nginxLocations.match(/https:\/\/example\.com:8443\$request_uri/g)).toHaveLength(3);
+    expect(nginxLocations.match(/proxy_set_header Host \$http_host;/g)).toHaveLength(3);
     expect(nginxLocations).toContain('location = /herdr { return 301 https://example.com:8443/herdr/; }');
     expect(script).toContain('return 301 https://example.com:8443$request_uri;');
     expect(script).toContain('listen 8443 ssl@HTTP2_LISTEN@;');
