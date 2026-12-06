@@ -189,8 +189,9 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .msgs .div.newer { position: sticky; bottom: 8px; align-self: center; background: var(--accent); color: var(--accent-fg); border-radius: 14px; padding: 6px 12px; }
 
 /* 新建工作区 / agent */
-.ws-count { display: flex; align-items: center; gap: 10px; }
-.ws-add { color: var(--accent); font-size: 17px; font-weight: 600; line-height: 1; width: 24px; height: 24px; display: grid; place-items: center; }
+.ws-count { display: flex; align-items: center; gap: 2px; }
+/* 和左边的 agent 数量同字号同颜色，只保留够大的点按区域 */
+.ws-add { line-height: 1; width: 24px; height: 24px; margin: -6px -6px -6px 0; display: grid; place-items: center; }
 .page.launch { padding-bottom: calc(env(safe-area-inset-bottom) + 170px); }
 .sect { font-size: 11.5px; font-weight: 650; color: var(--muted); padding: 12px 20px 7px; }
 .list.tight { gap: 7px; padding-bottom: 4px; }
