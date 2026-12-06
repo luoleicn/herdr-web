@@ -66,6 +66,25 @@ Passkey 绑定和登录需要手机能访问的**稳定 HTTPS 域名**，这个�
 | 有公网 VPS，没有域名 | [方式一](#方式一有公网-vps) + [Duck DNS](#没有域名duck-dns--lets-encrypt) |
 | 没有 VPS | [方式二：ngrok 或 Tailscale](#方式二没有-vpsngrok-或-tailscale) |
 
+### 用 AI 协助部署（可选）
+
+工作站上的 Claude Code 或 Codex 可以按本文档一步步帮你部署，并在环境不同时排查错误。下面的手动步骤仍是准绳：AI 的做法和本文档不一致时，以本文档为准。
+
+在本仓库目录里启动 agent，发给它：
+
+```text
+阅读 README.md 和 config.example.toml，按「方式一」（或「方式二」）帮我部署 herdr-web。
+每一步先告诉我要执行的命令和原因，等我确认后再执行。
+运行 server-setup --apply 之前，先给我看 server-setup --print 的输出。
+每一步完成后，用 status 或 /herdr/readyz 验证。
+```
+
+请注意：
+
+- 让 agent 在工作站上运行，逐步确认，不要开启自动批准。
+- 自己检查服务器脚本后再应用。不要把服务器的管理员密码或私钥交给 AI，让它通过你现有的 SSH 配置连接。
+- AI 对话会发送给模型服务商。真实的域名、地址、端口和密钥只留在本地配置里，不要贴到公开的 issue 或共享的日志中。
+
 ### 方式一：有公网 VPS
 
 在工作站上构建并部署：
