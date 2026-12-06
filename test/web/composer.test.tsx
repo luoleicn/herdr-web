@@ -52,4 +52,11 @@ describe('Composer', () => {
     await findByText('agent 在等你确认，先处理上面的确认卡片');
     expect(input.value).toBe('继续');
   });
+
+  it('starts with the initial text', () => {
+    const { getByRole } = render(
+      <Composer placeholder="x" working={false} onSend={async () => {}} onInterrupt={async () => {}} initialText="合成草稿" />,
+    );
+    expect((getByRole('textbox') as HTMLTextAreaElement).value).toBe('合成草稿');
+  });
 });

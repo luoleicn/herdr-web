@@ -17,8 +17,10 @@ export function Composer(props: {
   onSend(text: string): Promise<void>;
   onInterrupt(): Promise<void>;
   onReconfirm?(): void;
+  /** 打开时输入框里的内容（例如启动时没发出去的第一条消息）。 */
+  initialText?: string;
 }) {
-  const [text, setText] = useState('');
+  const [text, setText] = useState(props.initialText ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
