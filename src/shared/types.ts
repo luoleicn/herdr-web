@@ -153,7 +153,8 @@ export interface DialogOption {
   key: string;
   label: string;
   labelZh: string | null;
-  role: 'allow' | 'allow_session' | 'deny' | 'other';
+  /** input：要自己输入文字的选项（Claude 选择题的 Type something.），按数字只会把光标移进文本框。 */
+  role: 'allow' | 'allow_session' | 'deny' | 'input' | 'other';
 }
 
 export interface Dialog {

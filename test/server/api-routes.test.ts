@@ -70,7 +70,7 @@ async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unkno
   app = await buildApp({
     config,
     staticDir: staticDir(),
-    plugins: [apiRoutes({ agents: agentsSvc, herdr, audit: auth.audit, config, sessions: auth.sessions, devices: auth.devices, uploads })],
+    plugins: [apiRoutes({ agents: agentsSvc, herdr, audit: auth.audit, config, sessions: auth.sessions, devices: auth.devices, uploads, choiceWaitMs: 300 })],
   });
   const cookie = loginCookie(auth);
   return { app, state, cookie, config, uploads };
@@ -789,7 +789,11 @@ describe('agent api', () => {
   });
 
   it('digit keys can be pinned to the dialog the user saw', async () => {
-    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })]);
+    let visible = claudeScreen;
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], {
+      'pane.read': (p: { source: string }) => ({ type: 'pane_read', read: { text: p.source === 'visible' ? visible : 'x', revision: 1, truncated: false } }),
+      'agent.send_keys': () => { visible = '● Removed dist.\n'; return { type: 'agent_send_keys' }; },
+    });
     const headers = await writeHeaders(app, cookie);
     const stale = await app.inject({
       method: 'POST', url: `${P}/keys`, headers,
@@ -807,7 +811,7 @@ describe('agent api', () => {
   });
 
   /** 带预览的单选题：数字键只移动光标，画面在下一次读取时才重绘。 */
-  function previewQuestion(afterDigit?: (key: string) => string) {
+  function previewQuestion(afterDigit?: (key: string) => string, afterEnter?: string) {
     const screen = { text: previewFocusedOn('3'), next: null as string | null, enterOn: null as string | null };
     const handlers = {
       'pane.read': (p: { source: string }) => {
@@ -820,7 +824,10 @@ describe('agent api', () => {
       },
       'agent.send_keys': (p: { keys: string[] }) => {
         const [key] = p.keys;
-        if (key === 'enter') screen.enterOn = screen.text;
+        if (key === 'enter') {
+          screen.enterOn = screen.text;
+          screen.next = afterEnter ?? '● Using Postgres.\n';
+        }
         else if (key && /^[1-9]$/.test(key)) screen.next = afterDigit ? afterDigit(key) : previewFocusedOn(key);
         return { type: 'agent_send_keys' };
       },
@@ -856,7 +863,65 @@ describe('agent api', () => {
       method: 'POST', url: `${P}/keys`, headers: await writeHeaders(app, cookie), payload: { keys: ['1'], dialog: PREVIEW_DIALOG },
     });
     expect(r.statusCode).toBe(409);
-    expect(r.json()).toEqual({ error: 'dialog_choice_unconfirmed' });
+    expect(r.json()).toEqual({ error: 'dialog_choice_incomplete' });
+    expect(sent('agent.send_keys').map((call) => call.params.keys)).toEqual([['1']]);
+  });
+
+  it('reports a preview choice that Enter did not answer', async () => {
+    const { handlers } = previewQuestion(undefined, previewFocusedOn('1'));
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], handlers);
+    const r = await app.inject({
+      method: 'POST', url: `${P}/keys`, headers: await writeHeaders(app, cookie), payload: { keys: ['1'], dialog: PREVIEW_DIALOG },
+    });
+    expect(r.statusCode).toBe(409);
+    expect(r.json()).toEqual({ error: 'dialog_choice_incomplete' });
+    expect(sent('agent.send_keys').map((call) => call.params.keys)).toEqual([['1'], ['enter']]);
+  });
+
+  /** 普通选择题：按数字后画面在下一次读取时变成 afterDigit 的样子。 */
+  function plainQuestion(screenText: string, afterDigit: (key: string) => string) {
+    let visible = screenText;
+    let next: string | null = null;
+    return {
+      'pane.read': (p: { source: string }) => {
+        const text = p.source === 'visible' ? visible : 'x';
+        if (next !== null) {
+          visible = next;
+          next = null;
+        }
+        return { type: 'pane_read', read: { text, revision: 1, truncated: false } };
+      },
+      'agent.send_keys': (p: { keys: string[] }) => {
+        next = afterDigit(p.keys[0]!);
+        return { type: 'agent_send_keys' };
+      },
+    };
+  }
+
+  const QUESTION = ' Which database should the app use?\n ❯ 1. Postgres\n   2. SQLite\n   3. Type something.\n';
+
+  it('a choice counts once the question leaves the screen', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], plainQuestion(QUESTION, () => '● Using SQLite.\n'));
+    const r = await app.inject({
+      method: 'POST', url: `${P}/keys`, headers: await writeHeaders(app, cookie),
+      payload: { keys: ['2'], dialog: { title: 'Which database should the app use?', detail: '' } },
+    });
+    expect(r.json()).toEqual({ ok: true });
+    expect(sent('agent.send_keys').map((call) => call.params.keys)).toEqual([['2']]);
+  });
+
+  it.each([
+    ['the cursor moved into the text box', ' Which database should the app use?\n   1. Postgres\n   2. SQLite\n ❯ 3. Type something.\n'],
+    ['a checkbox was ticked', ' Which database should the app use?\n ❯ 1. [✔] Postgres\n   2. [ ] SQLite\n'],
+  ])('reports a choice that left the question on screen (%s)', async (_case, after) => {
+    const screen = after.includes('[') ? after.replace('[✔]', '[ ]') : QUESTION;
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], plainQuestion(screen, () => after));
+    const r = await app.inject({
+      method: 'POST', url: `${P}/keys`, headers: await writeHeaders(app, cookie),
+      payload: { keys: ['1'], dialog: { title: 'Which database should the app use?', detail: '' } },
+    });
+    expect(r.statusCode).toBe(409);
+    expect(r.json()).toEqual({ error: 'dialog_choice_incomplete' });
     expect(sent('agent.send_keys').map((call) => call.params.keys)).toEqual([['1']]);
   });
 

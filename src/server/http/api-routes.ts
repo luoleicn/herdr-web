@@ -29,6 +29,8 @@ export interface ApiDeps {
   config: Config;
   sessions: SessionStore;
   devices: DeviceStore;
+  /** 选择后等画面确认的最长时间（测试可缩短）。 */
+  choiceWaitMs?: number;
 }
 
 type PaneParams = { Params: { paneId: string } };
@@ -45,9 +47,11 @@ const REJECT_WAIT_MS = 10_000;
 // 离开 Codex 的 Hooks 界面后等它重绘：慢终端上可能要超过半秒
 const HOOKS_EXIT_WAIT_MS = 1500;
 const HOOKS_EXIT_POLL_MS = 75;
-// 数字键只移动光标的选择题：等画面显示光标到位再按回车
-const CHOICE_FOCUS_WAIT_MS = 1500;
-const CHOICE_FOCUS_POLL_MS = 100;
+// 选择后读画面确认：光标到位、题目离开画面
+const CHOICE_WAIT_MS = 1500;
+const CHOICE_POLL_MS = 100;
+// 多选题勾选前后只差选项前的勾选框，仍算同一道题
+const CHECKBOX = /^(?:\[.?\]|[☐☑☒◯◉○●])\s+/u;
 const MAX_IMAGE_REQUESTS = 4;
 const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
 
@@ -172,6 +176,14 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
     const sameDialog = (now: ScreenDialog | null, seen: { title?: unknown; detail?: unknown } | undefined) =>
       !!now && now.dialog.title === seen?.title && now.dialog.detail === seen?.detail;
 
+    /** 同一道题：标题、说明和选项都没变（不看光标位置和勾选框）。 */
+    const sameQuestion = (now: ScreenDialog | null, before: ScreenDialog) =>
+      sameDialog(now, before.dialog) && now!.dialog.options.length === before.dialog.options.length &&
+      now!.dialog.options.every((o, i) => {
+        const b = before.dialog.options[i]!;
+        return o.key === b.key && o.label.replace(CHECKBOX, '') === b.label.replace(CHECKBOX, '');
+      });
+
     async function checkDialog(paneId: string, seen: { title?: unknown; detail?: unknown } | undefined) {
       if (seen === undefined) return null;
       const now = readDialog(await readVisible(d.herdr, paneId));
@@ -179,23 +191,31 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       return now;
     }
 
-    /**
-     * 选中一项：多数确认框按数字键就选中；Claude 带预览的单选题按数字键只移动光标，
-     * 要等画面显示光标到了这一项再按回车（两个键一起发，回车可能落在旧光标上）。
-     */
-    async function choose(markTouched: () => void, paneId: string, key: string, seen: { title?: unknown; detail?: unknown }) {
-      await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: [key] });
-      for (let waited = 0; waited <= CHOICE_FOCUS_WAIT_MS; waited += CHOICE_FOCUS_POLL_MS) {
-        const now = readDialog(await readVisible(d.herdr, paneId));
-        // 问题已经答完或换成了别的：不再补回车
-        if (!sameDialog(now, seen)) return;
-        if (now!.focused === key) {
-          await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: ['enter'] });
-          return;
-        }
-        await delay(CHOICE_FOCUS_POLL_MS);
+    /** 反复读画面，直到 test 给出结论；超时返回 undefined。 */
+    async function watchDialog<T>(paneId: string, test: (now: ScreenDialog | null) => T | undefined): Promise<T | undefined> {
+      const waitMs = d.choiceWaitMs ?? CHOICE_WAIT_MS;
+      for (let waited = 0; ; waited += CHOICE_POLL_MS) {
+        const verdict = test(readDialog(await readVisible(d.herdr, paneId)));
+        if (verdict !== undefined || waited >= waitMs) return verdict;
+        await delay(CHOICE_POLL_MS);
       }
-      throw new OperationError('dialog_choice_unconfirmed', 409);
+    }
+
+    /**
+     * 选中一项，并从画面确认题目已经答完。多数确认框按数字键就选中；Claude 带预览的单选题按数字键只移动光标，
+     * 要等画面显示光标到了这一项再按回车（两个键一起发，回车可能落在旧光标上）。
+     * 按完以后题目还在（例如多选题只勾上了一项，或光标进了「自己输入」的文本框），告诉手机没有选完。
+     */
+    async function choose(markTouched: () => void, paneId: string, key: string, before: ScreenDialog) {
+      await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: [key] });
+      if (before.digitOnlyFocuses) {
+        const focus = await watchDialog(paneId, (now) => !sameQuestion(now, before) ? 'left' : now!.focused === key ? 'focused' : undefined);
+        if (focus === 'left') return;
+        if (focus !== 'focused') throw new OperationError('dialog_choice_incomplete', 409);
+        await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: ['enter'] });
+      }
+      const answered = await watchDialog(paneId, (now) => !sameQuestion(now, before) || undefined);
+      if (!answered) throw new OperationError('dialog_choice_incomplete', 409);
     }
 
     app.get('/api/agents', async () => d.agents.list());
@@ -276,8 +296,8 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         const seen = req.body?.dialog;
         const now = await checkDialog(raw.pane_id, seen);
         const [key] = keys;
-        if (now?.digitOnlyFocuses && keys.length === 1 && now.dialog.options.some((o) => o.key === key)) {
-          await choose(markTouched, raw.pane_id, key!, seen!);
+        if (now && keys.length === 1 && now.dialog.options.some((o) => o.key === key)) {
+          await choose(markTouched, raw.pane_id, key!, now);
           return;
         }
         await dispatch(markTouched, 'agent.send_keys', { target: raw.pane_id, keys });
