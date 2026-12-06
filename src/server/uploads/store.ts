@@ -2,7 +2,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, rm, chmod, utimes } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { opaqueIdentity } from '../identity.js';
@@ -22,11 +21,6 @@ export class UploadError extends Error {
   constructor(readonly code: string, readonly status: number) {
     super(code);
   }
-}
-
-/** 默认上传目录：系统临时目录下、按用户区分。 */
-export function defaultUploadRoot(): string {
-  return join(tmpdir(), `herdr-web-${process.getuid?.() ?? 'user'}`, 'uploads');
 }
 
 /**

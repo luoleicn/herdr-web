@@ -8,6 +8,10 @@ export interface AuditEntry {
   workspaceId?: string;
   kind?: string;
   resume?: boolean;
+  /** 上传的字节数；不记录文件名和内容。 */
+  size?: number;
+  /** 带了几个附件。 */
+  attachments?: number;
   outcome?: 'done' | 'skipped' | 'partial' | 'unknown' | 'failed';
 }
 

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { isIPv4 } from 'node:net';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import { LAUNCH_KINDS, type LaunchKind } from '../shared/types.js';
@@ -24,7 +24,7 @@ export interface Config {
     /** dedicated 模式下 nginx 监听 TLS 的地址，如 "443" 或 "127.0.0.1:8443"。 */
     tlsListen: string;
   };
-  paths: { dataDir: string; stateDir: string; claudeProjects: string; codexSessions: string; agyBrain: string; imageRoots: string[] };
+  paths: { dataDir: string; stateDir: string; claudeProjects: string; codexSessions: string; agyBrain: string; imageRoots: string[]; uploadDir: string };
   /** agents：写死可以新建的 agent，写了就不再用登录 shell 检测；null 表示自动检测。 */
   launch: { agents: LaunchKind[] | null };
 }
@@ -94,6 +94,14 @@ function imageRoots(t: Table): string[] {
   return (roots as string[]).map(expandHome);
 }
 
+/** 手机上传文件的目录；默认在系统临时目录下、按用户区分。服务管理器给每个进程单独 /tmp 时可以改到别处。 */
+function uploadDir(t: Table): string {
+  const v = t.upload_dir;
+  if (v === undefined) return join(tmpdir(), `herdr-web-${process.getuid?.() ?? 'user'}`, 'uploads');
+  if (typeof v !== 'string' || !/^(?:\/|~\/).+/.test(v)) throw new Error('config: paths.upload_dir must be an absolute directory');
+  return expandHome(v);
+}
+
 function launchAgents(t: Table): LaunchKind[] | null {
   const v = t.agents;
   if (v === undefined) return null;
@@ -134,6 +142,7 @@ export function loadConfig(path: string = defaultConfigPath()): Config {
       codexSessions: expandHome(str(paths, 'codex_sessions', 'paths.codex_sessions', '~/.codex/sessions')),
       agyBrain: expandHome(str(paths, 'agy_brain', 'paths.agy_brain', '~/.gemini/antigravity-cli/brain')),
       imageRoots: imageRoots(paths),
+      uploadDir: uploadDir(paths),
     },
     launch: { agents: launchAgents(launch) },
   };

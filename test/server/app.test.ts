@@ -7,7 +7,7 @@ import { buildApp } from '../../src/server/http/app.js';
 import { testConfig } from '../helpers/config.js';
 
 const CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
   "connect-src 'self' wss://example.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 function staticDir(): string {
