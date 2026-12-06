@@ -26,7 +26,7 @@ export class AuditLog {
       mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
       const line = JSON.stringify({
         ts: new Date().toISOString(), deviceId: e.deviceId, action: e.action, paneId: e.paneId,
-        workspaceId: e.workspaceId, kind: e.kind, resume: e.resume, outcome: e.outcome,
+        workspaceId: e.workspaceId, kind: e.kind, resume: e.resume, size: e.size, attachments: e.attachments, outcome: e.outcome,
       }) + '\n';
       if ((statSync(this.file, { throwIfNoEntry: false })?.size ?? 0) + Buffer.byteLength(line) > this.maxBytes) {
         renameSync(this.file, `${this.file}.1`);

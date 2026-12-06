@@ -14,6 +14,8 @@ import { testConfig } from '../helpers/config.js';
 import { authDeps, loginCookie, staticDir, ORIGIN } from '../helpers/auth.js';
 import { prompt, reply } from '../helpers/claudeGen.js';
 import { agyLog, agyReply } from '../helpers/agyGen.js';
+import { Readable } from 'node:stream';
+import { UploadStore } from '../../src/server/uploads/store.js';
 
 let app: FastifyInstance | null = null;
 let fake: FakeHerdr | null = null;
@@ -59,13 +61,14 @@ async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unkno
   const herdr = new HerdrClient({ socketPath: fake.socketPath, timeoutMs });
   const auth = authDeps(config);
   const agentsSvc = new AgentService({ herdr, config, seen: new SeenStore(join(config.paths.dataDir, 'seen.json')), procStart: async (pid) => pid * 100 });
+  const uploads = new UploadStore({ root: config.paths.uploadDir });
   app = await buildApp({
     config,
     staticDir: staticDir(),
-    plugins: [apiRoutes({ agents: agentsSvc, herdr, audit: auth.audit, config, sessions: auth.sessions, devices: auth.devices })],
+    plugins: [apiRoutes({ agents: agentsSvc, herdr, audit: auth.audit, config, sessions: auth.sessions, devices: auth.devices, uploads })],
   });
   const cookie = loginCookie(auth);
-  return { app, state, cookie, config };
+  return { app, state, cookie, config, uploads };
 }
 
 const W = (cookie: string) => ({ ...ORIGIN, cookie });
@@ -261,6 +264,44 @@ describe('agent api', () => {
     const record = audit(config.paths.stateDir).at(-1);
     expect(record).toMatchObject({ action: 'prompt', paneId: 'w1:p1', outcome: 'done' });
     expect(record).not.toHaveProperty('detail');
+  });
+
+  it('appends one attachment line per upload, in the phone language', async () => {
+    const { app, cookie, config, uploads } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const save = (name: string) => uploads.save(Readable.from([Buffer.from('log line\n')]), { name, kind: 'file', size: 9, deviceId: 'cred-我的手机' });
+    const [a, b] = [await save('build.log'), await save('test.log')];
+    const path = async (id: string) => (await uploads.resolve(id, 'cred-我的手机'))!.path;
+    const headers = await writeHeaders(app, cookie);
+    const r = await app.inject({ method: 'POST', url: `${P}/prompt`, headers, payload: { text: '看一下这两个日志', attachments: [a.id, b.id], lang: 'zh' } });
+    expect(r.json()).toEqual({ ok: true });
+    expect(sent('agent.prompt')[0]!.params).toEqual({ target: 'w1:p1', text: `看一下这两个日志\n\n附件：${await path(a.id)}\n附件：${await path(b.id)}` });
+    expect(audit(config.paths.stateDir).at(-1)).toMatchObject({ action: 'prompt', outcome: 'done', attachments: 2 });
+
+    const only = await app.inject({ method: 'POST', url: `${P}/prompt`, headers, payload: { text: '', attachments: [a.id], lang: 'en' } });
+    expect(only.json()).toEqual({ ok: true });
+    expect(sent('agent.prompt')[1]!.params).toEqual({ target: 'w1:p1', text: `Attachment: ${await path(a.id)}` });
+  });
+
+  it('refuses attachments that are unknown, belong to another phone, too many, or sent with a command', async () => {
+    const { app, cookie, uploads } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const save = (deviceId: string) => uploads.save(Readable.from([Buffer.from('x')]), { name: 'a.txt', kind: 'file', size: 1, deviceId });
+    const mine = await save('cred-我的手机');
+    const theirs = await save('cred-别人的手机');
+    const headers = await writeHeaders(app, cookie);
+    const post = (payload: object) => app.inject({ method: 'POST', url: `${P}/prompt`, headers, payload });
+    const cases: Array<[object, number, string]> = [
+      [{ text: '看', attachments: [theirs.id] }, 410, 'attachment_expired'],
+      [{ text: '看', attachments: [`${'0'.repeat(24)}.${'0'.repeat(32)}`] }, 410, 'attachment_expired'],
+      [{ text: '看', attachments: [mine.id, mine.id, mine.id, mine.id, mine.id] }, 400, 'bad_request'],
+      [{ text: '看', attachments: 'nope' }, 400, 'bad_request'],
+      [{ text: '/model', attachments: [mine.id] }, 400, 'bad_request'],
+      [{ text: '', attachments: [] }, 400, 'bad_request'],
+    ];
+    for (const [payload, status, error] of cases) {
+      const r = await post(payload);
+      expect([r.statusCode, r.json().error]).toEqual([status, error]);
+    }
+    expect(sent('agent.prompt')).toHaveLength(0);
   });
 
   it('reaches the Codex model picker from Hooks without submitting Enter in either Hooks view', async () => {

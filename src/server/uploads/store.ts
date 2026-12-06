@@ -29,7 +29,7 @@ export class UploadError extends Error {
  */
 export function cleanName(name: string, kind: UploadKind): string {
   let n = name.normalize('NFC')
-    .replace(/[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩﻿]/g, '')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
     .replace(/[\\/]/g, '_')
     .trim()
     .replace(/^\.+/, '');
