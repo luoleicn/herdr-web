@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { agentTargetError, api, apiFetch, ApiError, AuthError, OfflineError, POST_RETRY_DELAY_MS } from '../../src/web/api.js';
+import { agentTargetError, api, apiFetch, ApiError, AuthError, OfflineError, POST_RETRY_DELAY_MS, launchErrorText } from '../../src/web/api.js';
 
 function respond(status: number, body: string, contentType = 'application/json') {
   return vi.fn(async () => new Response(body, { status, headers: { 'content-type': contentType } }));
@@ -117,5 +117,55 @@ describe('api client', () => {
     expect(opIds[0]).toBeTruthy();
     expect(opIds[1]).toBe(opIds[0]);
     expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(POST_RETRY_DELAY_MS - 30);
+  });
+
+  it('sends launch writes with an operation id, a long timeout and one retry with the same id', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const f = vi.fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue(new Response('{"paneId":"w1:p9","state":"ready","firstMessage":"none"}', { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', f);
+    expect(await api.startAgent('w1', { kind: 'codex', cwd: '/repo/p' })).toEqual({ paneId: 'w1:p9', state: 'ready', firstMessage: 'none' });
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(f.mock.calls[0]![0]).toBe('/herdr/api/launch/workspaces/w1/agents');
+    const [h1, h2] = f.mock.calls.map((c) => new Headers((c[1] as RequestInit).headers).get('x-herdr-operation'));
+    expect(h1).toMatch(/^[a-f0-9-]{36}$/);
+    expect(h2).toBe(h1);
+    expect(JSON.parse((f.mock.calls[0]![1] as RequestInit).body as string)).toEqual({ kind: 'codex', cwd: '/repo/p' });
+    expect(timeout).toHaveBeenCalledWith(70_000);
+    timeout.mockRestore();
+  });
+
+  it('builds launch read paths', async () => {
+    const f = respond(200, '{}');
+    vi.stubGlobal('fetch', f);
+    await api.dirs('/repo/p q');
+    await api.dirs();
+    await api.sessions('w1', '导出');
+    await api.workspaceLaunch('w1');
+    await api.sessionDetail('a'.repeat(64));
+    expect(f.mock.calls.map((c) => c[0])).toEqual([
+      '/herdr/api/launch/dirs?path=%2Frepo%2Fp%20q',
+      '/herdr/api/launch/dirs',
+      '/herdr/api/launch/workspaces/w1/sessions?q=%E5%AF%BC%E5%87%BA',
+      '/herdr/api/launch/workspaces/w1',
+      `/herdr/api/launch/sessions/${'a'.repeat(64)}`,
+    ]);
+  });
+
+  it('keeps the error detail from the gateway', async () => {
+    vi.stubGlobal('fetch', respond(502, '{"error":"launch_failed","detail":"timeout"}'));
+    await expect(api.createWorkspace('/repo/p', 'p')).rejects.toMatchObject({ status: 502, code: 'launch_failed', detail: 'timeout' });
+  });
+
+  it('explains launch errors in Chinese', () => {
+    expect(launchErrorText(new ApiError(409, 'session_dir_missing'))).toBe('这个会话的目录已经不存在，无法恢复');
+    expect(launchErrorText(new ApiError(504, 'launch_outcome_unknown'))).toBe('启动结果未确认，请回首页看看是否已经建好');
+    expect(launchErrorText(new ApiError(504, 'agent_outcome_unknown'))).toBe('启动结果未确认，请回首页看看是否已经建好');
+    expect(launchErrorText(new ApiError(502, 'launch_failed', 'timeout'))).toBe('启动失败：agent 没有在规定时间内就绪');
+    expect(launchErrorText(new ApiError(502, 'launch_failed', 'exited'))).toBe('启动失败：agent 启动后马上退出了');
+    expect(launchErrorText(new ApiError(502, 'launch_failed'))).toBe('启动失败');
+    expect(launchErrorText(new OfflineError('network'))).toBe('电脑离线，请稍后再试');
+    expect(launchErrorText(new Error('x'))).toBe('出错了，请重试');
   });
 });

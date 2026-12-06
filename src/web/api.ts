@@ -3,7 +3,14 @@ import type {
   AgentPage,
   ChatCursor,
   ClientKey,
+  CreatedWorkspace,
+  DirListing,
+  LaunchKind,
+  LaunchOptions,
   ScreenSnapshot,
+  SessionList,
+  StartResponse,
+  WorkspaceLaunchInfo,
 } from '../shared/types';
 
 const BASE = '/herdr/api';
@@ -30,6 +37,7 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    readonly detail?: string,
   ) {
     super(`${status} ${code}`);
     this.name = 'ApiError';
@@ -65,9 +73,9 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   }
   // 网关自己的错误都是 JSON；拿到 HTML（nginx 的离线页/错误页）才说明连不上电脑
   if (!(res.headers.get('content-type') ?? '').includes('application/json')) throw new OfflineError(`http ${res.status}`);
-  let body: { error?: string } | null;
+  let body: { error?: string; detail?: string } | null;
   try {
-    body = (await res.json()) as { error?: string } | null;
+    body = (await res.json()) as { error?: string; detail?: string } | null;
   } catch {
     throw new OfflineError('bad json');
   }
@@ -75,7 +83,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     if (typeof window !== 'undefined') window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     throw new AuthError();
   }
-  if (!res.ok) throw new ApiError(res.status, body?.error ?? 'unknown');
+  if (!res.ok) throw new ApiError(res.status, body?.error ?? 'unknown', typeof body?.detail === 'string' ? body.detail : undefined);
   return body as T;
 }
 
@@ -94,7 +102,52 @@ const post = async <T>(path: string, body: unknown = {}, agentId?: string): Prom
   }
 };
 
+/** 新建类写操作：总是带操作 ID；启动 agent 可能要几十秒，超时放宽到 70 秒；断网时用同一个 ID 重试一次。 */
+const launchPost = async <T>(path: string, body: unknown): Promise<T> => {
+  const request = { method: 'POST', body: JSON.stringify(body), headers: { 'x-herdr-operation': crypto.randomUUID() } };
+  const send = () => apiFetch<T>(path, { ...request, signal: AbortSignal.timeout(70_000) });
+  try {
+    return await send();
+  } catch (err) {
+    if (!(err instanceof OfflineError)) throw err;
+    return send();
+  }
+};
+
+const LAUNCH_ERRORS: Record<string, string> = {
+  workspace_not_found: '这个工作区已经关闭',
+  agent_unavailable: '电脑上没有检测到这个 agent',
+  session_not_found: '找不到这个会话，可能已被删除',
+  session_dir_missing: '这个会话的目录已经不存在，无法恢复',
+  dir_not_found: '目录不存在',
+  not_a_directory: '这不是一个目录',
+  bad_path: '目录路径不正确',
+  launch_outcome_unknown: '启动结果未确认，请回首页看看是否已经建好',
+  agent_outcome_unknown: '启动结果未确认，请回首页看看是否已经建好',
+  operation_busy: '这个工作区正在新建，请稍候',
+  operation_capacity: '操作过于频繁，请稍候再试',
+  herdr_unavailable: 'herdr 没有响应，请稍后再试',
+  bad_request: '填写的内容有误',
+};
+
+const LAUNCH_DETAILS: Record<string, string> = {
+  timeout: 'agent 没有在规定时间内就绪',
+  exited: 'agent 启动后马上退出了',
+  not_ready: 'agent 没有准备好接收输入',
+};
+
+/** 新建工作区和 agent 时的错误说明。 */
+export function launchErrorText(e: unknown): string {
+  if (e instanceof OfflineError) return '电脑离线，请稍后再试';
+  if (e instanceof ApiError) {
+    if (e.code === 'launch_failed') return e.detail ? `启动失败：${LAUNCH_DETAILS[e.detail] ?? e.detail}` : '启动失败';
+    if (LAUNCH_ERRORS[e.code]) return LAUNCH_ERRORS[e.code]!;
+  }
+  return '出错了，请重试';
+}
+
 const pane = (id: string) => `/agents/${encodeURIComponent(id)}`;
+const launch = '/launch';
 
 export interface Me {
   authenticated: boolean;
@@ -122,4 +175,13 @@ export const api = {
   loginOptions: () => post<{ challengeId: string; options: unknown }>('/auth/login/options'),
   loginVerify: (challengeId: string, response: unknown) => post<Ok>('/auth/login/verify', { challengeId, response }),
   logout: () => post<Ok>('/auth/logout'),
+  launchOptions: () => apiFetch<LaunchOptions>(`${launch}/options`),
+  dirs: (path?: string) => apiFetch<DirListing>(`${launch}/dirs${path === undefined ? '' : `?path=${encodeURIComponent(path)}`}`),
+  workspaceLaunch: (workspaceId: string) => apiFetch<WorkspaceLaunchInfo>(`${launch}/workspaces/${encodeURIComponent(workspaceId)}`),
+  sessions: (workspaceId: string, q?: string) =>
+    apiFetch<SessionList>(`${launch}/workspaces/${encodeURIComponent(workspaceId)}/sessions${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  sessionDetail: (token: string) => apiFetch<{ lastMessage: string }>(`${launch}/sessions/${encodeURIComponent(token)}`),
+  createWorkspace: (cwd: string, label: string) => launchPost<CreatedWorkspace>(`${launch}/workspaces`, { cwd, label }),
+  startAgent: (workspaceId: string, body: { kind: LaunchKind; cwd?: string; session?: string; firstMessage?: string; rootPaneId?: string }) =>
+    launchPost<StartResponse>(`${launch}/workspaces/${encodeURIComponent(workspaceId)}/agents`, body),
 };
