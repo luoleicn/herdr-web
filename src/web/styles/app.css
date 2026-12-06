@@ -189,7 +189,6 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .msgs .div.newer { position: sticky; bottom: 8px; align-self: center; background: var(--accent); color: var(--accent-fg); border-radius: 14px; padding: 6px 12px; }
 
 /* 新建工作区 / agent */
-.lh-action.plus { background: var(--accent); color: var(--accent-fg); box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 35%, transparent); }
 .ws-count { display: flex; align-items: center; gap: 10px; }
 .ws-add { color: var(--accent); font-size: 17px; font-weight: 600; line-height: 1; width: 24px; height: 24px; display: grid; place-items: center; }
 .page.launch { padding-bottom: calc(env(safe-area-inset-bottom) + 170px); }
