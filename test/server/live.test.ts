@@ -174,7 +174,7 @@ describe('live hub', () => {
     expect(of(msgs, 'screen')[0]!.snapshot).toMatchObject({ paneId: 'w1:p1', text: 'screen', revision: 1, dialog: null });
   });
 
-  it('streams visible command menus alongside ordinary terminal watches', async () => {
+  it('streams menu changes with the same Herdr revision alongside ordinary terminal watches', async () => {
     const { cookie, state } = await setup([agent({ pane_id: 'w1:p1' })]);
     state.visible = 'Select Model\n› Model A\n  Model B';
     const terminal = await connect(cookie);
@@ -185,10 +185,16 @@ describe('live hub', () => {
     expect(of(terminal.msgs, 'screen')[0]!.snapshot.text).toBe('screen');
     expect(of(command.msgs, 'screen')[0]!.snapshot).toMatchObject({ text: state.visible, viewport: true });
 
-    state.visible = 'Select Model\n  Model A\n› Model B';
-    state.revision++;
+    state.visible = 'Select Reasoning Level for Model A\n› 1. Medium';
     await until(() => of(command.msgs, 'screen').length === 2);
-    expect(of(command.msgs, 'screen')[1]!.snapshot.text).toBe(state.visible);
+    expect(of(command.msgs, 'screen')[1]!.snapshot).toMatchObject({ text: state.visible, revision: state.revision });
+
+    state.visible = '› Ask Codex to do anything';
+    await until(() => of(command.msgs, 'screen').length === 3);
+    expect(of(command.msgs, 'screen')[2]!.snapshot).toMatchObject({ text: state.visible, revision: state.revision });
+    await sleep(100);
+    expect(of(command.msgs, 'screen')).toHaveLength(3);
+    expect(of(terminal.msgs, 'screen')).toHaveLength(1);
   });
 
   it('blocked pushes dialog', async () => {

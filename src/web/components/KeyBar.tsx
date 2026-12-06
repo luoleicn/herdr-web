@@ -22,12 +22,12 @@ const MENU_KEYS: Array<[ClientKey, string]> = [
   ['CtrlC', 'Ctrl-C'],
 ];
 
-export function KeyBar(props: { menu?: boolean; escapeOnly?: boolean; onKey(k: ClientKey): void }) {
+export function KeyBar(props: { menu?: boolean; escapeOnly?: boolean; disabled?: boolean; onKey(k: ClientKey): void }) {
   const keys = props.escapeOnly ? KEYS.slice(0, 1) : props.menu ? MENU_KEYS : KEYS;
   return (
     <div class="keys">
       {keys.map(([k, label]) => (
-        <button key={k} class="key" onClick={() => props.onKey(k)}>
+        <button key={k} type="button" class="key" disabled={props.disabled} onClick={() => props.onKey(k)}>
           {label}
         </button>
       ))}
