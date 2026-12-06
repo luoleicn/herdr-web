@@ -33,6 +33,10 @@ export async function startFakeHerdr(handlers: Record<string, Handler>, socketPa
   const server: Server = createServer((sock) => {
     sockets.add(sock);
     sock.on('close', () => sockets.delete(sock));
+    // Timeout tests may release a delayed response after the client has closed its socket.
+    sock.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EPIPE' && error.code !== 'ECONNRESET') throw error;
+    });
     sock.setEncoding('utf8');
     let buf = '';
     sock.on('data', async (chunk: string) => {

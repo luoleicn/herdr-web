@@ -15,6 +15,7 @@ import { opaqueIdentity } from '../identity.js';
 export const SUPPORTED_PROTOCOLS = [22];
 const PROTOCOL_RECHECK_MS = 60_000;
 const REF_TTL_MS = 30_000;
+const AGY_LOG_PENDING_MS = 1500;
 const PREVIEW_MAX = 120;
 const READY_CACHE_MS = 10_000;
 const SUMMARY_CONCURRENCY = 4;
@@ -241,8 +242,9 @@ export class AgentService {
     const key = JSON.stringify([a.terminal_id, a.agent, a.agent_session?.kind, a.agent_session?.value, a.cwd, peers, nativeTitle]);
     const ownerKey = owner && JSON.stringify(owner);
     const cached = this.refs.get(a.pane_id);
+    const ttl = cached?.ref.format === null && cached.ref.reason === REASONS.agyMissing ? AGY_LOG_PENDING_MS : REF_TTL_MS;
     if (cached && cached.key === key && (ownerKey === undefined || cached.ownerKey === ownerKey) &&
-      (cached.ref.format === 'claude' || this.now() - cached.at < REF_TTL_MS)) {
+      (cached.ref.format === 'claude' || this.now() - cached.at < ttl)) {
       return cached.ref;
     }
     const ref = await locateTranscript(a, {

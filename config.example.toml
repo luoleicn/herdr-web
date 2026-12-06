@@ -30,4 +30,5 @@ data_dir = "~/.config/herdr-web"
 state_dir = "~/.local/state/herdr-web"
 claude_projects = "~/.claude/projects"
 codex_sessions = "~/.codex/sessions"
+agy_brain = "~/.gemini/antigravity-cli/brain"
 
