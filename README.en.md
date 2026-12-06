@@ -241,7 +241,7 @@ If you upgrade an existing VPS deployment, run `server-setup --print` on the wor
 - **Devices.** `devices` lists paired devices. `revoke <NAME>` removes a device and immediately invalidates its sessions.
 - **Audit log.** `~/.local/state/herdr-web/audit.log` records the action, target, and outcome. It rotates at 1 MiB and retains one previous file.
 - **Health checks.** `/herdr/healthz` checks gateway liveness. `/herdr/readyz` checks whether the workstation can reach a compatible Herdr instance and returns HTTP 503 when unavailable. The gateway caches recent checks for 10 seconds.
-- **Service status.** `node dist/server/cli.js status`.
+- **Error log.** For unexpected failures, the gateway writes one line to `journalctl --user -u herdr-web`. The line names the place, error type, and error code, never the message. The gateway writes each kind of failure at most once a minute.
 
 ## Configuration reference
 

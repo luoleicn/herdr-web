@@ -241,6 +241,7 @@ node dist/server/cli.js enroll
 - **审计日志**：`~/.local/state/herdr-web/audit.log` 记录操作类型、目标和结果，按 1 MiB 轮换，保留当前文件和一份历史文件。
 - **健康检查**：`/herdr/healthz` 检查网关进程能否响应。`/herdr/readyz` 检查工作站的 Herdr 连接和协议兼容性，不可用时返回 HTTP 503。网关复用近期探测结果，缓存 10 秒。
 - **服务状态**：`node dist/server/cli.js status`。
+- **错误日志**：意外出错时网关在 `journalctl --user -u herdr-web` 里留一行，只有出错的位置、错误类型和错误码，不含消息内容；同一种错误一分钟只记一行。
 
 ## 配置参考
 

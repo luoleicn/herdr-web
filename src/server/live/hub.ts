@@ -16,6 +16,7 @@ import { FORMATS, readSince } from '../transcripts/paging.js';
 import { transcriptState } from '../transcripts/file.js';
 import { isIdentity } from '../identity.js';
 import { cookieFromHeader, deviceForToken } from '../http/guard.js';
+import { errorLog, type ErrorLog } from '../errlog.js';
 
 export interface LiveDeps {
   agents: AgentService;
@@ -24,6 +25,7 @@ export interface LiveDeps {
   sessions: SessionStore;
   devices: DeviceStore;
   intervals?: { agentsMs: number; watchMs: number; heartbeatMs?: number };
+  errorLog?: ErrorLog;
 }
 
 interface Client {
@@ -248,8 +250,9 @@ export class LiveHub {
         this.lastJson = json;
         for (const c of this.clients) this.send(c, { type: 'agents', snapshot });
       }
-    } catch {
-      // 忽略，下一轮再试
+    } catch (err) {
+      // 下一轮再试；herdr 不可用不会走到这里（list 自己会报 unavailable），到这里的是意外
+      (this.d.errorLog ?? errorLog).report('live agents', err);
     } finally {
       this.agentsBusy = false;
     }
@@ -313,8 +316,9 @@ export class LiveHub {
         watch.end = delta.end;
         if (delta.items.length > 0) this.send(client, { type: 'chat_upsert', paneId: watch.paneId, items: delta.items, end: delta.end });
       }
-    } catch {
-      // 读取期间文件变化或 herdr 暂时不可用时，下次轮询重试。
+    } catch (err) {
+      // 读取期间文件变化或 herdr 暂时不可用时，下次轮询重试
+      (this.d.errorLog ?? errorLog).report('live chat', err);
     } finally {
       watch.chatBusy = false;
     }

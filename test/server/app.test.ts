@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/server/http/app.js';
+import { createErrorLog } from '../../src/server/errlog.js';
 import { testConfig } from '../helpers/config.js';
 
 const CSP =
@@ -84,6 +85,21 @@ describe('gateway app', () => {
     app = await buildApp({ config: testConfig(), staticDir: staticDir() });
     const r = await app.inject({ url: '/other', headers: { host: 'example.com' } });
     expect(r.statusCode).toBe(404);
+  });
+
+  it('answers an unexpected failure without its message and logs where it happened', async () => {
+    const lines: string[] = [];
+    app = await buildApp({
+      config: testConfig(), staticDir: staticDir(), errorLog: createErrorLog({ write: (l) => lines.push(l) }),
+      plugins: [async (a) => {
+        a.get('/api/broken', async () => { throw Object.assign(new Error('/home/someone/private'), { code: 'EACCES' }); });
+      }],
+    });
+    const r = await app.inject({ url: '/herdr/api/broken', headers: { host: 'example.com' } });
+    expect(r.statusCode).toBe(500);
+    expect(r.json()).toEqual({ error: 'internal' });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^herdr-web: GET \/herdr\/api\/broken failed: Error EACCES/);
   });
 
   it('has no echo route', async () => {
