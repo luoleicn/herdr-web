@@ -14,5 +14,6 @@ export function testConfig(edit: (toml: string) => string = (t) => t): Config {
   c.paths.dataDir = join(dir, 'data');
   c.paths.stateDir = join(dir, 'state');
   c.paths.agyBrain = join(dir, 'agy-brain');
+  c.paths.uploadDir = join(dir, 'uploads');
   return c;
 }

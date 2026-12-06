@@ -15,7 +15,7 @@ export function contentSecurityPolicy(config: Config): string {
     "default-src 'self'",
     "script-src 'self'",
     "style-src 'self'",
-    "img-src 'self' data:",
+    "img-src 'self' data: blob:",
     `connect-src 'self' ${live.origin}`,
     "frame-ancestors 'none'",
     "base-uri 'none'",

@@ -20,6 +20,8 @@ import { launchRoutes } from './http/launch-routes.js';
 import { AgentDetector } from './launch/agents.js';
 import { Launcher } from './launch/launcher.js';
 import { SessionCatalog } from './launch/sessions.js';
+import { uploadRoutes } from './http/upload-routes.js';
+import { UploadStore } from './uploads/store.js';
 
 const root = resolve(import.meta.dirname, '../..');
 
@@ -45,6 +47,7 @@ export function buildDeps(config: Config) {
     loginLimiter: new TokenBucket({ capacity: 60, refillPerMs: 60 / 60_000 }),
     audit: new AuditLog(join(config.paths.stateDir, 'audit.log')),
     verifier: simpleWebAuthnVerifier(),
+    uploads: new UploadStore({ root: config.paths.uploadDir }),
     launch: {
       detector: new AgentDetector({ override: config.launch.agents }),
       catalog: new SessionCatalog({ config }),
@@ -57,10 +60,12 @@ export async function startServer(config: Config): Promise<FastifyInstance> {
   const deps = buildDeps(config);
   const app = await buildApp({
     config, staticDir: resolveStaticDir(), readiness: () => deps.agents.readiness(),
-    plugins: [authRoutes(deps), apiRoutes(deps), launchRoutes(deps), liveRoutes(deps)],
+    plugins: [authRoutes(deps), apiRoutes(deps), uploadRoutes(deps), launchRoutes(deps), liveRoutes(deps)],
   });
   await app.listen({ host: config.gateway.host, port: config.gateway.port });
   // 后台检测本机装了哪些 agent，第一次打开新建页时不用等登录 shell
   deps.launch.detector.warm();
+  // 清掉过期的上传（也包括上次运行留下的）；失败不影响启动
+  void deps.uploads.cleanup().catch(() => {});
   return app;
 }
