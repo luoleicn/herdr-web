@@ -371,6 +371,33 @@ describe('agent api', () => {
     }
   });
 
+  it('keeps the Codex write target when its thread is renamed', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const pane = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: 'First task | p' });
+    const { app, cookie, config } = await setup([pane]);
+    const home = mkdtempSync(join(tmpdir(), 'hw-rename-'));
+    const root = config.paths.codexSessions = join(home, 'sessions');
+    mkdirSync(root);
+    const db = new DatabaseSync(join(home, 'state_5.sqlite'));
+    try {
+      db.exec('CREATE TABLE threads (id, cwd, name, rollout_path, archived, thread_source, recency_at_ms);' +
+        'CREATE INDEX idx_threads_archived_cwd_recency_at_ms ON threads(archived, cwd, recency_at_ms DESC, id DESC)');
+      const file = join(root, 'rollout-one.jsonl');
+      writeFileSync(file, [{ type: 'session_meta', payload: { id: 'one', cwd: '/repo/p', thread_source: 'user' } },
+        { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ text: '合成回复' }] } }]
+        .map((r) => JSON.stringify(r)).join('\n') + '\n');
+      db.prepare("INSERT INTO threads VALUES ('one', '/repo/p', 'First task', ?, 0, 'user', 1)").run(file);
+      const headers = await writeHeaders(app, cookie);
+      db.prepare("UPDATE threads SET name = 'Renamed task' WHERE id = 'one'").run();
+      pane.terminal_title_stripped = 'Renamed task | p';
+      const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '继续' }, headers });
+      expect(r.json()).toEqual({ ok: true });
+      expect(sent('agent.prompt')).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+
   it('reads Claude path references only inside the configured projects directory', async () => {
     const { app, cookie, config, state } = await setup([agent({ pane_id: 'w1:p1' })]);
     const valid = join(config.paths.claudeProjects, '-repo-p', 'sess-1.jsonl');
