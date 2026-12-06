@@ -54,7 +54,7 @@
 
 ### 前提条件
 
-- 工作站上已在运行 herdr（协议 22），并安装了 Node ≥ 22、OpenSSH 客户端和 systemd 用户服务。
+- 工作站上已在运行 herdr（协议 22），并安装了 Node ≥ 22.13（读取 Codex 状态要用内置的 SQLite）、OpenSSH 客户端和 systemd 用户服务。
 - 使用公网服务器时，服务器已安装 Bash、nginx、OpenSSH 服务和 curl，你能以管理员身份 SSH 登录。独立站点还需要 acme.sh 或 certbot，以及正在运行的 cron。
 
 ### 选择部署方式

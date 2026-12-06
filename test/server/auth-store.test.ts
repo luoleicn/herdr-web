@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionStore, SESSION_TTL_MS } from '../../src/server/auth/sessions.js';
@@ -75,6 +75,27 @@ describe('auth stores', () => {
     expect(d.remove('我的手机')?.id).toBe('cred-1');
     expect(d.list()).toEqual([]);
     expect(d.remove('nope')).toBeNull();
+  });
+
+  it('a damaged device file is reported and never overwritten', () => {
+    const file = join(dir(), 'devices.json');
+    const d = new DeviceStore(file);
+    d.add({ id: 'cred-1', name: '我的手机', publicKey: 'pk', counter: 0, createdAt: T0 });
+    for (const damaged of ['[{"id":"cred-1"', '{}']) {
+      writeFileSync(file, damaged);
+      expect(() => d.get('cred-1')).toThrow(/devices\.json/);
+      expect(() => d.add({ id: 'cred-2', name: '平板', publicKey: 'pk', counter: 0, createdAt: T0 })).toThrow(/devices\.json/);
+      expect(readFileSync(file, 'utf8')).toBe(damaged);
+    }
+  });
+
+  it('a damaged session file only signs everyone out', () => {
+    const file = join(dir(), 'sessions.json');
+    const s = new SessionStore(file);
+    s.create('cred-1', T0);
+    writeFileSync(file, 'not json');
+    const token = s.create('cred-1', T0);
+    expect(s.verify(token, T0)).toEqual({ deviceId: 'cred-1' });
   });
 
   it('perms', () => {

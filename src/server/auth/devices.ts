@@ -9,12 +9,17 @@ export interface Device {
   createdAt: number;
 }
 
+function isDeviceList(v: unknown): v is Device[] {
+  return Array.isArray(v) && v.every((d) => typeof d === 'object' && d !== null && typeof d.id === 'string' && typeof d.publicKey === 'string');
+}
+
 /** 带 stat(ino/mtime) 校验的内存缓存：CLI（如 revoke）原子替换文件后仍能被运行中的网关立即看到。 */
 export class DeviceStore {
   private readonly store: CachedJson<Device[]>;
 
   constructor(file: string) {
-    this.store = new CachedJson<Device[]>(file, []);
+    // 设备丢了只能重新绑定：文件损坏时报错，不当成空列表（否则下次绑定会把旧设备覆盖掉）
+    this.store = new CachedJson<Device[]>(file, [], isDeviceList);
   }
 
   private get devices(): readonly Device[] {

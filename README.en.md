@@ -54,7 +54,7 @@ Before you deploy, check these security assumptions:
 
 ### Prerequisites
 
-- The workstation runs herdr (protocol 22) and has Node.js 22 or later, an OpenSSH client, and systemd user services.
+- The workstation runs herdr (protocol 22) and has Node.js 22.13 or later (Codex lookups use its built-in SQLite), an OpenSSH client, and systemd user services.
 - With a public server, the server has Bash, nginx, an OpenSSH server, and curl, and you need administrative SSH access. A dedicated site also requires acme.sh or certbot, plus a running cron service.
 
 ### Choose a deployment

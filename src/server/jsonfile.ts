@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
 interface FileStamp {
@@ -21,6 +21,8 @@ function sameStamp(a: FileStamp | null, b: FileStamp | null): boolean {
   return a.dev === b.dev && a.ino === b.ino && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.size === b.size;
 }
 
+const DAMAGED = Symbol('damaged');
+
 export function readJson<T>(file: string, fallback: T): T {
   if (!existsSync(file)) return fallback;
   try {
@@ -40,6 +42,14 @@ export function writeJsonAtomic(file: string, data: unknown): void {
   renameSync(tmp, file);
 }
 
+/** 文件存在但内容读不懂：拒绝读写，绝不拿空值覆盖它。 */
+export class DamagedFileError extends Error {
+  constructor(file: string) {
+    super(`${basename(file)} 内容损坏，没有做任何改动；请从备份恢复，或删掉它后重新绑定设备`);
+    this.name = 'DamagedFileError';
+  }
+}
+
 /**
  * 带文件元数据校验的内存 JSON 缓存：
  * CLI 原子替换（ino 改变）或修改文件时立即重读；未改动时仅做 statSync，省去重复读盘与 JSON 解析。
@@ -48,7 +58,11 @@ export class CachedJson<T> {
   private stamp: FileStamp | null = null;
   private cached: T;
 
-  constructor(private readonly file: string, private readonly fallback: T) {
+  /**
+   * valid 给出时为严格模式：内容损坏或形状不对就抛 DamagedFileError（用于丢了就找不回的数据，如已绑定的设备）；
+   * 否则当作空值（用于可以重建的数据，如登录会话）。
+   */
+  constructor(private readonly file: string, private readonly fallback: T, private readonly valid?: (v: unknown) => v is T) {
     this.cached = fallback;
   }
 
@@ -60,15 +74,21 @@ export class CachedJson<T> {
       return this.fallback;
     }
     if (this.stamp && sameStamp(this.stamp, current)) return this.cached;
+    let parsed: unknown;
     try {
-      this.cached = JSON.parse(readFileSync(this.file, 'utf8')) as T;
-      this.stamp = current;
-      return this.cached;
+      parsed = JSON.parse(readFileSync(this.file, 'utf8'));
     } catch {
+      parsed = DAMAGED;
+    }
+    if (parsed === DAMAGED || (this.valid && !this.valid(parsed))) {
       this.stamp = null;
       this.cached = this.fallback;
+      if (this.valid) throw new DamagedFileError(this.file);
       return this.fallback;
     }
+    this.cached = parsed as T;
+    this.stamp = current;
+    return this.cached;
   }
 
   write(data: T): void {

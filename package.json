@@ -9,7 +9,7 @@
     "herdr-web": "dist/server/cli.js"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "scripts": {
     "test": "vitest run",
