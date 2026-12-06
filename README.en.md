@@ -2,22 +2,34 @@
 
 [简体中文](README.md) · **English**
 
-An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on coding agents such as Claude Code and Codex and talk to them from your phone's browser while you're away from your workstation.
+An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on coding agents such as Claude Code, Codex, and Antigravity CLI and talk to them from your phone's browser while you're away from your workstation.
 
 > **Status** — v1 development is complete and testing on physical devices is in progress. See the [design document](docs/superpowers/specs/2026-12-05-herdr-web-design.md) and [implementation plan](docs/superpowers/plans/2026-12-05-herdr-web.md), both in Chinese.
 
 ![Mobile UI mockup](docs/superpowers/specs/assets/2026-12-05-herdr-web-ui-mockup.png)
 
-## How it works
+## Contents
 
-- **Chat view with a terminal fallback.** Agent transcripts appear as chat bubbles. Agent confirmation prompts appear as large buttons you can tap on your phone.
-- **Local gateway and passkey sign-in.**
-  - herdr and the gateway run on your workstation and listen locally.
-  - The workstation opens a reverse SSH tunnel to your public server. The tunnel port binds to the server's loopback interface.
-  - Sign in with a passkey, such as Face ID or a fingerprint.
-  - The gateway allows a limited set of actions. You can read agent status and conversations, send messages, respond to confirmation prompts, and interrupt an agent.
-- **Lightweight public server.** The public server reuses nginx and SSH. The application, conversation history, and application state stay on the workstation.
-- **Live updates on demand.** The connection closes when the page goes into the background. Live updates transmit changes while the page is active.
+- [Features](#features)
+- [How it works and security](#how-it-works-and-security)
+- [Deployment](#deployment)
+- [Set up agents on the workstation](#set-up-agents-on-the-workstation)
+- [Use it on your phone](#use-it-on-your-phone)
+- [Maintenance](#maintenance)
+- [Configuration reference](#configuration-reference)
+- [Development](#development)
+- [License and trademarks](#license-and-trademarks)
+
+## Features
+
+- **Chat view with a terminal fallback.** Agent transcripts appear as chat bubbles. When a conversation can't be confirmed, the phone shows the terminal, where you can still type.
+- **Confirmation prompts.** Agent prompts appear as large buttons you can tap.
+- **Messages and interrupts.** Continue a conversation or interrupt a running agent.
+- **New workspaces and agents.** Start a new task, or continue a recent Claude or Codex session.
+- **Images.** View screenshots and generated images from agent replies and tool results.
+- **Chinese or English interface, with themes.**
+
+## How it works and security
 
 ```text
 Phone browser ─HTTPS─▶ public server: nginx /herdr/ ─▶ 127.0.0.1:<REMOTE_PORT>
@@ -25,14 +37,38 @@ Phone browser ─HTTPS─▶ public server: nginx /herdr/ ─▶ 127.0.0.1:<REMO
                             Workstation: herdr-web gateway ─▶ herdr socket
 ```
 
-## Installation and deployment
+- **Runs on your workstation.** herdr and the gateway listen locally. The workstation opens a reverse SSH tunnel to your public server, and the tunnel port binds to the server's loopback interface.
+- **Passkey sign-in.** Sign in with Face ID or a fingerprint.
+- **Limited actions.** The gateway allows reading agent status and conversations, sending messages, responding to confirmation prompts, and interrupting an agent.
+- **Lightweight public server.** The server reuses nginx and SSH. The application, conversation history, and application state stay on the workstation.
+- **Live updates on demand.** The connection closes when the page goes into the background, and only changes are transmitted.
 
-The steps below use a public VPS and nginx. For a provider-assigned hostname or a direct workstation tunnel, see [Deploy without your own HTTPS hostname](#deploy-without-your-own-https-hostname).
+Before you deploy, check these security assumptions:
 
-Prerequisites
+- Sending a message to an agent from your phone lets it run commands on your workstation. Treat access to herdr-web like SSH access.
+- Keep untrusted pages, user uploads, and apps with XSS vulnerabilities off the same origin as herdr-web. Use a dedicated subdomain if you can't guarantee that separation.
+- nginx terminates TLS on the public server, so that server can see traffic in plaintext. Use a server you trust.
+
+## Deployment
+
+### Prerequisites
 
 - The workstation runs herdr (protocol 22) and has Node.js 22 or later, an OpenSSH client, and systemd user services.
-- The public server has Bash, nginx, an OpenSSH server, and curl. You need administrative SSH access. A dedicated site also requires acme.sh or certbot, plus a running cron service.
+- With a public server, the server has Bash, nginx, an OpenSSH server, and curl, and you need administrative SSH access. A dedicated site also requires acme.sh or certbot, plus a running cron service.
+
+### Choose a deployment
+
+Passkey registration and sign-in require a **stable HTTPS hostname** your phone can reach. A third-party service can supply it. Temporary tunnels that change URLs between runs can make existing passkeys unusable. [WebAuthn specification](https://www.w3.org/TR/webauthn-3/#relying-party-identifier)
+
+| What you have | Deployment |
+|---|---|
+| A public VPS and your own domain | [Option 1](#option-1-with-a-public-vps), preferably with a [dedicated subdomain](#dedicated-subdomain-recommended) |
+| A public VPS but no domain | [Option 1](#option-1-with-a-public-vps) with [Duck DNS](#no-domain-duck-dns-and-lets-encrypt) |
+| No VPS | [Option 2: ngrok or Tailscale](#option-2-without-a-vps-ngrok-or-tailscale) |
+
+### Option 1: With a public VPS
+
+Build and deploy from the workstation:
 
 ```bash
 npm ci && npm run build
@@ -54,50 +90,110 @@ node dist/server/cli.js status
 node dist/server/cli.js enroll
 ```
 
+By default (`site_mode = "shared"`), setup adds `/herdr/` to the existing nginx site whose `server_name` is the `public_origin` hostname.
+
 `install-services` checks and enables systemd linger for the current workstation user so the gateway and tunnel can run after boot, before you log in. If the system requires administrator authorization, have an administrator run `loginctl enable-linger <WORKSTATION_USER>` and retry the installation.
 
-### Identify Codex conversations on your phone
+#### Dedicated subdomain (recommended)
 
-The gateway identifies the conversation in each Codex pane from the thread ID in the Codex terminal title. Several Codex agents in one directory, `/new`, `/resume`, and renames do not affect it. This needs Codex 0.174 or later. Earlier versions show one configuration warning and start normally; their panes rely on the screen matching described below.
+A dedicated subdomain, such as `herdr.example.com`, gives herdr-web its own browser origin and isolates it from other sites.
 
-Add the following to `~/.codex/config.toml` for the workstation user who runs Herdr and Codex:
+1. Point the subdomain's DNS A record at the public server. Point any AAAA record at the same server, and make sure nginx serves port 80 for certificate issuance.
+2. In `config.toml`, set `public_origin` to `https://herdr.example.com` and set `site_mode = "dedicated"` under `[server]`. If the public endpoint uses a nonstandard port, include it in `public_origin`, for example `https://herdr.example.com:8443`. nginx listens on that port by default. If a separate proxy handles incoming traffic, use `tls_listen` for the address and port nginx should bind to.
+3. Run `server-setup --apply`. This creates a dedicated nginx site, obtains a certificate using the server's acme.sh or certbot installation, and checks that certificate daily. nginx reloads after renewal. The setup supports both `/etc/cron.d` and daily `run-parts` cron layouts.
+4. If you already paired a phone at another address, restart the gateway and run `enroll` to pair at the new address. Passkeys are bound to the hostname. Run `revoke` to remove the old device registration.
 
-```toml
-[tui]
-terminal_title = ["thread-name", "project-name", "thread-id"]
-```
+#### No domain: Duck DNS and Let’s Encrypt
 
-Codex sessions started afterwards show titles such as `Fix login | my-project | 0190aaaa-bbbb-7ccc-8ddd-0001e...`. A Codex session that is already running does not need a restart: run `/title` once in its pane and add thread-id to the title items. The gateway adds this setting to every Codex it starts from the phone, including Continue.
+1. Register a Duck DNS subdomain, such as `your-name.duckdns.org`, and point its A record at the VPS's public IPv4 address. Add an AAAA record only if the VPS serves the site over IPv6. [Duck DNS configuration](https://www.duckdns.org/spec.jsp)
+2. On the workstation, follow the build and `init` steps above. Set `public_origin = "https://your-name.duckdns.org"` in your local `config.toml`. Under `[server]`, set `host`, `ssh_port`, and `admin_user` to the VPS's SSH connection details and set `site_mode = "dedicated"`.
+3. Make sure the VPS's public port 80 is reachable for certificate validation and its HTTPS port is reachable from your phone. Follow the [dedicated subdomain](#dedicated-subdomain-recommended) steps to review and apply `server-setup`, then run `install-services` and `enroll`. Duck DNS handles name resolution. The setup script uses acme.sh or certbot to issue the certificate and schedule renewal. [Let’s Encrypt validation](https://letsencrypt.org/docs/challenge-types/#http-01-challenge)
 
-After building the project and initializing the local configuration, check which panes already show a thread ID:
+### Option 2: Without a VPS (ngrok or Tailscale)
 
-```bash
-node dist/server/cli.js codex-title-status
-```
+This option runs the gateway directly on the workstation and skips `server-setup` and `install-services`.
 
-The output contains only counts and the IDs of panes without a thread ID, such as `w1:p2`. It never prints thread IDs.
+1. Build the app and create the local configuration on the workstation running Herdr:
+
+   ```bash
+   npm ci && npm run build
+   node dist/server/cli.js init
+   ```
+
+2. Choose one HTTPS endpoint and run it on the same workstation. The commands below use the default gateway port, `8080`.
+
+   - **ngrok for public access.** Install and sign in to ngrok, then run `ngrok http 8080`. Use the fixed `https://…ngrok-free.dev` address assigned to your account. If the free endpoint shows a first-visit warning, continue to the site before pairing. [ngrok quickstart](https://ngrok.com/docs/gateway/endpoints/agent-cli-quickstart) · [Browser warning](https://ngrok.com/docs/faq/browser-warning)
+   - **Tailscale Serve for private access.** Join the same Tailnet on your phone and workstation. On the workstation, run `tailscale serve --bg 8080` and use the `https://…ts.net` address it prints. Follow the prompts to enable MagicDNS and HTTPS if needed. [Tailscale Serve documentation](https://tailscale.com/docs/reference/tailscale-cli/serve)
+   - **Tailscale Funnel for public access.** If a phone outside the Tailnet needs direct access, choose `tailscale funnel --bg 8080` and use the HTTPS address it prints. Funnel publishes the service to the internet. Use Serve for access within the Tailnet. [Tailscale Funnel documentation](https://tailscale.com/docs/reference/tailscale-cli/funnel)
+
+3. Set `public_origin` in `~/.config/herdr-web/config.toml` to the endpoint's `https://hostname`. Include the port if it appears in the URL your phone opens. `/herdr/` is the application path, so leave it out of `public_origin`. Keep the sample `[server]` fields in place.
+
+4. Start the gateway and keep it and the selected tunnel service running:
+
+   ```bash
+   node dist/server/cli.js serve
+   ```
+
+5. On your phone, open `/herdr/readyz` at the HTTPS address and confirm it returns `{"ok":true}`. In another terminal on your workstation, generate a one-time pairing code, then open the `/herdr/#/enroll` URL it prints to register a passkey:
+
+   ```bash
+   node dist/server/cli.js enroll
+   ```
+
+## Set up agents on the workstation
+
+The gateway reads each agent's own transcript to show the chat. Run these steps as the workstation user who runs Herdr and the agents. When a conversation can't be confirmed, the phone shows the terminal, where you can still type and approve.
+
+### Claude Code
+
+Run `herdr integration install claude`. Herdr reports Claude Code sessions, and the gateway reads the matching transcript under `~/.claude/projects`.
+
+### Codex
+
+The gateway identifies the conversation in each Codex pane from the thread ID in the Codex terminal title. Several Codex agents in one directory, `/new`, `/resume`, and renames do not affect it. This needs Codex 0.174 or later. Earlier versions show one configuration warning and start normally; their panes rely on screen matching.
+
+1. Add the following to `~/.codex/config.toml`:
+
+   ```toml
+   [tui]
+   terminal_title = ["thread-name", "project-name", "thread-id"]
+   ```
+
+   Codex sessions started afterwards show titles such as `Fix login | my-project | 0190aaaa-bbbb-7ccc-8ddd-0001e...`. The gateway adds this setting to every Codex it starts from the phone, including Continue.
+
+2. A Codex session that is already running does not need a restart: run `/title` once in its pane and add thread-id to the title items.
+
+3. Check which panes already show a thread ID. The output contains only counts and the IDs of panes without a thread ID, such as `w1:p2`, never thread IDs:
+
+   ```bash
+   node dist/server/cli.js codex-title-status
+   ```
 
 The gateway shows the terminal rather than risk showing another conversation:
 
-- A thread ID in the title must match exactly one thread of that pane's directory in the Codex state database, and the transcript header must agree. Until Codex writes the transcript, the phone shows "No conversation yet. It appears after the first message."
+- A thread ID in the title must match exactly one thread of that pane's directory in the Codex state database, and the transcript header must agree. Until a new Codex writes its transcript, the chat view shows "No conversation yet. It appears after the first message.", and you can send the first message from there.
 - For older panes without an ID in the title, the gateway compares the latest sent messages on screen and shows the chat only when exactly one thread contains them.
-- Otherwise the phone shows the terminal, where you can still type and approve.
+- Otherwise the phone shows the terminal.
 
 Thread IDs stay on the workstation; titles sent to the phone omit them. You can keep the Herdr Codex integration (`herdr integration install codex`), but the gateway does not rely on its session reports: when Codex runs hooks in its shared background service, a report can reach the wrong pane.
 
-### View Antigravity CLI (AGY) chats on your phone
+### Antigravity CLI (AGY)
 
-Run `herdr integration install antigravity-cli` as the workstation user who runs Herdr and AGY. Run `agy` in a Herdr pane and start a turn. Herdr reports the conversation ID before the model runs, and the gateway uses it to read the matching `transcript.jsonl`. After a conversation switch, the chat updates when Herdr reports the new ID. The terminal remains available while the report or transcript is pending. [Herdr AGY integration](https://herdr.dev/tui/docs/integrations/#antigravity-cli) · [Google hook documentation](https://antigravity.google/docs/hooks/)
+Run `herdr integration install antigravity-cli`, then run `agy` in a Herdr pane and start a turn. Herdr reports the conversation ID before the model runs, and the gateway uses it to read the matching `transcript.jsonl`. After a conversation switch, the chat updates when Herdr reports the new ID; the terminal remains available while the report or transcript is pending. If AGY stores its `brain` directory elsewhere, set `agy_brain` under `[paths]`. [Herdr AGY integration](https://herdr.dev/tui/docs/integrations/#antigravity-cli) · [Google hook documentation](https://antigravity.google/docs/hooks/)
 
-If AGY stores its `brain` directory elsewhere, set `agy_brain` under `[paths]` in the workstation configuration. The workstation gateway reads the transcript on demand and uses the existing pagination and live updates.
-
-### View images produced by agents
+### Images produced by agents
 
 The chat view detects references to local images in Claude Code, Codex, and AGY replies and tool results. It also shows inline images from supported tool results and Codex images with a recorded save path. Images load on demand. Tap a preview to open the original.
 
-The gateway accepts explicit image references within the project and within confirmed Codex and AGY session output directories. To allow a different screenshot directory, list it under `image_roots` in the workstation's `[paths]` configuration. PNG, JPEG, and WebP are supported. Local images are capped at 8 MiB and inline images at 1 MiB, subject to the existing transcript read limits.
+The gateway accepts explicit image references within the project and within confirmed Codex and AGY session output directories. To allow a different screenshot directory, list it under `image_roots` in `[paths]`. PNG, JPEG, and WebP are supported. Local images are capped at 8 MiB and inline images at 1 MiB, subject to the existing transcript read limits.
 
-### Create workspaces and agents from your phone
+## Use it on your phone
+
+### Settings
+
+The gear at the top right of the home screen opens settings, where you can choose 简体中文 or English, switch themes, or sign out. The interface defaults to Simplified Chinese, and your language and theme are saved in the current browser.
+
+### Create workspaces and agents
 
 The ＋ at the top right of the home screen creates a Herdr workspace. Pick a directory (recently used, or browse), and the name defaults to the directory name. The ＋ next to each workspace title starts an agent in that workspace, with two tabs:
 
@@ -106,91 +202,34 @@ The ＋ at the top right of the home screen creates a Herdr workspace. Pick a di
 
 The new agent opens in a new tab of that workspace on your workstation without taking focus. The phone then opens its chat. If the start fails, the new tab is closed. Choosing your home directory, `/`, or a directory outside any git repository shows a warning but is allowed.
 
-The gateway detects installed agents through the workstation user's login shell and caches the result for 10 minutes. If detection is unreliable, list them in `config.toml`:
+The gateway detects installed agents through the workstation user's login shell and caches the result for 10 minutes. If detection is unreliable, list them in `config.toml`; see the [configuration reference](#configuration-reference).
 
-```toml
-[launch]
-agents = ["claude", "codex"]
-```
+## Maintenance
 
-### Dedicated subdomain (recommended)
+- **Devices.** `devices` lists paired devices. `revoke <NAME>` removes a device and immediately invalidates its sessions.
+- **Audit log.** `~/.local/state/herdr-web/audit.log` records the action, target, and outcome. It rotates at 1 MiB and retains one previous file.
+- **Health checks.** `/herdr/healthz` checks gateway liveness. `/herdr/readyz` checks whether the workstation can reach a compatible Herdr instance and returns HTTP 503 when unavailable. The gateway caches recent checks for 10 seconds.
+- **Service status.** `node dist/server/cli.js status`.
 
-A dedicated subdomain, such as `herdr.example.com`, gives herdr-web its own browser origin and isolates it from other sites.
+## Configuration reference
 
-1. Point the subdomain's DNS A record at the public server. Point any AAAA record at the same server, and make sure nginx serves port 80 for certificate issuance.
-2. In `config.toml`, set `public_origin` to `https://herdr.example.com` and set `site_mode = "dedicated"` under `[server]`. If the public endpoint uses a nonstandard port, include it in `public_origin`, for example `https://herdr.example.com:8443`. nginx listens on that port by default. If a separate proxy handles incoming traffic, use `tls_listen` for the address and port nginx should bind to.
-3. Run `server-setup --apply`. This creates a dedicated nginx site, obtains a certificate using the server's acme.sh or certbot installation, and checks that certificate daily. nginx reloads after renewal. The setup supports both `/etc/cron.d` and daily `run-parts` cron layouts.
-4. Restart the gateway and run `enroll` to pair your phone at the new address. Passkeys are bound to the hostname. Run `revoke` to remove the old device registration.
+Keep deployment details in a local, untracked configuration file. The default path is `~/.config/herdr-web/config.toml`. See [config.example.toml](config.example.toml) for a complete example with placeholders. Frequently changed settings:
 
-### Deploy without your own HTTPS hostname
-
-Passkey registration and sign-in require a stable HTTPS hostname your phone can reach. A third-party service can supply it. Temporary tunnels that change URLs between runs can make existing passkeys unusable. [WebAuthn specification](https://www.w3.org/TR/webauthn-3/#relying-party-identifier)
-
-#### With a public VPS: Duck DNS and Let’s Encrypt
-
-1. Register a Duck DNS subdomain, such as `your-name.duckdns.org`, and point its A record at the VPS's public IPv4 address. Add an AAAA record only if the VPS serves the site over IPv6. [Duck DNS configuration](https://www.duckdns.org/spec.jsp)
-2. On the workstation, follow the build and `init` steps above. Set `public_origin = "https://your-name.duckdns.org"` in your local `config.toml`. Under `[server]`, set `host`, `ssh_port`, and `admin_user` to the VPS's SSH connection details and set `site_mode = "dedicated"`.
-3. Make sure the VPS's public port 80 is reachable for certificate validation and its HTTPS port is reachable from your phone. Follow the [dedicated subdomain](#dedicated-subdomain-recommended) steps to review and apply `server-setup`, then run `install-services` and `enroll`. Duck DNS handles name resolution. The setup script uses acme.sh or certbot to issue the certificate and schedule renewal. [Let’s Encrypt validation](https://letsencrypt.org/docs/challenge-types/#http-01-challenge)
-
-#### Without a VPS: ngrok or Tailscale
-
-Build the app and create the local configuration on the workstation running Herdr.
-
-```bash
-npm ci && npm run build
-node dist/server/cli.js init
-```
-
-Choose one HTTPS endpoint and run it on the same workstation. The commands below use the default gateway port, `8080`.
-
-- **ngrok for public access.** Install and sign in to ngrok, then run `ngrok http 8080`. Use the fixed `https://…ngrok-free.dev` address assigned to your account. If the free endpoint shows a first-visit warning, continue to the site before pairing. [ngrok quickstart](https://ngrok.com/docs/gateway/endpoints/agent-cli-quickstart) · [Browser warning](https://ngrok.com/docs/faq/browser-warning)
-- **Tailscale Serve for private access.** Join the same Tailnet on your phone and workstation. On the workstation, run `tailscale serve --bg 8080` and use the `https://…ts.net` address it prints. Follow the prompts to enable MagicDNS and HTTPS if needed. [Tailscale Serve documentation](https://tailscale.com/docs/reference/tailscale-cli/serve)
-- **Tailscale Funnel for public access.** If a phone outside the Tailnet needs direct access, choose `tailscale funnel --bg 8080` and use the HTTPS address it prints. Funnel publishes the service to the internet. Use Serve for access within the Tailnet. [Tailscale Funnel documentation](https://tailscale.com/docs/reference/tailscale-cli/funnel)
-
-Set `public_origin` in `~/.config/herdr-web/config.toml` to the endpoint's `https://hostname`. Include the port if it appears in the URL your phone opens. `/herdr/` is the application path, so leave it out of `public_origin`. Keep the sample `[server]` fields in place. This deployment runs the gateway with `serve` and skips `server-setup` and `install-services`.
-
-Start the gateway on your workstation and keep it and the selected tunnel service running.
-
-```bash
-node dist/server/cli.js serve
-```
-
-On your phone, open `/herdr/readyz` at the HTTPS address and confirm it returns `{"ok":true}`. In another terminal on your workstation, generate a one-time pairing code.
-
-```bash
-node dist/server/cli.js enroll
-```
-
-Open the `/herdr/#/enroll` URL printed by `enroll` and use the pairing code to register a passkey.
-
-### Device management
-
-Use `devices` to list paired devices. `revoke <NAME>` removes a device and immediately invalidates its sessions. The audit log at `~/.local/state/herdr-web/audit.log` records the action, target, and outcome. It rotates at 1 MiB and retains one previous file.
-
-### Health checks
-
-`/herdr/healthz` checks gateway liveness. `/herdr/readyz` checks whether the workstation can reach a compatible Herdr instance and returns HTTP 503 when unavailable. The gateway caches recent checks for 10 seconds.
+| Section | Setting | Purpose |
+|---|---|---|
+| top level | `public_origin` | The origin your phone opens, without `/herdr/`. Passkeys are bound to its hostname. |
+| `[server]` | `site_mode` | `"shared"` adds to an existing site (default); `"dedicated"` creates a separate site with automatic certificates. |
+| `[server]` | `tls_listen` | The address and port nginx binds to for a dedicated site. |
+| `[paths]` | `claude_projects`, `codex_sessions`, `agy_brain` | Where each agent stores its transcripts. |
+| `[paths]` | `image_roots` | Extra image directories the phone may read. |
+| `[launch]` | `agents` | A fixed list of agents the phone can start, such as `["claude", "codex"]`. Setting it turns off detection. |
 
 ## Development
 
 Run `npm test` and `npm run typecheck`. Run `bash scripts/install-hooks.sh` once to enable the Git hooks. The staged-content and commit-message checks also read the local patterns in `private/leak-patterns.txt`. Before a push, the hooks check outgoing Git objects against built-in rules. A match reports only the source type.
 
-## Security assumptions
+## License and trademarks
 
-- Sending a message to an agent from your phone lets it run commands on your workstation. Treat access to herdr-web like SSH access.
-- Keep untrusted pages, user uploads, and apps with XSS vulnerabilities off the same origin as herdr-web. Use a dedicated subdomain if you can't guarantee that separation.
-- nginx terminates TLS on the public server, so that server can see traffic in plaintext. Use a server you trust.
-
-## Configuration
-
-Keep deployment details in a local, untracked configuration file. The default path is `~/.config/herdr-web/config.toml`. See [config.example.toml](config.example.toml) for placeholder domains, server addresses, ports, and account names.
-
-## License
-
-[MIT](LICENSE)
-
-herdr-web is not affiliated with or endorsed by the herdr project.
-
-## Trademarks
+[MIT](LICENSE). herdr-web is not affiliated with or endorsed by the herdr project.
 
 The product icons in `src/web/assets/` and the related names identify agent types. Claude Code, Codex, and Antigravity are trademarks of their respective owners, Anthropic, OpenAI, and Google. The icons are outside the scope of the MIT license and are subject to their owners' trademark and brand guidelines. herdr-web is not affiliated with or endorsed by these companies.
