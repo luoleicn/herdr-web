@@ -229,40 +229,93 @@ printf '%s|%s' "$HTTP2_LISTEN" "$HTTP2_DIRECTIVE"
     expect(spawnSync('bash', ['-n'], { input: dedicated() }).status).toBe(0);
   });
 
-  it('restores existing files and removes new files on a failed transaction', () => {
+  const transactionHarness = (body: string) => {
     const s = dedicated();
-    expect(s).toContain('trap finish EXIT');
     const fns = s.slice(s.indexOf('# BEGIN functions'), s.indexOf('# END functions'));
-    const finish = s.slice(s.indexOf('finish() {'), s.indexOf("trap 'exit 130' INT"));
-    const dir = mkdtempSync(join(tmpdir(), 'hw-rollback-'));
-    const r = spawnSync('bash', ['-c', `set -euo pipefail
+    const traps = s.slice(s.indexOf('# BEGIN traps'), s.indexOf('# END traps'));
+    return `set -euo pipefail
+D=$1
 ${fns}
 MANAGED=()
-TRANSACTION="$1/backup"
-LOCK_DIR="$1/lock"
-mkdir "$TRANSACTION" "$LOCK_DIR"
+BACKUP_DIR="$D"
+LOCK_FILE="$D/.setup.lock"
+LOCK_DIR="$D/.setup-lock"
+TRANSACTION="$D/backup"
+mkdir "$TRANSACTION"
 SSH_CHANGED=no
-NGINX_CHANGED=no
+NGINX_CHANGED=yes
 SSH_DIR_CREATED=no
 ACCOUNT_CREATED=no
-${finish}
-printf 'old' > "$1/site"
-ln -s site "$1/cert"
-remember_file "$1/site"
-remember_file "$1/cert"
-remember_file "$1/cron"
-printf 'new' > "$1/site"
-rm "$1/cert"
-printf 'new' > "$1/cert"
-printf 'new' > "$1/cron"
+nginx() { echo "nginx output $*" >&2; printf '%s\n' "$*" >> "$D/nginx.calls"; }
+acquire_lock
+${traps}
+${body}`;
+  };
+
+  it('restores existing files and removes new files on a failed transaction', () => {
+    expect(dedicated()).toContain('trap finish EXIT');
+    const dir = mkdtempSync(join(tmpdir(), 'hw-rollback-'));
+    writeFileSync(join(dir, 'harness.sh'), transactionHarness(`printf 'old' > "$D/site"
+ln -s site "$D/cert"
+remember_file "$D/site"
+remember_file "$D/cert"
+remember_file "$D/cron"
+printf 'new' > "$D/site"
+rm "$D/cert"
+printf 'new' > "$D/cert"
+printf 'new' > "$D/cron"
 false
-`, 'rollback-test', dir], { encoding: 'utf8' });
+`));
+    const r = spawnSync('bash', [join(dir, 'harness.sh'), dir], { encoding: 'utf8' });
     expect(r.status, r.stderr).toBe(1);
     expect(r.stderr).toContain('已恢复本次修改的文件');
     expect(readFileSync(join(dir, 'site'), 'utf8')).toBe('old');
     expect(readlinkSync(join(dir, 'cert'))).toBe('site');
     expect(existsSync(join(dir, 'cron'))).toBe(false);
-    expect(existsSync(join(dir, 'lock'))).toBe(false);
+    expect(existsSync(join(dir, '.setup-lock'))).toBe(false);
+  });
+
+  it('rolls back and releases the lock when the SSH session drops mid-run', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hw-sigpipe-'));
+    writeFileSync(join(dir, 'harness.sh'), transactionHarness(`printf old > "$D/site"
+remember_file "$D/site"
+printf new > "$D/site"
+sleep 0.3
+echo "== 3/4 nginx"
+echo "== 4/4"
+touch "$TRANSACTION/complete"
+`));
+    // 读端立刻退出，模拟 ssh 断开：之后的任何输出都会遇到断开的管道
+    spawnSync('bash', ['-c', `bash "$1/harness.sh" "$1" 2>&1 | true`, 'pipe-test', dir], { encoding: 'utf8' });
+    expect(readFileSync(join(dir, 'site'), 'utf8')).toBe('old');
+    expect(readFileSync(join(dir, 'nginx.calls'), 'utf8').split('\n')).toEqual(expect.arrayContaining(['-t', '-s reload']));
+    expect(existsSync(join(dir, '.setup-lock'))).toBe(false);
+    expect(spawnSync('bash', ['-c', `${dedicated().slice(dedicated().indexOf('# BEGIN functions'), dedicated().indexOf('# END functions'))}
+BACKUP_DIR="$1"; LOCK_FILE="$1/.setup.lock"; LOCK_DIR="$1/.setup-lock"; acquire_lock && echo locked`, 'relock', dir], { encoding: 'utf8' }).stdout.trim()).toBe('locked');
+  });
+
+  it('names the lock when another transaction holds it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hw-lock-'));
+    const fns = dedicated().slice(dedicated().indexOf('# BEGIN functions'), dedicated().indexOf('# END functions'));
+    const r = spawnSync('bash', ['-c', `${fns}
+BACKUP_DIR="$1"; LOCK_FILE="$1/.setup.lock"; LOCK_DIR="$1/.setup-lock"
+acquire_lock
+( acquire_lock ) 2>&1`, 'lock-test', dir], { encoding: 'utf8' });
+    expect(r.stdout).toContain('.setup.lock');
+  });
+
+  it('never deletes a managed file before its backup copy is in place', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hw-restore-'));
+    writeFileSync(join(dir, 'harness.sh'), transactionHarness(`printf old > "$D/sshd_config"
+remember_file "$D/sshd_config"
+printf new > "$D/sshd_config"
+chmod 000 "$TRANSACTION/0"
+false
+`));
+    const r = spawnSync('bash', [join(dir, 'harness.sh'), dir], { encoding: 'utf8' });
+    expect(r.status).not.toBe(0);
+    expect(existsSync(join(dir, 'sshd_config'))).toBe(true);
+    expect(r.stderr).toContain('回滚未完全成功');
   });
 
   it('moves the include from the shared site to the end of the http block', () => {
