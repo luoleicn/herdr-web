@@ -66,6 +66,25 @@ Passkey registration and sign-in require a **stable HTTPS hostname** your phone 
 | A public VPS but no domain | [Option 1](#option-1-with-a-public-vps) with [Duck DNS](#no-domain-duck-dns-and-lets-encrypt) |
 | No VPS | [Option 2: ngrok or Tailscale](#option-2-without-a-vps-ngrok-or-tailscale) |
 
+### Deploy with AI help (optional)
+
+Claude Code or Codex on your workstation can follow this document step by step and troubleshoot differences in your environment. The manual steps below remain the reference: if the AI's approach differs from this document, follow the document.
+
+Start the agent in this repository and send it:
+
+```text
+Read README.en.md and config.example.toml and help me deploy herdr-web with Option 1 (or Option 2).
+Before each step, tell me the command you will run and why, and wait for my confirmation.
+Before running server-setup --apply, show me the output of server-setup --print.
+After each step, verify it with status or /herdr/readyz.
+```
+
+Keep these rules:
+
+- Run the agent on the workstation and confirm each step. Do not turn on automatic approval.
+- Review the server script yourself before applying it. Do not give the AI the server's administrator password or private key; let it connect through your existing SSH configuration.
+- AI conversations are sent to the model provider. Keep real domains, addresses, ports, and keys in your local configuration, and do not paste them into public issues or shared logs.
+
 ### Option 1: With a public VPS
 
 Build and deploy from the workstation:
