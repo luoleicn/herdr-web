@@ -28,6 +28,8 @@ export class ChatStore {
   readonly end = signal<number | null>(null);
   readonly trimmed = signal(false);
   readonly transcriptLimited = signal(false);
+  /** 看历史时窗口已满、新消息放不下：界面要提示或自动回到最新，不能悄悄丢掉。 */
+  readonly newer = signal(false);
   private transcriptId: string | null = null;
   private reviewingHistory = false;
 
@@ -40,6 +42,7 @@ export class ChatStore {
     this.transcriptId = p.transcriptId;
     this.reviewingHistory = false;
     batch(() => {
+      this.newer.value = false;
       const items = bounded(p.items, false);
       this.items.value = items;
       this.trimmed.value = items.length < p.items.length;
@@ -93,6 +96,8 @@ export class ChatStore {
         if (kept.length < next.length) {
           this.trimmed.value = true;
           if (!this.reviewingHistory) this.before.value = null;
+          // 看历史时保留的是最早的一段，被截掉的正是最新的消息
+          else this.newer.value = true;
         }
       }
       if (end !== undefined) this.end.value = Math.max(this.end.value ?? 0, end);

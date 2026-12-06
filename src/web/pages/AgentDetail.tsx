@@ -278,6 +278,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
             before={store.before.value}
             trimmed={store.trimmed.value}
             transcriptLimited={store.transcriptLimited.value}
+            newer={store.newer.value}
             onReload={reload}
             footer={footer}
             onLoadOlder={async () => {
