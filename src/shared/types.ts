@@ -6,6 +6,22 @@ export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
 export type LaunchKind = 'claude' | 'codex' | 'agy';
 export const LAUNCH_KINDS: readonly LaunchKind[] = ['claude', 'codex', 'agy'];
 
+/** 选目录时的提醒：家目录、根目录、不在任何 git 仓库里。只提醒，不拦。 */
+export type DirWarning = 'home' | 'root' | 'not_project' | null;
+
+export interface DirInfo {
+  path: string;
+  name: string;
+  isGitRepo: boolean;
+  warning: DirWarning;
+}
+
+export interface DirListing extends DirInfo {
+  parent: string | null;
+  entries: Array<{ name: string; path: string; isGitRepo: boolean }>;
+  truncated: boolean;
+}
+
 export interface AgentSummary {
   paneId: string;
   workspaceId: string;
