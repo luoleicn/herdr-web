@@ -47,7 +47,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const terminalPending = useRef(false);
   const generation = useRef(0);
   const [request, setRequest] = useState(0);
-  const previousChatMode = useRef(agent?.chatMode);
+  // 已经为哪个列表状态重新加载过一次对话：避免同一状态下反复加载
+  const chatReloadKey = useRef<string | null>(null);
   const preferChat = useRef(true);
   const live = liveState.value;
   const probeKey = `${live}|${agent?.status ?? ''}|${agent?.title ?? ''}|${agent?.chatMode ?? ''}`;
@@ -110,12 +111,11 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
     if (live === 'open' && loadState === 'failed') reload();
   }, [live]);
 
-  // An unnamed Codex pane can acquire its thread title after this page opens.
+  // 页面打开后，窗格的对话可能才确认下来（例如发出第一条消息之后）。列表说能看对话、页面却还停在终端时重新加载一次；
+  // 按当前状态判断，而不是只看"终端变成对话"那一下：/chat 的回复可能比列表的变化晚到。
   useEffect(() => {
-    const prevMode = previousChatMode.current;
-    const mode = agent?.chatMode;
-    previousChatMode.current = mode;
-    if (mode === 'chat' && prevMode !== 'chat' && reason && loadState === 'ready') {
+    if (agent?.chatMode === 'chat' && reason && loadState === 'ready' && chatReloadKey.current !== probeKey) {
+      chatReloadKey.current = probeKey;
       if (preferChat.current) setView('chat');
       reload();
       return;
