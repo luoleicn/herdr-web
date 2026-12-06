@@ -1,6 +1,7 @@
 import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
+import { parseAgyRecords } from '../../src/server/transcripts/agy.js';
 import { FORMATS, readPage, readSince } from '../../src/server/transcripts/paging.js';
 import { agyLog, agyReply } from '../helpers/agyGen.js';
 
@@ -47,5 +48,18 @@ describe('AGY transcript', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('merges repeated unpaired tool result rows for the same step in place', () => {
+    const items = parseAgyRecords([
+      { step_index: 5, source: 'MODEL', type: 'GENERIC', status: 'RUNNING', content: '' },
+      { step_index: 5, source: 'MODEL', type: 'GENERIC', status: 'DONE', content: '合成输出' },
+    ], undefined, true);
+    expect(items).toEqual([
+      {
+        kind: 'tool', id: 'agy-tool-5', ts: null, name: 'tool', summary: '工具结果',
+        status: 'ok', input: '', output: '合成输出', resultOnly: true,
+      },
+    ]);
   });
 });

@@ -39,6 +39,7 @@ function wsLocation(path: string, remotePort: number, origin: string): string {
     '    proxy_read_timeout 3600s;',
     '    proxy_send_timeout 3600s;',
     '    proxy_buffering off;',
+    '    proxy_intercept_errors off;',
     '    error_page 502 504 =503 @herdr_offline;',
     '}',
   ].join('\n');

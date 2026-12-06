@@ -223,6 +223,40 @@ describe('agent api', () => {
     expect(sent('agent.prompt')).toHaveLength(1);
   });
 
+  it('releases the receipt on pre-input failure and retains it once /model has sent Esc', async () => {
+    let ready = false;
+    const pre = await setup([agent({ pane_id: 'w1:p1' })], {
+      'agent.prompt': () => ready ? { type: 'agent_prompt' } : { error: { code: 'agent_not_ready', message: 'busy' } },
+    });
+    const preHeaders = { ...await writeHeaders(pre.app, pre.cookie), 'x-herdr-operation': '11111111-10aa-40bb-8c00-aabbccddeeff' };
+    expect((await pre.app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '合成消息' }, headers: preHeaders })).statusCode).toBe(409);
+    ready = true;
+    expect((await pre.app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '合成消息' }, headers: preHeaders })).statusCode).toBe(200);
+    await pre.app.close();
+    await fake!.close();
+
+    const hooks = 'Hooks\nLifecycle hooks from config and enabled plugins.\n› PreToolUse\nenter details · esc close';
+    let escSent = false;
+    const mid = await setup([agent({ pane_id: 'w1:p1', agent: 'codex' })], {
+      'pane.read': () => {
+        if (escSent) return { error: { code: 'pane_not_found', message: 'gone' } };
+        return { read: { text: hooks, revision: 1, truncated: false } };
+      },
+      'agent.send_keys': () => { escSent = true; return { type: 'agent_send_keys' }; },
+    });
+    const midHeaders = { ...await writeHeaders(mid.app, mid.cookie), 'x-herdr-operation': '22222222-10aa-40bb-8c00-aabbccddeeff' };
+    const firstTry = await mid.app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '/model' }, headers: midHeaders });
+    expect(firstTry.statusCode).toBe(409);
+    expect(firstTry.json()).toEqual({ error: 'not_agent_pane' });
+    expect(audit(mid.config.paths.stateDir).at(-1)).toMatchObject({ action: 'prompt', paneId: 'w1:p1', outcome: 'partial' });
+    escSent = false;
+    const secondTry = await mid.app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '/model' }, headers: midHeaders });
+    expect(secondTry.statusCode).toBe(409);
+    expect(secondTry.json()).toEqual({ error: 'not_agent_pane' });
+    expect(sent('agent.send_keys')).toHaveLength(1);
+    expect(sent('agent.prompt')).toHaveLength(0);
+  });
+
   it('reports a successful write even when the audit log is unavailable', async () => {
     const { app, cookie, config } = await setup([agent({ pane_id: 'w1:p1' })]);
     mkdirSync(join(config.paths.stateDir, 'audit.log'), { recursive: true });
@@ -446,6 +480,40 @@ describe('agent api', () => {
       const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '继续' }, headers });
       expect(r.json()).toEqual({ ok: true });
       expect(sent('agent.prompt')).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('pauses Codex guessing and conflict bypass while the state database is write-locked', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const pane = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: 'Locked task | p' });
+    const { app, cookie, config } = await setup([pane]);
+    const home = mkdtempSync(join(tmpdir(), 'hw-lockroute-'));
+    const root = config.paths.codexSessions = join(home, 'sessions');
+    mkdirSync(root);
+    const file = join(root, 'rollout-locked.jsonl');
+    writeFileSync(file, [
+      { type: 'session_meta', payload: { id: 'locked', cwd: '/repo/p', thread_source: 'user', timestamp: new Date().toISOString() } },
+      { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ text: '解锁后的对话' }] } },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n');
+    const db = new DatabaseSync(join(home, 'state_6.sqlite'));
+    try {
+      db.exec('CREATE TABLE threads (id, cwd, name, rollout_path, archived, thread_source, recency_at_ms)');
+      db.prepare("INSERT INTO threads VALUES ('locked', '/repo/p', 'Locked task', ?, 0, 'user', 1)").run(file);
+      db.exec('BEGIN EXCLUSIVE');
+      const busyPage = (await app.inject({ url: `${P}/chat`, headers: W(cookie) })).json();
+      expect(busyPage).toEqual({ mode: 'terminal', reason: 'Codex 状态库正忙，等待确认当前对话', agentId: null });
+      db.exec('ROLLBACK');
+      // Also verify native session branch pauses when state DB is locked instead of bypassing conflict check.
+      pane.agent_session = { agent: 'codex', kind: 'path', value: file };
+      db.exec('BEGIN EXCLUSIVE');
+      const busyNative = (await app.inject({ url: `${P}/chat`, headers: W(cookie) })).json();
+      expect(busyNative).toEqual({ mode: 'terminal', reason: 'Codex 状态库正忙，等待确认当前对话', agentId: null });
+      db.exec('ROLLBACK');
+      await new Promise((r) => setTimeout(r, 1550));
+      const recovered = (await app.inject({ url: `${P}/chat`, headers: W(cookie) })).json();
+      expect(recovered).toMatchObject({ mode: 'chat', items: [{ markdown: '解锁后的对话' }], agentId: expect.stringMatching(/^[a-f0-9]{64}$/) });
     } finally {
       db.close();
     }

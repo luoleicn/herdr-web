@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ClientKey, ScreenSnapshot } from '../../shared/types';
-import { agentTargetError } from '../api';
+import { agentTargetError, isStaleAgentError } from '../api';
 import { renderAnsi } from '../ansi';
 import { KeyBar } from './KeyBar';
 
@@ -10,7 +10,9 @@ type TerminalProps = {
   command?: string;
   notice?: string;
   wrap?: boolean;
+  disabled?: boolean;
   onKey(k: ClientKey): Promise<void | string>;
+  onReconfirm?(): void;
 } & ({ onText(t: string): Promise<void>; onClose?: never } | { onClose(): void; onText?: never });
 
 export function TerminalView(props: TerminalProps) {
@@ -19,6 +21,7 @@ export function TerminalView(props: TerminalProps) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const [stale, setStale] = useState(false);
   const sendingKey = useRef(false);
   const [keyPending, setKeyPending] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -35,29 +38,33 @@ export function TerminalView(props: TerminalProps) {
 
   async function send() {
     const t = text;
-    if (!t || sending || !props.onText) return;
+    if (!t || sending || props.disabled || !props.onText) return;
     setSending(true);
     setError('');
+    setStale(false);
     try {
       await props.onText(t);
       setText('');
     } catch (err) {
       setError(agentTargetError(err) ?? '发送失败，请重试');
+      setStale(isStaleAgentError(err));
     } finally {
       setSending(false);
     }
   }
 
   async function sendKey(key: ClientKey) {
-    if (sendingKey.current) return;
+    if (sendingKey.current || props.disabled) return;
     sendingKey.current = true;
     setKeyPending(true);
     setError('');
+    setStale(false);
     setFeedback('');
     try {
       setFeedback(await props.onKey(key) ?? '');
     } catch (err) {
       setError(agentTargetError(err) ?? '按键发送失败，请重试');
+      setStale(isStaleAgentError(err));
     } finally {
       sendingKey.current = false;
       setKeyPending(false);
@@ -74,9 +81,18 @@ export function TerminalView(props: TerminalProps) {
   );
   const controls = (
     <>
-      <KeyBar menu={Boolean(props.command)} escapeOnly={Boolean(props.notice)} disabled={keyPending}
+      <KeyBar menu={Boolean(props.command)} escapeOnly={Boolean(props.notice)} disabled={keyPending || props.disabled}
         escapeOnlyEnabled={Boolean(props.onClose && !props.snapshot)} onKey={(key) => void sendKey(key)} />
-      {error && <div class="comp-error" role="alert">{error}</div>}
+      {error ? (
+        <div key="term-error" class="comp-error" role="alert">
+          <span>{error}</span>
+          {stale && props.onReconfirm && (
+            <button type="button" class="reconfirm-btn" onClick={() => { setError(''); setStale(false); props.onReconfirm!(); }}>
+              重新确认会话
+            </button>
+          )}
+        </div>
+      ) : null}
       {props.onClose && (keyPending || feedback) && <div class="term-hint" role="status">{keyPending ? '正在更新画面…' : feedback}</div>}
     </>
   );
@@ -117,7 +133,7 @@ export function TerminalView(props: TerminalProps) {
               }
             }}
           />
-          <button class="send" aria-label="发送文字" disabled={sending || !text} onClick={() => void send()}>
+          <button class="send" aria-label="发送文字" disabled={sending || props.disabled || !text} onClick={() => void send()}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
               <path d="M12 19V5M5 12l7-7 7 7" />
             </svg>

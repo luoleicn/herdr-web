@@ -110,6 +110,7 @@ export function parseAgyRecords(records: unknown[], offsets?: number[], includeU
       if (!tool && includeUnpairedResults) {
         tool = { kind: 'tool', id: toolId(index), ts, name: 'tool', summary: '工具结果',
           status: 'unavailable', input: '', output: null, resultOnly: true };
+        tools.set(tool.id, tool);
         items.push(tool);
       }
       if (tool) {

@@ -126,16 +126,33 @@ describe('auth routes', () => {
     expect(failed.json()).toEqual({ error: 'verify_failed' });
   });
 
-  it('rate limits enrollment but not login', async () => {
-    const { app } = await setup();
-    const login: number[] = [];
-    for (let i = 0; i < 30; i++) login.push((await app.inject(post('/herdr/api/auth/login/options', {}))).statusCode);
-    expect(login.every((c) => c === 200)).toBe(true);
+  it('isolates enrollment and login rate limits and protects active enroll verification from noise', async () => {
+    const { app, deps } = await setup();
+    deps.devices.add({ id: 'cred-1', name: '我的手机', publicKey: 'pk', counter: 0, createdAt: 1 });
+    const code = deps.enroll.issue(Date.now());
+    const started = await app.inject(post('/herdr/api/auth/enroll/options', { code, deviceName: '新手机' }));
+    expect(started.statusCode).toBe(200);
+
+    // Exhaust the enrollment bucket with unauthenticated noise; pending enroll/verify with valid challengeId still succeeds.
     const enroll: number[] = [];
-    for (let i = 0; i < 11; i++) {
-      enroll.push((await app.inject(post('/herdr/api/auth/enroll/options', { code: 'x', deviceName: 'x' }))).statusCode);
+    for (let i = 0; i < 10; i++) {
+      enroll.push((await app.inject(post('/herdr/api/auth/enroll/verify', { code: 'x', challengeId: 'wrong', response: {} }))).statusCode);
     }
-    expect(enroll[10]).toBe(429);
+    expect(enroll.at(-1)).toBe(429);
+    const completed = await app.inject(post('/herdr/api/auth/enroll/verify', {
+      code, challengeId: started.json().challengeId, response: { ok: true },
+    }));
+    expect(completed.statusCode).toBe(200);
+
+    // Login has its own dedicated bucket: unaffected by exhausted enroll bucket, and bounded well below MAX_CHALLENGES.
+    const firstLogin = await app.inject(post('/herdr/api/auth/login/options', {}));
+    expect(firstLogin.statusCode).toBe(200);
+    const loginStatuses: number[] = [];
+    for (let i = 0; i < 60; i++) {
+      loginStatuses.push((await app.inject(post('/herdr/api/auth/login/options', {}))).statusCode);
+    }
+    expect(loginStatuses.slice(0, 59).every((c) => c === 200)).toBe(true);
+    expect(loginStatuses[59]).toBe(429);
   });
 
   it('enrolled device names are unique', async () => {

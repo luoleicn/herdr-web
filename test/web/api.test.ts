@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { api, apiFetch, ApiError, AuthError, OfflineError } from '../../src/web/api.js';
+import { agentTargetError, api, apiFetch, ApiError, AuthError, OfflineError, POST_RETRY_DELAY_MS } from '../../src/web/api.js';
 
 function respond(status: number, body: string, contentType = 'application/json') {
   return vi.fn(async () => new Response(body, { status, headers: { 'content-type': contentType } }));
@@ -95,5 +95,27 @@ describe('api client', () => {
     expect(e).toBeInstanceOf(ApiError);
     expect((e as ApiError).status).toBe(409);
     expect((e as ApiError).code).toBe('not_agent_pane');
+  });
+
+  it('maps receipt capacity and stale session messages clearly', () => {
+    expect(agentTargetError(new ApiError(503, 'operation_capacity'))).toBe('操作过于频繁，请稍候再试');
+    expect(agentTargetError(new ApiError(409, 'agent_changed'))).toBe('会话已变化，请重新确认当前会话');
+    expect(agentTargetError(new ApiError(409, 'agent_unverified'))).toBe('暂时无法确认当前 agent，请重新确认当前会话');
+  });
+
+  it('waits a short interval before retrying an offline write with the same operation ID', async () => {
+    const times: number[] = [];
+    const opIds: Array<string | null> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      times.push(Date.now());
+      opIds.push(new Headers(init?.headers).get('x-herdr-operation'));
+      if (times.length === 1) throw new TypeError('network blip');
+      return new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } });
+    }));
+    await expect(api.prompt('w1:p1', '继续', 'agent-id')).resolves.toEqual({ ok: true });
+    expect(opIds).toHaveLength(2);
+    expect(opIds[0]).toBeTruthy();
+    expect(opIds[1]).toBe(opIds[0]);
+    expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(POST_RETRY_DELAY_MS - 30);
   });
 });

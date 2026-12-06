@@ -29,7 +29,7 @@ describe('deploy rendering', () => {
   it('tunnel args exact', () => {
     expect(buildTunnelArgs(testConfig(), { keyPath: key, knownHostsPath: kh })).toEqual([
       '-N', '-T', '-o', `IdentityFile="${key}"`, '-p', '22', '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
-      '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3',
+      '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2',
       '-o', 'StrictHostKeyChecking=yes', '-o', `UserKnownHostsFile="${kh}"`,
       '-R', '127.0.0.1:18080:127.0.0.1:8080', 'herdrtun@203.0.113.10',
     ]);
@@ -42,11 +42,13 @@ describe('deploy rendering', () => {
     const main = n.slice(n.indexOf('location ^~ /herdr/ {'));
     expect(main).toContain('proxy_pass http://127.0.0.1:18080;');
     expect(main).toContain('proxy_buffering off;');
+    expect(main).toContain('proxy_intercept_errors off;');
     expect(main).toContain('error_page 502 504 =503 @herdr_offline;');
     const live = n.slice(n.indexOf('location = /herdr/api/live {'), n.indexOf('location ^~ /herdr/ {'));
     expect(live).toContain('proxy_set_header Upgrade $http_upgrade;');
     expect(live).toContain('proxy_set_header Connection "upgrade";');
     expect(live).toContain('proxy_read_timeout 3600s;');
+    expect(live).toContain('proxy_intercept_errors off;');
     expect(live).toContain('if ($scheme = http) { return 301 https://example.com$request_uri; }');
     expect(n).not.toContain('/herdr/api/echo');
     expect(n).toContain('location @herdr_offline {');
@@ -81,8 +83,8 @@ describe('deploy rendering', () => {
       'X11Forwarding no',
       'AllowAgentForwarding no',
       'PasswordAuthentication no',
-      'ClientAliveInterval 30',
-      'ClientAliveCountMax 3',
+      'ClientAliveInterval 15',
+      'ClientAliveCountMax 2',
       'PermitListen 127.0.0.1:$REMOTE_PORT',
       "TUNNEL_USER='herdrtun'",
       "REMOTE_PORT='18080'",
@@ -106,8 +108,11 @@ describe('deploy rendering', () => {
     expect(u.gateway).toContain('ExecStart=":/env/bin/node" "/repo/dist/server/cli.js" serve');
     expect(u.gateway).toContain('Restart=always');
     expect(u.tunnel).toContain('ExecStart=":/usr/bin/ssh" "-N" "-T"');
+    expect(u.tunnel).toContain('StartLimitIntervalSec=0');
     expect(u.tunnel).toContain('Restart=always');
     expect(u.tunnel).toContain('RestartSec=5');
+    expect(u.tunnel).toContain('RestartSteps=5');
+    expect(u.tunnel).toContain('RestartMaxDelaySec=60');
     for (const unit of [u.gateway, u.tunnel]) {
       expect(unit).toContain('WantedBy=default.target');
       expect(unit).not.toContain('{{');

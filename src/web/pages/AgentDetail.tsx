@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { AgentSummary, ClientKey, ScreenSnapshot } from '../../shared/types';
-import { agentTargetError, api, ApiError, OfflineError } from '../api';
+import { agentTargetError, api, ApiError, isStaleAgentError, OfflineError } from '../api';
 import { kindName, statusLabel } from '../agents-view';
 import { ChatStore } from '../chat-store';
 import type { LiveHandle } from '../live';
@@ -28,6 +28,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const agentIdRef = useRef<string | null>(null);
   agentIdRef.current = agentId;
   const [followupError, setFollowupError] = useState('');
+  const [followupStale, setFollowupStale] = useState(false);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const viewport = command !== null;
   const showScreen = view === 'terminal' || viewport;
@@ -42,6 +43,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const previousChatMode = useRef(agent?.chatMode);
   const preferChat = useRef(true);
   const live = liveState.value;
+  const probeKey = `${live}|${agent?.status ?? ''}|${agent?.title ?? ''}|${agent?.chatMode ?? ''}`;
+  const lastProbeKey = useRef(probeKey);
 
   function reload() {
     generation.current++;
@@ -51,6 +54,13 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
     if (screen.peek()?.paneId === paneId) screen.value = null;
     setLoadState('loading');
     setRequest((n) => n + 1);
+  }
+
+  function reconfirm() {
+    setCommand(null);
+    setFollowupError('');
+    setFollowupStale(false);
+    reload();
   }
 
   useEffect(() => onChat((m) => {
@@ -95,13 +105,41 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
 
   // An unnamed Codex pane can acquire its thread title after this page opens.
   useEffect(() => {
+    const prevMode = previousChatMode.current;
     const mode = agent?.chatMode;
-    if (mode === 'chat' && previousChatMode.current !== 'chat' && reason && loadState === 'ready') {
+    previousChatMode.current = mode;
+    if (mode === 'chat' && prevMode !== 'chat' && reason && loadState === 'ready') {
       if (preferChat.current) setView('chat');
       reload();
+      return;
     }
-    previousChatMode.current = mode;
-  }, [agent?.chatMode]);
+    if (loadState !== 'ready' || agentId !== null) {
+      lastProbeKey.current = probeKey;
+      return;
+    }
+    if (probeKey === lastProbeKey.current) return;
+    lastProbeKey.current = probeKey;
+    if (live === 'offline' || live === 'paused' || live === 'hidden' || live === 'unauthorized') return;
+    let cancelled = false;
+    const started = generation.current;
+    void api.chat(paneId).then((r) => {
+      if (cancelled || started !== generation.current) return;
+      setAgentId(r.agentId);
+      if (r.mode === 'chat') {
+        setReason('');
+        store.setInitial(r);
+        const switchChat = preferChat.current && !latestView.current.viewport;
+        if (switchChat) setView('chat');
+        const current = latestView.current;
+        props.live.watch(paneId, switchChat ? false : current.showScreen, () => store.cursor(), current.viewport);
+      } else {
+        setReason(r.reason);
+      }
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [agent?.chatMode, loadState, agentId, probeKey, live, paneId, props.live, reason, store]);
 
   useEffect(() => () => {
     clearBareSlash(latestView.current.command);
@@ -257,7 +295,16 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
           <ConnectionBanner live={live} herdr={herdrState} displayName="" onResume={() => props.live.resume()} />
         </div>
       )}
-      {!dialog && followupError && <div class="comp-error" role="alert">{followupError}</div>}
+      {!dialog && followupError && (
+        <div class="comp-error" role="alert">
+          <span>{followupError}</span>
+          {followupStale && (
+            <button type="button" class="reconfirm-btn" onClick={reconfirm}>
+              重新确认会话
+            </button>
+          )}
+        </div>
+      )}
       {command?.outcome === 'unknown' && <div class="comp-error" role="alert">指令发送结果未确认，请查看下方画面</div>}
       <div class="seg">
         <button class={view === 'chat' ? 'on' : ''} aria-pressed={view === 'chat'} onClick={() => openView('chat')}>
@@ -280,6 +327,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
             transcriptLimited={store.transcriptLimited.value}
             newer={store.newer.value}
             onReload={reload}
+            onAtBottom={() => store.followLive()}
             footer={footer}
             onLoadOlder={async () => {
               const b = store.before.peek();
@@ -304,25 +352,31 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         )
       ) : (
         <TerminalView
+          key="terminal-main"
           snapshot={scr}
           note={reason}
+          disabled={loadState === 'loading'}
           onKey={sendKey}
           onText={(text) => sendInput(text, true)}
+          onReconfirm={reconfirm}
         />
       )}
       {view === 'chat' &&
         (command ? (
           <TerminalView
+            key="command-panel"
             snapshot={modelMenu && scr ? { ...scr, text: modelMenu } : scr}
             command={commandNotice ? 'Codex 当前界面' : command.name}
             notice={commandNotice}
             wrap={Boolean(modelMenu)}
+            disabled={loadState === 'loading'}
             onKey={sendMenuKey}
             onClose={closeCommand}
+            onReconfirm={reconfirm}
           />
         ) : dialog ? (
           <ConfirmSheet
-            key={`${scr?.revision ?? ''}|${JSON.stringify(dialog)}`}
+            key={JSON.stringify(dialog)}
             dialog={dialog}
             agentKind={kind}
             onChoose={async (key) =>
@@ -330,21 +384,27 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
             }
             onRejectWithMessage={async (text) => {
               setFollowupError('');
+              setFollowupStale(false);
               try {
                 await api.reject(paneId, text, target(), { title: dialog.title, detail: dialog.detail });
               } catch (err) {
                 setFollowupError(agentTargetError(err) ?? '换一种做法失败，请检查终端');
+                setFollowupStale(isStaleAgentError(err));
                 throw err;
               }
             }}
             onOpenTerminal={() => openView('terminal')}
+            onReconfirm={reconfirm}
           />
         ) : (
           <Composer
+            key="composer"
             placeholder={`给 ${name} 发消息…`}
             working={working}
+            disabled={loadState === 'loading'}
             onSend={sendInput}
             onInterrupt={async () => sendKey('Esc')}
+            onReconfirm={reconfirm}
           />
         ))}
     </div>

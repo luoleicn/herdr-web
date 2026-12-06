@@ -177,4 +177,29 @@ describe('codex transcript', () => {
       warn.mockRestore();
     }
   });
+
+  it('distinguishes a locked Codex state database as busy without burning the schema warning', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const home = mkdtempSync(join(tmpdir(), 'hw-busy-'));
+    const root = join(home, 'sessions');
+    mkdirSync(root);
+    const rolloutPath = join(root, 'rollout-locked.jsonl');
+    writeFileSync(rolloutPath, JSON.stringify({ type: 'session_meta', payload: { id: 'locked', cwd: '/w/p', thread_source: 'user' } }) + '\n');
+    const dbFile = join(home, 'state_7.sqlite');
+    const writer = new DatabaseSync(dbFile);
+    writer.exec("CREATE TABLE threads (id, cwd, name, rollout_path, archived, thread_source, recency_at_ms)");
+    writer.prepare("INSERT INTO threads VALUES ('locked', '/w/p', 'Busy task', ?, 0, 'user', 1)").run(rolloutPath);
+    writer.exec('BEGIN EXCLUSIVE');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      resetCodexStateWarning();
+      expect(await findCodexByTitle('Busy task', '/w/p', root)).toEqual({ status: 'busy' });
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      writer.exec('ROLLBACK');
+      writer.close();
+    }
+    expect(await findCodexByTitle('Busy task', '/w/p', root)).toEqual({ status: 'found', path: rolloutPath });
+  });
 });

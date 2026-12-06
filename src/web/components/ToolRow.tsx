@@ -9,7 +9,7 @@ export function ToolRow(props: { item: Tool }) {
   const [open, setOpen] = useState(false);
   const t = props.item;
   return (
-    <div class={`tool ${t.status} ${open ? 'open' : ''}`}>
+    <div class={`tool ${t.status} ${open ? 'open' : ''}`} data-item-id={t.id}>
       <button class="tool-head" onClick={() => setOpen(!open)}>
         <span class="tool-caret">{open ? '▾' : '▸'}</span>
         <span class="tool-sum mono">{t.summary}</span>

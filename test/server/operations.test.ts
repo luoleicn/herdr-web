@@ -42,6 +42,40 @@ describe('operation receipts', () => {
       await Promise.resolve().then(() => receipts.run(`w1:p${i}`, `busy:op-${i}`, 'fp', ok)).catch((e: unknown) => { refused = e; });
     }
     expect(refused).toMatchObject({ code: 'operation_capacity' });
+    await expect(receipts.run('w1:p0', 'busy:op-0', 'fp', async () => {
+      throw new Error('should replay without running');
+    })).resolves.toEqual({ ok: true });
     await expect(receipts.run('w1:other', 'quiet:op-1', 'fp', ok)).resolves.toEqual({ ok: true });
+  });
+
+  it('releases in-memory and persisted receipts when a pre-input check fails', async () => {
+    const path = file();
+    const receipts = new OperationReceipts({ file: path });
+    let attempts = 0;
+    await expect(receipts.run('w1:p1', 'dev:op-pre', 'fp', async () => {
+      attempts++;
+      throw new Error('pre-input failure');
+    })).rejects.toThrow('pre-input failure');
+    const retry = await receipts.run('w1:p1', 'dev:op-pre', 'fp', async () => {
+      attempts++;
+      return { ok: true };
+    });
+    expect(retry).toEqual({ ok: true });
+    expect(attempts).toBe(2);
+  });
+
+  it('counts persisted receipts toward per-device capacity after a restart', async () => {
+    const path = file();
+    const first = new OperationReceipts({ file: path });
+    for (let i = 0; i < 512; i++) {
+      await first.run(`w1:p${i}`, `dev:persisted-${i}`, 'fp', ok);
+    }
+    const restarted = new OperationReceipts({ file: path });
+    expect(() => restarted.run('w1:new', 'dev:extra', 'fp', ok)).toThrow(
+      expect.objectContaining({ code: 'operation_capacity', status: 503 }),
+    );
+    await expect(restarted.run('w1:p0', 'dev:persisted-0', 'fp', async () => {
+      throw new Error('should replay');
+    })).resolves.toEqual({ ok: true });
   });
 });

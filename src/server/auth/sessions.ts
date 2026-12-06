@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { readJson, writeJsonAtomic } from '../jsonfile.js';
+import { CachedJson } from '../jsonfile.js';
 
 export const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
 
@@ -19,16 +19,20 @@ function sameHash(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-/** 会话：文件里只存令牌的 sha256；30 天固定有效期，不续期。每次操作都读盘（见 DeviceStore）。 */
+/** 会话：文件里只存令牌的 sha256；30 天固定有效期，不续期。带 stat(ino/mtime) 校验缓存（见 DeviceStore）。 */
 export class SessionStore {
-  constructor(private readonly file: string) {}
+  private readonly store: CachedJson<SessionRow[]>;
 
-  private get rows(): SessionRow[] {
-    return readJson<SessionRow[]>(this.file, []);
+  constructor(file: string) {
+    this.store = new CachedJson<SessionRow[]>(file, []);
+  }
+
+  private get rows(): readonly SessionRow[] {
+    return this.store.read();
   }
 
   private set rows(v: SessionRow[]) {
-    writeJsonAtomic(this.file, v);
+    this.store.write(v);
   }
 
   create(deviceId: string, now: number): string {

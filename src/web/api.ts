@@ -36,13 +36,18 @@ export class ApiError extends Error {
   }
 }
 
+export function isStaleAgentError(e: unknown): boolean {
+  return e instanceof ApiError && (e.code === 'agent_changed' || e.code === 'agent_unverified');
+}
+
 export function agentTargetError(e: unknown): string | null {
   if (e instanceof OfflineError || (e instanceof ApiError && e.code === 'agent_outcome_unknown')) return '操作结果未确认，请先查看终端';
   if (e instanceof ApiError && e.code === 'agent_reject_partial') return '已拒绝，补充消息未发送';
   if (e instanceof ApiError && e.code === 'agent_reject_followup_unknown') return '已拒绝，补充消息的发送结果未确认';
   if (e instanceof ApiError && e.code === 'operation_busy') return '该 agent 上一个操作仍在处理';
-  if (e instanceof ApiError && e.code === 'agent_changed') return '会话已切换，请返回列表重新打开';
-  if (e instanceof ApiError && e.code === 'agent_unverified') return '暂时无法确认当前 agent，请重新打开';
+  if (e instanceof ApiError && e.code === 'operation_capacity') return '操作过于频繁，请稍候再试';
+  if (e instanceof ApiError && e.code === 'agent_changed') return '会话已变化，请重新确认当前会话';
+  if (e instanceof ApiError && e.code === 'agent_unverified') return '暂时无法确认当前 agent，请重新确认当前会话';
   if (e instanceof ApiError && e.code === 'agent_command_needs_input') return '请按 Esc 返回 Codex 输入框，再重发指令';
   return null;
 }
@@ -74,6 +79,8 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   return body as T;
 }
 
+export const POST_RETRY_DELAY_MS = 350;
+
 const post = async <T>(path: string, body: unknown = {}, agentId?: string): Promise<T> => {
   const headers = agentId ? { 'x-herdr-agent': agentId, 'x-herdr-operation': crypto.randomUUID() } : undefined;
   const request = { method: 'POST', body: JSON.stringify(body), headers };
@@ -81,6 +88,7 @@ const post = async <T>(path: string, body: unknown = {}, agentId?: string): Prom
     return await apiFetch<T>(path, request);
   } catch (err) {
     if (!agentId || !(err instanceof OfflineError)) throw err;
+    await new Promise((resolve) => setTimeout(resolve, POST_RETRY_DELAY_MS));
     // One transport retry reuses the operation ID so the gateway can return its recorded result.
     return apiFetch<T>(path, request);
   }

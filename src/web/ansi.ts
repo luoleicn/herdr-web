@@ -81,9 +81,55 @@ function span(doc: Document, text: string, s: Style): Node {
   return el;
 }
 
-// CSI ... final byte | OSC ... BEL/ST | 其他两字节 ESC 序列
+function applyColonSgr(s: Style, raw: string): void {
+  const sub = raw.split(':').map((x) => (x === '' ? null : Number(x)));
+  const head = sub[0];
+  if (head === 4) {
+    s.underline = sub[1] !== 0;
+  } else if (head === 38 || head === 48) {
+    const mode = sub[1];
+    let c: string | null = null;
+    if (mode === 5 && sub[2] != null) {
+      c = color256(sub[2]);
+    } else if (mode === 2) {
+      // ITU T.416 支持 38:2:cs:r:g:b（6 段）及常见的 38:2:r:g:b（5 段）
+      const offset = sub.length >= 6 ? 3 : 2;
+      const r = sub[offset];
+      const g = sub[offset + 1];
+      const b = sub[offset + 2];
+      if (r != null && g != null && b != null) c = `rgb(${r}, ${g}, ${b})`;
+    }
+    if (head === 38) s.fg = c;
+    else s.bg = c;
+  }
+}
+
+function applySgrString(s: Style, raw: string): void {
+  if (!raw) {
+    Object.assign(s, fresh());
+    return;
+  }
+  const numeric: number[] = [];
+  const flush = () => {
+    if (numeric.length > 0) {
+      applySgr(s, numeric);
+      numeric.length = 0;
+    }
+  };
+  for (const part of raw.split(';')) {
+    if (part.includes(':')) {
+      flush();
+      applyColonSgr(s, part);
+    } else if (part !== '') {
+      numeric.push(Number(part));
+    }
+  }
+  flush();
+}
+
+// CSI ... final byte（含 ITU 冒号子参数） | OSC ... BEL/ST | 其他两字节 ESC 序列
 // eslint-disable-next-line no-control-regex
-const ESCAPES = /\x1b\[([0-9;?]*)([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
+const ESCAPES = /\x1b\[([0-9;:?]*)([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
 
 export function renderAnsi(text: string, target: HTMLElement): void {
   const doc = target.ownerDocument;
@@ -93,13 +139,7 @@ export function renderAnsi(text: string, target: HTMLElement): void {
   for (const m of text.matchAll(ESCAPES)) {
     if (m.index! > last) frag.appendChild(span(doc, text.slice(last, m.index), style));
     if (m[2] === 'm') {
-      applySgr(
-        style,
-        (m[1] ?? '')
-          .split(';')
-          .filter((x) => x !== '')
-          .map(Number),
-      );
+      applySgrString(style, m[1] ?? '');
     }
     last = m.index! + m[0].length;
   }

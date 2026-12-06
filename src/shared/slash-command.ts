@@ -4,7 +4,7 @@ export function slashCommand(text: string): string | null {
   return /^(\/[a-z][\w.:-]*)(?:[ \t][^\r\n]*)?$/i.exec(input)?.[1] ?? null;
 }
 
-const plainLine = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, '').trim();
+const plainLine = (line: string) => line.replace(/\x1b\[[0-9;:?]*[@-~]/g, '').trim();
 
 export function codexInputVisible(screen: string): boolean {
   // Menu options also start with ›. Match the empty composer near the status line.

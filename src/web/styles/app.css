@@ -133,7 +133,8 @@ code, pre, .mono { font-family: ui-monospace, Menlo, "SF Mono", monospace; }
 .spin { width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--blue); animation: spin 0.8s linear infinite; flex-shrink: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .comp-wrap { background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
-.comp-error { color: var(--red); font-size: 12.5px; padding: 6px 16px 0; }
+.comp-error { color: var(--red); font-size: 12.5px; padding: 6px 16px 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.reconfirm-btn { color: var(--accent); font-size: 12.5px; font-weight: 650; padding: 2px 8px; border-radius: 8px; background: var(--card2); white-space: nowrap; }
 .comp { display: flex; align-items: flex-end; gap: 8px; padding: 8px 12px 12px; }
 .field-in { flex: 1; background: var(--card); border: none; border-radius: 20px; padding: 10px 14px; font-size: 16px; line-height: 1.35; box-shadow: var(--shadow); resize: none; outline: none; max-height: 160px; }
 .send { width: 40px; height: 40px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); display: grid; place-items: center; flex-shrink: 0; }

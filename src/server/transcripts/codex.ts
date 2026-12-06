@@ -179,7 +179,7 @@ function dayDirs(root: string, fromMs: number, toMs: number): string[] {
   return dirs;
 }
 
-export type CodexLocate = { status: 'found'; path: string } | { status: 'ambiguous' } | { status: 'none' };
+export type CodexLocate = { status: 'found'; path: string } | { status: 'ambiguous' } | { status: 'busy' } | { status: 'none' };
 
 /** The standard Codex terminal title contains the thread name followed by the project. */
 export function codexThreadName(title: string | undefined, cwd: string): string | null {
@@ -256,6 +256,16 @@ async function codexStateDb(root: string): Promise<string | null> {
   return best?.file ?? null;
 }
 
+const SQLITE_BUSY_TIMEOUT_MS = 40;
+
+function isSqliteBusy(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = (err as { errcode?: unknown }).errcode;
+  if (typeof code === 'number' && ((code & 0xff) === 5 || (code & 0xff) === 6)) return true;
+  const msg = (err as { message?: unknown }).message;
+  return typeof msg === 'string' && /database (?:table )?is locked|database is busy/i.test(msg);
+}
+
 /** Match a complete title within the active threads of this cwd. Read metadata only. */
 export async function findCodexByTitle(name: string, cwd: string, root: string): Promise<CodexLocate> {
   if (name.endsWith('...') || name.endsWith('…')) return { status: 'ambiguous' };
@@ -266,16 +276,24 @@ export async function findCodexByTitle(name: string, cwd: string, root: string):
   try {
     const { DatabaseSync } = await import('node:sqlite');
     const db = new DatabaseSync(file, { readOnly: true });
+    let inTx = false;
     try {
+      // PRAGMA busy_timeout 兼容 Node 22 全系列（构造参数 timeout 需 Node 22.16+）；DatabaseSync 同步阻塞主线程，等待时间保持极短
+      db.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
       // 两个查询在同一个读快照里；不指定索引名，Codex 改了索引也照常工作（查询本身有 LIMIT）
       db.exec('BEGIN');
+      inTx = true;
       const scope = 'FROM threads WHERE archived = 0 AND cwd = ?';
       if (db.prepare(`SELECT 1 ${scope} LIMIT 1 OFFSET 1024`).get(cwd)) return { status: 'ambiguous' };
       candidates = db.prepare(`SELECT id, rollout_path ${scope} AND name = ? AND thread_source = 'user' LIMIT 2`).all(cwd, name);
     } finally {
+      if (inTx) {
+        try { db.exec('ROLLBACK'); } catch { /* 读事务可能已自动结束 */ }
+      }
       db.close();
     }
   } catch (err) {
+    if (isSqliteBusy(err)) return { status: 'busy' };
     // 表结构变了或库损坏：按标题匹配（以及它提供的冲突检查）失效，记一次日志便于发现
     if (!stateWarned) {
       stateWarned = true;

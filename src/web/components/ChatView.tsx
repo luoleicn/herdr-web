@@ -5,9 +5,48 @@ import type { ChatItem } from '../../shared/types';
 import { renderMarkdown } from '../markdown';
 import { ToolRow } from './ToolRow';
 
-const AssistantMessage = memo(({ markdown }: { markdown: string }) => (
-  <div class="ai" dangerouslySetInnerHTML={{ __html: renderMarkdown(markdown) }} />
+const AssistantMessage = memo(({ id, markdown }: { id: string; markdown: string }) => (
+  <div class="ai" data-item-id={id} dangerouslySetInnerHTML={{ __html: renderMarkdown(markdown) }} />
 ));
+
+interface ScrollAnchor {
+  id: string | null;
+  visualTop: number;
+  hasRect: boolean;
+  height: number;
+  top: number;
+  before: number;
+}
+
+function findItemNode(box: HTMLElement, id: string): HTMLElement | null {
+  for (const node of box.querySelectorAll<HTMLElement>('[data-item-id]')) {
+    if (node.dataset.itemId === id) return node;
+  }
+  return null;
+}
+
+function captureAnchor(box: HTMLElement, before: number): ScrollAnchor {
+  const boxRect = box.getBoundingClientRect();
+  let chosen: HTMLElement | null = null;
+  for (const node of box.querySelectorAll<HTMLElement>('[data-item-id]')) {
+    const rect = node.getBoundingClientRect();
+    if (!chosen) chosen = node;
+    if (rect.height > 0 && rect.bottom >= boxRect.top) {
+      chosen = node;
+      break;
+    }
+  }
+  const rect = chosen?.getBoundingClientRect();
+  const hasRect = Boolean(chosen && rect && (rect.height > 0 || rect.top !== boxRect.top));
+  return {
+    id: chosen?.dataset.itemId ?? null,
+    visualTop: rect ? rect.top - boxRect.top : 0,
+    hasRect,
+    height: box.scrollHeight,
+    top: box.scrollTop,
+    before,
+  };
+}
 
 function timeLabel(ts: number | null): string {
   if (ts === null) return '';
@@ -27,13 +66,14 @@ export function ChatView(props: {
   /** 有新消息因窗口已满没能显示：停在底部时自动重新加载最新一页，否则给出按钮。 */
   newer?: boolean;
   onReload?(): void;
+  onAtBottom?(): void;
   onLoadOlder(): Promise<void>;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const pending = useRef(false);
-  const anchor = useRef<{ height: number; top: number; before: number } | null>(null);
+  const anchor = useRef<ScrollAnchor | null>(null);
   const stick = useRef(true);
   const first = useRef(true);
 
@@ -42,10 +82,17 @@ export function ChatView(props: {
     if (!el) return;
     if (anchor.current) {
       if (props.before !== anchor.current.before) {
-        el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height);
+        const node = anchor.current.id ? findItemNode(el, anchor.current.id) : null;
+        const rect = node?.getBoundingClientRect();
+        const boxRect = el.getBoundingClientRect();
+        if (node && rect && (anchor.current.hasRect || rect.height > 0 || rect.top !== boxRect.top)) {
+          el.scrollTop += (rect.top - boxRect.top) - anchor.current.visualTop;
+        } else {
+          el.scrollTop = Math.max(0, anchor.current.top + (el.scrollHeight - anchor.current.height));
+        }
         anchor.current = null;
       } else {
-        anchor.current = { ...anchor.current, height: el.scrollHeight, top: el.scrollTop };
+        anchor.current = captureAnchor(el, anchor.current.before);
       }
     } else if (stick.current || first.current) {
       el.scrollTop = el.scrollHeight;
@@ -63,7 +110,7 @@ export function ChatView(props: {
     pending.current = true;
     setLoading(true);
     setLoadError('');
-    anchor.current = { height: el.scrollHeight, top: el.scrollTop, before: props.before };
+    anchor.current = captureAnchor(el, props.before);
     try {
       await props.onLoadOlder();
     } catch {
@@ -79,6 +126,8 @@ export function ChatView(props: {
     const el = box.current;
     if (!el) return;
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (stick.current) props.onAtBottom?.();
+    if (anchor.current) anchor.current = captureAnchor(el, anchor.current.before);
     if (el.scrollTop < 200 && !loadError) void loadOlder();
   }
 
@@ -96,8 +145,8 @@ export function ChatView(props: {
         return (
           <Fragment key={it.id}>
             {divider && <div class="div">{divider}</div>}
-            {it.kind === 'user' && <div class="me">{it.text}</div>}
-            {it.kind === 'assistant' && <AssistantMessage markdown={it.markdown} />}
+            {it.kind === 'user' && <div class="me" data-item-id={it.id}>{it.text}</div>}
+            {it.kind === 'assistant' && <AssistantMessage id={it.id} markdown={it.markdown} />}
             {it.kind === 'tool' && <ToolRow item={it} />}
           </Fragment>
         );

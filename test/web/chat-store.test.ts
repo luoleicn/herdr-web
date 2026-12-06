@@ -85,4 +85,22 @@ describe('ChatStore', () => {
     s.setInitial(page('latest', 600));
     expect(s.newer.value).toBe(false);
   });
+
+  it('resumes live tail trimming after scrolling back to bottom only when tail was not dropped', () => {
+    const s = new ChatStore();
+    const batchOf = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => u(`${prefix}-${i}`));
+    s.setInitial({ mode: 'chat', transcriptId: 'transcript', items: batchOf('recent', 30), before: 500, end: 900 });
+    s.prependOlder({ mode: 'chat', transcriptId: 'transcript', items: batchOf('older', 30), before: 200, end: 500 });
+    s.followLive();
+    s.upsert(batchOf('stream', 80), 1200);
+    expect(s.newer.value).toBe(false);
+    expect(s.items.value.at(-1)?.id).toBe('stream-79');
+
+    // Once prependOlder has dropped tail items, scrolling to the bottom of the truncated window must not pretend to be live.
+    s.setInitial({ mode: 'chat', transcriptId: 'transcript', items: batchOf('latest', 70), before: 500, end: 900 });
+    s.prependOlder({ mode: 'chat', transcriptId: 'transcript', items: batchOf('history', 70), before: 100, end: 500 });
+    s.followLive();
+    s.upsert([u('live-after-gap')], 950);
+    expect(s.newer.value).toBe(true);
+  });
 });
