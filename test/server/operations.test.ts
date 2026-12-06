@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { OperationError, OperationReceipts } from '../../src/server/http/operations.js';
@@ -77,5 +77,23 @@ describe('operation receipts', () => {
     await expect(restarted.run('w1:p0', 'dev:persisted-0', 'fp', async () => {
       throw new Error('should replay');
     })).resolves.toEqual({ ok: true });
+  });
+
+  it('replays the recorded value of a completed operation after a restart', async () => {
+    const path = file();
+    await new OperationReceipts({ file: path }).run('ws:w1', 'dev:op-9', 'fp', async () => ({ paneId: 'w1:p7', state: 'ready' }));
+    let runs = 0;
+    const again = await new OperationReceipts({ file: path }).run('ws:w1', 'dev:op-9', 'fp', async () => {
+      runs++;
+      return { paneId: 'x', state: 'ready' };
+    });
+    expect(again).toEqual({ paneId: 'w1:p7', state: 'ready' });
+    expect(runs).toBe(0);
+  });
+
+  it('still replays ok receipts written without a value', async () => {
+    const path = file();
+    writeFileSync(path, JSON.stringify({ receipts: { 'dev:op-1': { fingerprint: 'fp', state: 'ok', expiresAt: Date.now() + 60_000 } } }));
+    await expect(new OperationReceipts({ file: path }).run('w1:p1', 'dev:op-1', 'fp', ok)).resolves.toEqual({ ok: true });
   });
 });
