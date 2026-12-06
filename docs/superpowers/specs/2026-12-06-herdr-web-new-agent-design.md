@@ -25,7 +25,8 @@ herdr 用工作区组织 agent。工作区大致对应项目，但不是一一�
 - 在手机上删除或改名工作区、结束或关闭 agent。
 - 选模型、权限模式这类启动参数，包括跳过审批。
 - 在手机上新建目录或 git worktree；选择分屏方向。
-- 恢复 Antigravity 和 Gemini 的会话（这一版「接着做」只列 Claude 和 Codex；Antigravity CLI 支持 `--conversation <ID>`，以后可以加）。
+- 恢复 Antigravity 的会话（这一版「接着做」只列 Claude 和 Codex；Antigravity CLI 支持 `--conversation <ID>`，以后可以加）。
+- 没有对话视图的 agent（例如 Gemini）。
 - 在 herdr 远程机器（`herdr machine`）上新建。
 
 ## 反目标
@@ -94,7 +95,7 @@ herdr 用工作区组织 agent。工作区大致对应项目，但不是一一�
 
 #### 新任务
 
-- **agent**：只列本机已安装的类型。这一版支持 Claude、Codex、Antigravity（有对话视图）和 Gemini（标「终端」）四种（我的决定）：herdr 支持 22 种 agent，但每种对应的可执行文件名写在 herdr 程序内部，接口拿不到。网关内置这四种的对应关系（`claude`、`codex`、`agy`、`gemini`），以后要加只需补一行。默认选这台手机上次用的类型。
+- **agent**：只列本机已安装的类型。这一版只支持 Claude、Codex、Antigravity 三种，都有对话视图（用户的决定：不要 Gemini）。herdr 支持 22 种 agent，但每种对应的可执行文件名写在 herdr 程序内部，接口拿不到，所以网关内置这三种的对应关系（`claude`、`codex`、`agy`），以后要加只需补一行。默认选这台手机上次用的类型。
 - **目录**：默认是这个工作区最常用的目录，即这个工作区的窗格里出现次数最多的 cwd；次数相同时取最近获得焦点的窗格的 cwd。工作区里没有窗格时取家目录，并显示提醒。点「更换」打开目录选择页：
   1. 这个工作区的窗格用过的目录；
   2. 最近用过的目录；
