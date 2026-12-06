@@ -6,6 +6,10 @@ describe('installed agent detection', () => {
     expect(LAUNCHABLE.claude.resumeArgs?.('id-1')).toEqual(['--resume', 'id-1']);
     expect(LAUNCHABLE.codex.resumeArgs?.('id-1')).toEqual(['resume', 'id-1']);
     expect(LAUNCHABLE.agy.resumeArgs).toBeNull();
+    // Codex 在终端标题里显示线程 ID，网关据此确认窗格里的对话
+    expect(LAUNCHABLE.codex.startArgs).toEqual(['-c', 'tui.terminal_title=["thread-name","project-name","thread-id"]']);
+    expect(LAUNCHABLE.claude.startArgs).toEqual([]);
+    expect(LAUNCHABLE.agy.startArgs).toEqual([]);
     expect(Object.values(LAUNCHABLE).map((a) => [a.executable, a.label])).toEqual([
       ['claude', 'Claude'], ['codex', 'Codex'], ['agy', 'Antigravity'],
     ]);
