@@ -9,6 +9,19 @@ afterEach(cleanup);
 const items: ChatItem[] = Array.from({ length: 5 }, (_, i) => ({ kind: 'user', id: `m${i}`, ts: null, text: `合成消息 ${i}` }));
 
 describe('ChatView', () => {
+  it('shows attachments under a sent message and marks expired attachment images', () => {
+    const sent: ChatItem[] = [{
+      kind: 'user', id: 'u1', ts: null, text: '',
+      images: [{ id: 'a.img', label: 'shot.jpg', attachment: true }], files: [{ name: 'build.log' }],
+    }];
+    const view = render(<ChatView paneId="fixture" items={sent} before={null} onLoadOlder={async () => {}} onReload={() => {}} />);
+    const bubble = view.container.querySelector('[data-item-id="u1"]')!;
+    expect(bubble.querySelector('.me')).toBeNull();
+    expect(bubble.querySelector('.attach-file')!.textContent).toContain('build.log');
+    fireEvent.error(bubble.querySelector('img')!);
+    expect(view.getByText('附件已过期')).toBeTruthy();
+  });
+
   it('reloads the latest page by itself when newer messages arrive at the bottom', () => {
     const onReload = vi.fn();
     const view = render(<ChatView paneId="fixture" items={items} before={null} onLoadOlder={async () => {}} onReload={onReload} />);

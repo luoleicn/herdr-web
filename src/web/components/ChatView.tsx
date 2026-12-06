@@ -161,7 +161,17 @@ export function ChatView(props: {
         return (
           <Fragment key={it.id}>
             {divider && <div class="div">{divider}</div>}
-            {it.kind === 'user' && <div class="me" data-item-id={it.id}>{messageExcerpt(it.text, it.excerpt)}</div>}
+            {it.kind === 'user' && (it.images?.length || it.files?.length ? (
+              <div class="me-group" data-item-id={it.id}>
+                {it.text && <div class="me">{messageExcerpt(it.text, it.excerpt)}</div>}
+                <ChatImages images={it.images} paneId={props.paneId} />
+                {it.files?.length ? (
+                  <div class="attach-files">
+                    {it.files.map((file, i) => <span key={i} class="attach-file"><span aria-hidden="true">📄 </span>{file.name}</span>)}
+                  </div>
+                ) : null}
+              </div>
+            ) : <div class="me" data-item-id={it.id}>{messageExcerpt(it.text, it.excerpt)}</div>)}
             {it.kind === 'assistant' && (
               it.images?.length ? <div data-item-id={it.id}>
                 {it.markdown && <AssistantMessage markdown={messageExcerpt(it.markdown, it.excerpt)} />}

@@ -1,4 +1,4 @@
-import { t, type MessageKey } from './locale';
+import { language, t, type MessageKey } from './locale';
 import type {
   AgentsSnapshot,
   AgentPage,
@@ -90,6 +90,60 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 
 export const POST_RETRY_DELAY_MS = 350;
 
+export interface UploadOptions {
+  name: string;
+  kind: 'image' | 'file';
+  onProgress(fraction: number): void;
+  signal: AbortSignal;
+}
+
+export interface Uploaded {
+  id: string;
+  name: string;
+}
+
+/**
+ * 上传附件。用 XHR 是因为 fetch 拿不到上传进度；错误和 apiFetch 一致：401 回登录页，连不上电脑是 OfflineError。
+ * 浏览器按文件大小自动带上 Content-Length，网关据此在收数据之前就能拒绝过大的文件。
+ */
+export function uploadAttachment(blob: Blob, opts: UploadOptions): Promise<Uploaded> {
+  return new Promise((resolve, reject) => {
+    if (opts.signal.aborted) return reject(new DOMException('aborted', 'AbortError'));
+    const xhr = new XMLHttpRequest();
+    const query = new URLSearchParams({ name: opts.name.slice(0, 200), kind: opts.kind });
+    xhr.open('POST', `${BASE}/uploads?${query}`);
+    xhr.setRequestHeader('content-type', 'application/octet-stream');
+    xhr.timeout = 10 * 60_000;
+    const abort = () => xhr.abort();
+    opts.signal.addEventListener('abort', abort, { once: true });
+    const settle = (fn: () => void) => () => {
+      opts.signal.removeEventListener('abort', abort);
+      fn();
+    };
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) opts.onProgress(e.loaded / e.total);
+    };
+    xhr.onerror = settle(() => reject(new OfflineError('network')));
+    xhr.ontimeout = settle(() => reject(new OfflineError('timeout')));
+    xhr.onabort = settle(() => reject(new DOMException('aborted', 'AbortError')));
+    xhr.onload = settle(() => {
+      let body: { error?: unknown; id?: unknown; name?: unknown } | null = null;
+      if ((xhr.getResponseHeader('content-type') ?? '').includes('application/json')) {
+        try { body = JSON.parse(xhr.responseText); } catch { body = null; }
+      }
+      if (!body) return reject(new OfflineError(`http ${xhr.status}`));
+      if (xhr.status === 401) {
+        window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+        return reject(new AuthError());
+      }
+      if (xhr.status < 200 || xhr.status >= 300) return reject(new ApiError(xhr.status, typeof body.error === 'string' ? body.error : 'unknown'));
+      if (typeof body.id !== 'string' || typeof body.name !== 'string') return reject(new OfflineError('bad json'));
+      resolve({ id: body.id, name: body.name });
+    });
+    xhr.send(blob);
+  });
+}
+
 const post = async <T>(path: string, body: unknown = {}, agentId?: string): Promise<T> => {
   const headers = agentId ? { 'x-herdr-agent': agentId, 'x-herdr-operation': crypto.randomUUID() } : undefined;
   const request = { method: 'POST', body: JSON.stringify(body), headers };
@@ -169,7 +223,9 @@ export const api = {
   chat: (paneId: string, older?: Pick<ChatCursor, 'transcriptId'> & { before: number }) =>
     apiFetch<AgentPage>(`${pane(paneId)}/chat${older ? `?before=${older.before}&transcriptId=${encodeURIComponent(older.transcriptId)}` : ''}`),
   screen: (paneId: string, viewport = false) => apiFetch<ScreenSnapshot>(`${pane(paneId)}/screen${viewport ? '?view=visible' : ''}`),
-  prompt: (paneId: string, text: string, agentId: string) => post<Ok>(`${pane(paneId)}/prompt`, { text }, agentId),
+  prompt: (paneId: string, text: string, agentId: string, attachments?: string[]) =>
+    post<Ok>(`${pane(paneId)}/prompt`, attachments?.length ? { text, attachments, lang: language.value } : { text }, agentId),
+  upload: uploadAttachment,
   keys: (paneId: string, keys: ClientKey[], agentId: string, dialog?: { title: string; detail: string }) =>
     post<Ok>(`${pane(paneId)}/keys`, dialog ? { keys, dialog } : { keys }, agentId),
   text: (paneId: string, text: string, agentId: string) => post<Ok>(`${pane(paneId)}/text`, { text }, agentId),

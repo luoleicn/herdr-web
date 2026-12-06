@@ -577,3 +577,52 @@ describe('AgentDetail', () => {
   });
 });
 
+
+describe('AgentDetail attachments', () => {
+  it('uploads a picked file and sends its id with the message and the interface language', async () => {
+    const uploads: Array<{ url: string; type: string | null }> = [];
+    class FakeXhr {
+      upload: { onprogress: ((e: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = { onprogress: null };
+      status = 0;
+      responseText = '';
+      timeout = 0;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      ontimeout: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      private url = '';
+      private type: string | null = null;
+      open(_method: string, url: string) { this.url = url; }
+      setRequestHeader(name: string, value: string) { if (name === 'content-type') this.type = value; }
+      getResponseHeader() { return 'application/json'; }
+      abort() { this.onabort?.(); }
+      send() {
+        uploads.push({ url: this.url, type: this.type });
+        this.status = 200;
+        this.responseText = JSON.stringify({ id: 'up-1', name: 'build.log', size: 3, kind: 'file' });
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', FakeXhr);
+    const fetch = vi.fn(async (url: string) => {
+      const body = url.endsWith('/chat')
+        ? { mode: 'chat', items: [{ kind: 'assistant', id: 'reply', ts: null, markdown: '合成对话' }], before: null, end: 1, transcriptId: 't', agentId: 'agent' }
+        : { ok: true };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetch);
+    const paneId = 'w1:p1';
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId })} live={liveStub()} />);
+    await page.findByText('合成对话');
+    const picker = page.container.querySelector('input[type=file]')!;
+    fireEvent.change(picker, { target: { files: [new File(['log'], 'build.log', { type: 'text/plain' })] } });
+    fireEvent.input(page.getByRole('textbox'), { target: { value: '看看这个日志' } });
+    const send = page.getByRole('button', { name: '发送' }) as HTMLButtonElement;
+    await waitFor(() => expect(send.disabled).toBe(false));
+    fireEvent.click(send);
+    await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).endsWith('/prompt'))).toBe(true));
+    expect(uploads).toEqual([{ url: '/herdr/api/uploads?name=build.log&kind=file', type: 'application/octet-stream' }]);
+    const [, init] = fetch.mock.calls.find(([u]) => String(u).endsWith('/prompt'))! as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({ text: '看看这个日志', attachments: ['up-1'], lang: 'zh' });
+  });
+});
