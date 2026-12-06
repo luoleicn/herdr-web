@@ -146,18 +146,26 @@ export class AgentService {
 
   async identity(raw: RawAgent): Promise<string | null> {
     const owner = await this.processOwner(raw);
-    const ref = raw.agent === 'codex' && raw.agent_session?.agent === 'codex' && raw.agent_session.value
-      ? await this.ref(raw, [raw], owner) : undefined;
+    // Codex 的标识要和打开页面时（resolve）用同一套对话记录解析：同样的全部 agent 列表、同样的进程信息
+    let ref: TranscriptRef | undefined;
+    if (raw.agent === 'codex') {
+      const all = normalizeAgents(await this.d.herdr.request<unknown>('agent.list', {}));
+      ref = await this.ref(raw, all, owner);
+    }
     return this.agentIdentity(raw, owner, ref);
   }
 
+  /**
+   * 「你正在看的那个 agent 和那份对话」的标识。Codex 用解析出的对话记录路径，而不是终端标题：
+   * 会话被命名或改名时记录不变、标识不变；/new、/resume 换了对话时记录变了、标识随之改变。
+   */
   private agentIdentity(raw: RawAgent, { pid, started }: ProcessOwner, ref?: TranscriptRef): string | null {
     if (ref?.format === null && ref.reason === REASONS.codexConflict) return null;
     const native = raw.agent_session;
     const session = native?.agent === raw.agent && native.value ? [native.kind, native.value] : null;
     if (!session && started === null) return null;
-    const threadName = raw.agent === 'codex' ? codexThreadName(raw.terminal_title_stripped, raw.cwd) : null;
-    return opaqueIdentity('agent', [raw.pane_id, raw.terminal_id, raw.agent, session, pid, started, threadName]);
+    const transcript = raw.agent === 'codex' && ref?.format ? ref.path : null;
+    return opaqueIdentity('agent', [raw.pane_id, raw.terminal_id, raw.agent, session, pid, started, transcript]);
   }
 
   private async processOwner(raw: RawAgent): Promise<ProcessOwner> {
