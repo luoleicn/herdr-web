@@ -48,7 +48,7 @@
 
 ## 接口
 
-- `POST /api/uploads?name=<文件名>&kind=image|file`，请求体是文件本身（`application/octet-stream`）。**登录、同源和大小在收到请求头时就检查**（Fastify 的 `onRequest` 阶段，早于读取请求体）：未登录、跨源、缺少 `Content-Length` 或超过上限时立即拒绝并关闭连接，数据不会继续经过公网服务器。网关边收边写到磁盘并计数，超出、出错或客户端中断时立即删除半截文件。`kind=image` 时检查文件头是 PNG、JPEG 或 WebP 且像素数在上限内，不是就拒绝。返回 `{ id, name, size, kind }`；`id` 是不透明的标识，不含路径。
+- `POST /api/uploads?kind=image|file`，请求体是文件本身（`application/octet-stream`），文件名经 URL 编码放在 `X-Herdr-Upload-Name` 请求头里：公网服务器的 nginx 日志只记录请求行，不会留下文件名。**登录、同源和大小在收到请求头时就检查**（Fastify 的 `onRequest` 阶段，早于读取请求体）：未登录、跨源、缺少 `Content-Length` 或超过上限时立即拒绝并关闭连接，数据不会继续经过公网服务器。网关边收边写到磁盘并计数，超出、出错或客户端中断时立即删除半截文件。`kind=image` 时检查文件头是 PNG、JPEG 或 WebP 且像素数在上限内，不是就拒绝。返回 `{ id, name, size, kind }`；`id` 是不透明的标识，不含路径。
 - 发消息的接口增加可选的 `attachments: [id]`（最多 4 个）。网关把 id 换成路径，追加附件行后再发给窗格。id 必须是这台网关签发、仍然存在的上传；手机拿不到、也拼不出工作站上的路径。
 - 同时进行的上传最多 2 个，超出返回 503，手机稍后重试。
 

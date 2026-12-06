@@ -8,6 +8,19 @@ import { requireSameOrigin, requireSession, type SessionDeps } from './guard.js'
 
 const MAX_ACTIVE = 2;
 const NAME_MAX = 400;
+// 文件名放在请求头里（URL 编码）：nginx 的访问日志和错误日志只记请求行，不记请求头
+const NAME_HEADER = 'x-herdr-upload-name';
+
+function uploadName(req: FastifyRequest): string | null {
+  const raw = req.headers[NAME_HEADER];
+  if (typeof raw !== 'string' || raw.length < 1 || raw.length > NAME_MAX * 9) return null;
+  try {
+    const name = decodeURIComponent(raw);
+    return name.length > 0 && name.length <= NAME_MAX ? name : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface UploadDeps extends SessionDeps {
   config: Config;
@@ -15,7 +28,7 @@ export interface UploadDeps extends SessionDeps {
   uploads: UploadStore;
 }
 
-type UploadRequest = FastifyRequest<{ Querystring: { name?: string; kind?: string } }>;
+type UploadRequest = FastifyRequest<{ Querystring: { kind?: string; name?: string } }>;
 
 const isStream = (v: unknown): v is Readable => typeof (v as Readable | null)?.pipe === 'function';
 
@@ -38,8 +51,9 @@ export function uploadRoutes(d: UploadDeps): FastifyPluginAsync {
       if (reply.sent) return reply;
       await origin(req, reply);
       if (reply.sent) return reply;
-      const { kind, name } = req.query;
-      if ((kind !== 'image' && kind !== 'file') || typeof name !== 'string' || name.length > NAME_MAX) {
+      const { kind } = req.query;
+      // 不接受 URL 里的文件名，免得它进到服务器日志
+      if ((kind !== 'image' && kind !== 'file') || req.query.name !== undefined || uploadName(req) === null) {
         return reply.code(400).send({ error: 'bad_request' });
       }
       const length = req.headers['content-length'];
@@ -52,7 +66,7 @@ export function uploadRoutes(d: UploadDeps): FastifyPluginAsync {
       reply.removeHeader('connection');
     }
 
-    app.post<{ Querystring: { name?: string; kind?: string } }>('/api/uploads', {
+    app.post<{ Querystring: { kind?: string; name?: string } }>('/api/uploads', {
       bodyLimit: UPLOAD_LIMITS.file,
       onRequest: guard,
       onResponse: async (req) => release(req),
@@ -63,7 +77,7 @@ export function uploadRoutes(d: UploadDeps): FastifyPluginAsync {
       const deviceId = req.deviceId ?? null;
       if (!isStream(req.body)) return reply.header('connection', 'close').code(415).send({ error: 'unsupported_media_type' });
       try {
-        const saved = await d.uploads.save(req.body, { name: req.query.name!, kind, size, deviceId: deviceId! });
+        const saved = await d.uploads.save(req.body, { name: uploadName(req)!, kind, size, deviceId: deviceId! });
         d.audit.write({ deviceId, action: 'upload', kind, size, outcome: 'done' });
         return saved;
       } catch (err) {
