@@ -77,6 +77,12 @@ The gateway prefers the native reference reported by Herdr. When it is missing, 
 
 Herdr maintains the hook. Use the Herdr command above to install and update the integration. [Official Linux hook source for Herdr v0.9.5](https://github.com/herdrdev/herdr/blob/v0.9.5/src/integration/assets/codex/herdr-agent-state.sh)
 
+### View Antigravity CLI (AGY) chats on your phone
+
+Run `herdr integration install antigravity-cli` as the workstation user who runs Herdr and AGY. Run `agy` in a Herdr pane and start a turn. Herdr reports the conversation ID before the model runs, and the gateway uses it to read the matching `transcript.jsonl`. After a conversation switch, the chat updates when Herdr reports the new ID. The terminal remains available while the report or transcript is pending. [Herdr AGY integration](https://herdr.dev/tui/docs/integrations/#antigravity-cli) · [Google hook documentation](https://antigravity.google/docs/hooks/)
+
+If AGY stores its `brain` directory elsewhere, set `agy_brain` under `[paths]` in the workstation configuration. The workstation gateway reads the transcript on demand and uses the existing pagination and live updates.
+
 ### Dedicated subdomain (recommended)
 
 A dedicated subdomain, such as `herdr.example.com`, gives herdr-web its own browser origin and isolates it from other sites.

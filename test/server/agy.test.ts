@@ -1,0 +1,51 @@
+import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { describe, expect, it } from 'vitest';
+import { FORMATS, readPage, readSince } from '../../src/server/transcripts/paging.js';
+import { agyLog, agyReply } from '../helpers/agyGen.js';
+
+const user = JSON.stringify({
+  step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT',
+  content: '<USER_REQUEST>检查合成文件</USER_REQUEST>\n<ADDITIONAL_METADATA>仅供模型使用</ADDITIONAL_METADATA>',
+});
+const planner = JSON.stringify({
+  step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', created_at: '2026-01-01T00:00:00Z',
+  content: '我会检查两个文件。', thinking: '内部推理',
+  tool_calls: [
+    { name: 'read_file', args: { path: '"/fixture/one.txt"' } },
+    { name: 'read_file', args: { path: '/fixture/two.txt' } },
+  ],
+});
+const first = JSON.stringify({ step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', content: '合成文件内容' });
+const second = JSON.stringify({ step_index: 3, source: 'MODEL', type: 'GENERIC', status: 'ERROR', error: '合成读取错误' });
+
+describe('AGY transcript', () => {
+  it('keeps a tool batch together and updates its rows when results arrive', async () => {
+    const root = mkdtempSync(`${tmpdir()}/hw-agy-`);
+    try {
+      const file = agyLog(root, 'fixture', user, planner, first);
+      const page = await readPage(file, FORMATS.agy, {});
+      expect(page.items).toMatchObject([
+        { kind: 'user', text: '检查合成文件' },
+        { kind: 'assistant', markdown: '我会检查两个文件。', ts: Date.UTC(2026, 0, 1) },
+        { kind: 'tool', id: 'agy-tool-2', status: 'ok', output: '合成文件内容' },
+        { kind: 'tool', id: 'agy-tool-3', status: 'pending', output: null },
+      ]);
+      expect(JSON.stringify(page.items)).not.toContain('内部推理');
+      expect(page.items[2]).toHaveProperty('input', '{\n  "path": "/fixture/one.txt"\n}');
+
+      appendFileSync(file, second + '\n' + agyReply(4, '检查完毕。') + '\n');
+      expect(await readSince(file, FORMATS.agy, page.end, page.transcriptId)).toMatchObject({ reset: false, items: [
+        { kind: 'tool', id: 'agy-tool-3', status: 'error', output: '合成读取错误' },
+        { kind: 'assistant', markdown: '检查完毕。' },
+      ] });
+
+      const newest = await readPage(file, FORMATS.agy, { minItems: 2 });
+      expect(newest.items).toMatchObject([{ kind: 'assistant', markdown: '检查完毕。' }]);
+      const older = await readPage(file, FORMATS.agy, { before: newest.before!, transcriptId: newest.transcriptId });
+      expect(older.items.map((item) => item.id)).toEqual(page.items.map((item) => item.id));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

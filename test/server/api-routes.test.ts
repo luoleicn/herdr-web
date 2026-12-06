@@ -13,6 +13,7 @@ import { startFakeHerdr, type FakeHerdr } from '../helpers/fakeHerdr.js';
 import { testConfig } from '../helpers/config.js';
 import { authDeps, loginCookie, staticDir, ORIGIN } from '../helpers/auth.js';
 import { prompt, reply } from '../helpers/claudeGen.js';
+import { agyLog, agyReply } from '../helpers/agyGen.js';
 
 let app: FastifyInstance | null = null;
 let fake: FakeHerdr | null = null;
@@ -98,6 +99,35 @@ describe('agent api', () => {
     const r = await app.inject({ url: '/herdr/api/agents', headers: W(cookie) });
     expect(r.json().herdr).toBe('ok');
     expect(r.json().groups[0].agents[0]).toMatchObject({ paneId: 'w1:p1', chatMode: 'chat', preview: '你好！' });
+  });
+
+  it('opens the exact AGY conversation and rejects writes and pagination from the previous session', async () => {
+    const first = '11111111-0000-4000-8000-000000000001';
+    const second = '22222222-0000-4000-8000-000000000002';
+    const pane = agent({ pane_id: 'w1:p1', agent: 'agy' });
+    const { app, cookie, config, state } = await setup([pane]);
+    agyLog(config.paths.agyBrain, first, agyReply(0, '第一份合成记录'));
+    const secondPath = agyLog(config.paths.agyBrain, second, agyReply(0, '第二份合成记录'));
+    const chat = async (query = '') => (await app.inject({ url: `${P}/chat${query}`, headers: W(cookie) })).json();
+
+    expect(await chat()).toMatchObject({ mode: 'terminal' });
+    state.agents = [{ ...pane, agent_session: { agent: 'agy', kind: 'id', value: first } }];
+    const old = await chat();
+    expect(old).toMatchObject({ mode: 'chat', items: [{ kind: 'assistant', markdown: '第一份合成记录' }] });
+    const list = await app.inject({ url: '/herdr/api/agents', headers: W(cookie) });
+    expect(list.json().groups[0].agents[0]).toMatchObject({ chatMode: 'chat', preview: '第一份合成记录' });
+
+    state.agents = [{ ...pane, agent_session: { agent: 'agy', kind: 'path', value: secondPath } }];
+    expect((await chat()).items).toMatchObject([{ kind: 'assistant', markdown: '第二份合成记录' }]);
+    expect(await chat(`?before=${old.end}&transcriptId=${old.transcriptId}`)).toEqual({ error: 'transcript_changed' });
+    const write = await app.inject({ method: 'POST', url: `${P}/prompt`, headers: { ...W(cookie), 'x-herdr-agent': old.agentId }, payload: { text: '合成请求' } });
+    expect(write.json()).toEqual({ error: 'agent_changed' });
+    expect(sent('agent.prompt')).toHaveLength(0);
+
+    const link = '33333333-0000-4000-8000-000000000003';
+    symlinkSync(join(config.paths.agyBrain, first), join(config.paths.agyBrain, link));
+    state.agents = [{ ...pane, agent_session: { agent: 'agy', kind: 'id', value: link } }];
+    expect(await chat()).toMatchObject({ mode: 'terminal' });
   });
 
   it('prompt sends agent.prompt', async () => {

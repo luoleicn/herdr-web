@@ -1,4 +1,5 @@
 import { readFile, realpath } from 'node:fs/promises';
+import { join, relative, sep } from 'node:path';
 import type { Config } from '../config.js';
 import type { HerdrClient } from '../herdr/client.js';
 import type { ProcessInfoResult, RawAgent } from '../herdr/types.js';
@@ -6,7 +7,7 @@ import { findClaudeTranscript } from '../transcripts/claude.js';
 import { codexThreadName, findCodexByTitle, findCodexNative, findCodexRollout } from '../transcripts/codex.js';
 import { resolveTranscriptFile } from '../transcripts/file.js';
 
-export type TranscriptRef = { format: 'claude' | 'codex'; path: string; root: string } | { format: null; reason: string };
+export type TranscriptRef = { format: 'claude' | 'codex' | 'agy'; path: string; root: string } | { format: null; reason: string };
 
 export const REASONS = {
   claudeMissing: '找不到这个 Claude 会话的对话记录',
@@ -14,6 +15,8 @@ export const REASONS = {
   codexUnconfirmed: '无法从近期记录中唯一确定这个 Codex 的对话',
   codexConflict: '窗格的会话上报与当前标题指向不同对话，等待同步',
   codexMissing: '找不到 Codex 对话记录',
+  agyUnreported: '等待 Herdr 上报 Antigravity CLI 会话，请在终端发出一条消息',
+  agyMissing: '找不到当前 Antigravity CLI 会话记录',
   unsupported: '这种 agent 暂时只支持终端视图',
 } as const;
 
@@ -41,6 +44,9 @@ export interface LocateContext {
   procStart?: (pid: number) => Promise<number | null>;
   codexStart?: number | null;
 }
+
+const AGY_SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const AGY_LOG_PATH = join('.system_generated', 'logs', 'transcript.jsonl');
 
 export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Promise<TranscriptRef> {
   if (agent.agent === 'claude') {
@@ -90,6 +96,23 @@ export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Pro
     const r = await findCodexRollout({ cwd: agent.cwd, processStartMs: started, codexPanesInCwd: siblings }, root);
     if (r.status === 'found') return { format: 'codex', path: r.path, root };
     return { format: null, reason: r.status === 'ambiguous' ? REASONS.codexUnconfirmed : REASONS.codexMissing };
+  }
+
+  if (agent.agent === 'agy') {
+    const session = agent.agent_session;
+    if (session?.agent !== 'agy' || typeof session.value !== 'string' || !session.value) {
+      return { format: null, reason: REASONS.agyUnreported };
+    }
+    if (session.kind !== 'id' && session.kind !== 'path') return { format: null, reason: REASONS.agyMissing };
+    const brain = await realpath(ctx.config.paths.agyBrain).catch(() => null);
+    if (!brain) return { format: null, reason: REASONS.agyMissing };
+    const id = session.kind === 'id' ? session.value : relative(brain, session.value).split(sep)[0];
+    if (!id || !AGY_SESSION_ID.test(id)) return { format: null, reason: REASONS.agyMissing };
+    const root = join(brain, id);
+    const expected = join(root, AGY_LOG_PATH);
+    if (session.kind === 'path' && session.value !== expected) return { format: null, reason: REASONS.agyMissing };
+    const path = await resolveTranscriptFile(expected, root);
+    return path === expected ? { format: 'agy', path, root } : { format: null, reason: REASONS.agyMissing };
   }
 
   return { format: null, reason: REASONS.unsupported };

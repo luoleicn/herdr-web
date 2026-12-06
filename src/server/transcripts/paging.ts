@@ -1,6 +1,8 @@
 // 对话记录按文件字节位置倒序扫描，只解析完整的 JSONL 行。
 import type { FileHandle } from 'node:fs/promises';
 import type { ChatItem, ChatPage } from '../../shared/types.js';
+import type { TranscriptRef } from '../agents/locate.js';
+import { agyToolRefs, isAgyPromptRecord, parseAgyRecords } from './agy.js';
 import { claudeToolRefs, isClaudePromptRecord, parseClaudeRecords } from './claude.js';
 import { codexToolRefs, isCodexPromptRecord, parseCodexRecords } from './codex.js';
 import { openTranscript, type TranscriptFile } from './file.js';
@@ -11,9 +13,10 @@ export interface TranscriptFormat {
   toolRefs(rec: unknown): { calls: string[]; results: string[] };
 }
 
-export const FORMATS: Record<'claude' | 'codex', TranscriptFormat> = {
+export const FORMATS: Record<NonNullable<TranscriptRef['format']>, TranscriptFormat> = {
   claude: { parse: parseClaudeRecords, isPromptRecord: isClaudePromptRecord, toolRefs: claudeToolRefs },
   codex: { parse: parseCodexRecords, isPromptRecord: isCodexPromptRecord, toolRefs: codexToolRefs },
+  agy: { parse: parseAgyRecords, isPromptRecord: isAgyPromptRecord, toolRefs: agyToolRefs },
 };
 
 const CHUNK = 64 * 1024;

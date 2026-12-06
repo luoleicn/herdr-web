@@ -76,6 +76,12 @@ node dist/server/cli.js codex-hook-status
 
 钩子由 Herdr 官方维护。可在上游核对脚本，使用上述 Herdr 命令安装和更新。 [Herdr v0.9.5 的 Linux 钩子源码](https://github.com/herdrdev/herdr/blob/v0.9.5/src/integration/assets/codex/herdr-agent-state.sh)
 
+### 在手机查看 Antigravity CLI（AGY）对话
+
+用运行 Herdr 和 AGY 的工作站账号执行 `herdr integration install antigravity-cli`。在 Herdr 窗格内运行 `agy` 并开始一轮对话。Herdr 在模型调用前上报会话 ID，网关根据该 ID 读取对应的 `transcript.jsonl`。切换会话后，对话页在收到新上报时更新。等待上报或日志写入期间可继续使用终端。 [Herdr AGY 集成](https://herdr.dev/tui/docs/integrations/#antigravity-cli) · [Google 钩子文档](https://antigravity.google/docs/hooks/)
+
+如果 AGY 的 `brain` 目录在其他位置，在工作站配置的 `[paths]` 中设置 `agy_brain`。日志仅由工作站网关按需读取，沿用现有分页和增量推送。
+
 ### 独立子域名（推荐）
 
 把 herdr-web 放在单独的子域名（例如 `herdr.example.com`）上，它就和同一域名下的其他网页不同源，那些网页出了问题也碰不到它。做法：

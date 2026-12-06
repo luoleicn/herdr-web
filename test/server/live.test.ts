@@ -16,6 +16,7 @@ import { startFakeHerdr, type FakeHerdr } from '../helpers/fakeHerdr.js';
 import { testConfig } from '../helpers/config.js';
 import { authDeps, loginCookie, staticDir } from '../helpers/auth.js';
 import { prompt, reply, toolUse, toolResult, turns } from '../helpers/claudeGen.js';
+import { agyLog, agyReply } from '../helpers/agyGen.js';
 
 let app: FastifyInstance | null = null;
 let fake: FakeHerdr | null = null;
@@ -69,7 +70,7 @@ async function setup(agents: RawAgent[], heartbeatMs = 30_000) {
     ],
   });
   await app.ready();
-  return { app, state, cookie: loginCookie(auth), transcript, auth };
+  return { app, state, cookie: loginCookie(auth), transcript, auth, config };
 }
 
 async function connect(cookie: string, origin = 'https://example.com') {
@@ -300,6 +301,24 @@ describe('live hub', () => {
     await sleep(100);
     expect(of(msgs, 'chat_reset')).toHaveLength(1);
     expect(of(msgs, 'chat_upsert')).toHaveLength(1);
+  });
+
+  it('pushes appended AGY messages and resets when the pane reports a new conversation', async () => {
+    const first = '11111111-0000-4000-8000-000000000001';
+    const second = '22222222-0000-4000-8000-000000000002';
+    const agy = (value: string) => agent({ pane_id: 'w1:p1', agent: 'agy', agent_session: { agent: 'agy', kind: 'id', value } });
+    const { cookie, config, state } = await setup([agy(first)]);
+    const transcript = agyLog(config.paths.agyBrain, first, agyReply(0, '合成的初始回复'));
+    const page = await readPage(transcript, FORMATS.agy, {});
+    const { ws, msgs } = await connect(cookie);
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: page.end, transcriptId: page.transcriptId }));
+    appendFileSync(transcript, agyReply(1, '合成的增量回复') + '\n');
+    await until(() => of(msgs, 'chat_upsert').length === 1);
+    expect(of(msgs, 'chat_upsert')[0]!.items).toMatchObject([{ kind: 'assistant', markdown: '合成的增量回复' }]);
+
+    agyLog(config.paths.agyBrain, second, agyReply(0, '新的合成会话'));
+    state.agents = [agy(second)];
+    await until(() => of(msgs, 'chat_reset').length === 1);
   });
 
   it('pushes activity changes and clears them once when work stops', async () => {

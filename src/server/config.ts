@@ -23,7 +23,7 @@ export interface Config {
     /** dedicated 模式下 nginx 监听 TLS 的地址，如 "443" 或 "127.0.0.1:8443"。 */
     tlsListen: string;
   };
-  paths: { dataDir: string; stateDir: string; claudeProjects: string; codexSessions: string };
+  paths: { dataDir: string; stateDir: string; claudeProjects: string; codexSessions: string; agyBrain: string };
 }
 
 export function expandHome(p: string): string {
@@ -113,6 +113,7 @@ export function loadConfig(path: string = defaultConfigPath()): Config {
       stateDir: expandHome(str(paths, 'state_dir', 'paths.state_dir', '~/.local/state/herdr-web')),
       claudeProjects: expandHome(str(paths, 'claude_projects', 'paths.claude_projects', '~/.claude/projects')),
       codexSessions: expandHome(str(paths, 'codex_sessions', 'paths.codex_sessions', '~/.codex/sessions')),
+      agyBrain: expandHome(str(paths, 'agy_brain', 'paths.agy_brain', '~/.gemini/antigravity-cli/brain')),
     },
   };
 }
