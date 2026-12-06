@@ -102,8 +102,8 @@ async function codexThreads(config: ReturnType<typeof testConfig>, threads: Code
   threads.forEach(add);
   return { add, db, root, home };
 }
-const NO_CONVERSATION = '还没有对话，发出第一条消息后显示';
-const NO_ID = '无法确认这个 Codex 的对话：在它的窗格里运行一次 /title，加入 thread-id';
+const NO_CONVERSATION = 'noConversation';
+const NO_ID = 'codexNoId';
 
 async function writeHeaders(app: FastifyInstance, cookie: string) {
   const page = await app.inject({ url: `${P}/chat`, headers: W(cookie) });
@@ -659,7 +659,7 @@ describe('agent api', () => {
     try {
       codex.db.exec('BEGIN EXCLUSIVE');
       const busy = (await app.inject({ url: `${P}/chat`, headers: W(cookie) })).json();
-      expect(busy).toEqual({ mode: 'terminal', reason: 'Codex 状态库正忙，等待确认当前对话', agentId: expect.stringMatching(/^[a-f0-9]{64}$/) });
+      expect(busy).toEqual({ mode: 'terminal', reason: 'codexBusy', agentId: expect.stringMatching(/^[a-f0-9]{64}$/) });
       const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '继续' }, headers: { ...W(cookie), 'x-herdr-agent': busy.agentId } });
       expect(r.json()).toEqual({ ok: true });
       codex.db.exec('ROLLBACK');

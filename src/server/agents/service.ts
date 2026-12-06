@@ -8,7 +8,7 @@ import { transcriptState } from '../transcripts/file.js';
 import { codexTitleThreadId, stripCodexThreadId } from '../transcripts/codex.js';
 import { parseDialog } from '../dialog.js';
 import { readVisible } from '../screen.js';
-import { locateTranscript, procStartMs, REASONS, type TranscriptRef } from './locate.js';
+import { isPendingReason, locateTranscript, procStartMs, type TranscriptRef } from './locate.js';
 import type { SeenStore } from './seen.js';
 import { opaqueIdentity } from '../identity.js';
 
@@ -267,8 +267,7 @@ export class AgentService {
     const session = a.agent === 'codex' ? null : [a.agent_session?.kind, a.agent_session?.value];
     const key = JSON.stringify([a.terminal_id, a.agent, session, a.cwd, titleId, legacy]);
     const cached = this.refs.get(a.pane_id);
-    const pendingRef = cached?.ref.format === null && (cached.ref.reason === REASONS.agyMissing ||
-      cached.ref.reason === REASONS.codexBusy || cached.ref.reason === REASONS.noConversation);
+    const pendingRef = cached?.ref.format === null && isPendingReason(cached.ref.reason);
     const ttl = pendingRef ? AGY_LOG_PENDING_MS : REF_TTL_MS;
     if (cached && cached.key === key && (cached.ref.format === 'claude' || this.now() - cached.at < ttl)) {
       return cached.ref;

@@ -82,7 +82,7 @@ describe('AgentDetail', () => {
         chatCalls++;
         // 第一次请求在服务器上算出的是"还没有对话"，但回复晚到
         const body = chatCalls === 1 || !written
-          ? { mode: 'terminal', reason: '还没有对话，发出第一条消息后显示', agentId: 'pane-agent' }
+          ? { mode: 'terminal', reason: 'noConversation', agentId: 'pane-agent' }
           : { mode: 'chat', agentId: 'pane-agent', items: [{ id: 'm', kind: 'user', text: 'first fixture message', ts: null }], before: null, end: 1, transcriptId: 'test' };
         if (chatCalls === 1) await firstAnswer;
         return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
@@ -103,7 +103,7 @@ describe('AgentDetail', () => {
     const paneId = 'w1:p1';
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const body = url.endsWith('/chat')
-        ? { mode: 'terminal', reason: '还没有对话，发出第一条消息后显示', agentId: 'pane-agent' }
+        ? { mode: 'terminal', reason: 'noConversation', agentId: 'pane-agent' }
         : { paneId, text: 'terminal output', revision: 1, dialog: null };
       return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
     }));

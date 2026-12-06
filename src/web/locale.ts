@@ -1,4 +1,4 @@
-import { TRANSCRIPT_REASONS } from '../shared/generated-copy';
+import { TRANSCRIPT_REASONS, type TranscriptReason } from '../shared/types';
 import { signal } from '@preact/signals';
 import { messages } from './messages';
 
@@ -38,10 +38,9 @@ export function t(key: MessageKey, values?: Record<string, string | number>): st
     Object.hasOwn(values, name) ? String(values[name]) : placeholder) : message;
 }
 
-const reasonKeys = new Map(Object.entries(TRANSCRIPT_REASONS).map(([key, text]) =>
-  [text as string, key as keyof typeof TRANSCRIPT_REASONS]));
+const reasons = new Set<string>(TRANSCRIPT_REASONS);
 
+/** 服务器给的原因代码换成当前语言的说明；不认识的原样显示。 */
 export function terminalReasonText(reason: string): string {
-  const key = reasonKeys.get(reason);
-  return key ? t(key) : reason;
+  return reasons.has(reason) ? t(reason as TranscriptReason) : reason;
 }
