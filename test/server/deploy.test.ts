@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildTunnelArgs } from '../../src/server/deploy/tunnel.js';
@@ -273,6 +273,31 @@ false
     expect(readlinkSync(join(dir, 'cert'))).toBe('site');
     expect(existsSync(join(dir, 'cron'))).toBe(false);
     expect(existsSync(join(dir, '.setup-lock'))).toBe(false);
+  });
+
+  it('removes the home directory only of a tunnel account this run created', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hw-userdel-'));
+    writeFileSync(join(dir, 'harness.sh'), transactionHarness(`TUNNEL_USER=fixturetun
+ACCOUNT_CREATED=yes
+userdel() { printf '%s\n' "$*" >> "$D/userdel.calls"; }
+false
+`));
+    spawnSync('bash', [join(dir, 'harness.sh'), dir], { encoding: 'utf8' });
+    expect(readFileSync(join(dir, 'userdel.calls'), 'utf8').trim()).toBe('-r fixturetun');
+  });
+
+  it('keeps the first backup when pruning old transactions', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hw-prune-'));
+    const fns = dedicated().slice(dedicated().indexOf('# BEGIN functions'), dedicated().indexOf('# END functions'));
+    const names = Array.from({ length: 8 }, (_, i) => `setup.2026120${i}000000.x${i}`);
+    for (const n of names) {
+      mkdirSync(join(dir, n));
+      writeFileSync(join(dir, n, 'complete'), '');
+    }
+    const r = spawnSync('bash', ['-c', `${fns}\nBACKUP_DIR="$1"\nprune_backups`, 'prune', dir], { encoding: 'utf8' });
+    expect(r.status, r.stderr).toBe(0);
+    const left = names.filter((n) => existsSync(join(dir, n)));
+    expect(left).toEqual([names[0], ...names.slice(3)]);
   });
 
   it('rolls back and releases the lock when the SSH session drops mid-run', () => {

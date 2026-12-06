@@ -94,7 +94,7 @@ release_lock() {
 # 退出处理：成功什么都不做；失败（包括 ssh 断开、Ctrl-C）就回滚本次修改。
 # 此时终端可能已经断开，所有输出都写日志、写失败也不能中断回滚。
 finish() {
-  local status=$? restored=yes log
+  local status=$? restored=yes log home
   trap - EXIT
   trap '' PIPE
   set +e
@@ -109,8 +109,15 @@ finish() {
     fi
     if [ "$SSH_DIR_CREATED" = yes ]; then rmdir -- "$TUNNEL_HOME/.ssh" 2>/dev/null; fi
     if [ "$ACCOUNT_CREATED" = yes ]; then
-      if command -v userdel >/dev/null 2>&1; then userdel "$TUNNEL_USER" >>"$log" 2>&1 || restored=no;
-      else deluser "$TUNNEL_USER" >>"$log" 2>&1 || restored=no; fi
+      # 账号是本次创建的，家目录也一起删：留下它，下次建号分到别的 UID 时 sshd 会拒绝这个目录里的密钥
+      if command -v userdel >/dev/null 2>&1; then userdel -r "$TUNNEL_USER" >>"$log" 2>&1 || restored=no;
+      else
+        home=$(getent passwd "$TUNNEL_USER" | cut -d: -f6)
+        deluser "$TUNNEL_USER" >>"$log" 2>&1 || restored=no
+        case "$home" in
+          /*/*) [ ! -d "$home" ] || rm -rf -- "$home" || restored=no ;;
+        esac
+      fi
     fi
     if [ "$restored" = yes ]; then
       [ -z "$TRANSACTION" ] || rm -rf -- "$TRANSACTION"
@@ -124,12 +131,12 @@ finish() {
 }
 
 prune_backups() {
-  local dir count=0 backups=()
+  local dir i backups=()
   for dir in "$BACKUP_DIR"/setup.[0-9]*.*; do
     [ -f "$dir/complete" ] && backups+=("$dir")
   done
-  count=$((${#backups[@]} - 5))
-  for ((i=0; i<count; i++)); do
+  # 保留最早的一份（首次安装前的原始配置）和最近 5 份
+  for ((i=1; i<${#backups[@]}-5; i++)); do
     rm -rf -- "${backups[i]}"
   done
 }
