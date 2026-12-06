@@ -11,7 +11,12 @@ export type HerdrMethod =
   | 'agent.prompt'
   | 'agent.send_keys'
   | 'pane.send_text'
-  | 'agent.wait';
+  | 'agent.wait'
+  | 'pane.list'
+  | 'workspace.create'
+  | 'tab.create'
+  | 'tab.close'
+  | 'agent.start';
 
 export interface RawAgent {
   pane_id: string;
@@ -70,4 +75,49 @@ export function normalizeAgents(result: unknown): RawAgent[] {
     if (typeof r.agent !== 'string' || r.agent.length === 0) return [];
     return [{ ...(r as unknown as RawAgent), cwd: typeof r.cwd === 'string' ? r.cwd : '' }];
   });
+}
+
+/** pane.list 的一项（herdr 0.9.5 实测：不含 agent 字段）。 */
+export interface RawPane {
+  pane_id: string;
+  workspace_id: string;
+  tab_id: string;
+  cwd: string;
+  focused: boolean;
+}
+
+/** 规整 pane.list 结果：丢掉缺少 pane/工作区 ID 的项；cwd 缺省为空串。 */
+export function normalizePanes(result: unknown): RawPane[] {
+  const panes = (result as { panes?: unknown } | null)?.panes;
+  if (!Array.isArray(panes)) throw new HerdrShapeError('pane.list: panes is not an array');
+  return panes.flatMap((p): RawPane[] => {
+    if (typeof p !== 'object' || p === null) return [];
+    const r = p as Record<string, unknown>;
+    if (typeof r.pane_id !== 'string' || typeof r.workspace_id !== 'string') return [];
+    return [{
+      pane_id: r.pane_id,
+      workspace_id: r.workspace_id,
+      tab_id: typeof r.tab_id === 'string' ? r.tab_id : '',
+      cwd: typeof r.cwd === 'string' ? r.cwd : '',
+      focused: r.focused === true,
+    }];
+  });
+}
+
+/** workspace.create / tab.create 返回的 ID。 */
+export interface Created {
+  workspaceId: string;
+  tabId: string;
+  rootPaneId: string;
+}
+
+export function normalizeCreated(result: unknown): Created {
+  const r = (result ?? {}) as { workspace?: { workspace_id?: unknown }; tab?: { tab_id?: unknown; workspace_id?: unknown }; root_pane?: { pane_id?: unknown } };
+  const workspaceId = r.workspace?.workspace_id ?? r.tab?.workspace_id;
+  const tabId = r.tab?.tab_id;
+  const rootPaneId = r.root_pane?.pane_id;
+  if (typeof workspaceId !== 'string' || typeof tabId !== 'string' || typeof rootPaneId !== 'string') {
+    throw new HerdrShapeError('create: missing workspace, tab or root pane id');
+  }
+  return { workspaceId, tabId, rootPaneId };
 }

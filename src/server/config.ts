@@ -3,6 +3,7 @@ import { isIPv4 } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
+import { LAUNCH_KINDS, type LaunchKind } from '../shared/types.js';
 
 export interface Config {
   publicOrigin: string;
@@ -24,6 +25,8 @@ export interface Config {
     tlsListen: string;
   };
   paths: { dataDir: string; stateDir: string; claudeProjects: string; codexSessions: string; agyBrain: string };
+  /** agents：写死可以新建的 agent，写了就不再用登录 shell 检测；null 表示自动检测。 */
+  launch: { agents: LaunchKind[] | null };
 }
 
 export function expandHome(p: string): string {
@@ -83,6 +86,13 @@ function tlsListen(t: Table, publicOrigin: string): string {
   throw new Error('config: invalid server.tls_listen (e.g. "443" or "127.0.0.1:8443")');
 }
 
+function launchAgents(t: Table): LaunchKind[] | null {
+  const v = t.agents;
+  if (v === undefined) return null;
+  if (Array.isArray(v) && v.every((k) => (LAUNCH_KINDS as readonly unknown[]).includes(k))) return v as LaunchKind[];
+  throw new Error('config: launch.agents may only contain "claude", "codex", "agy"');
+}
+
 export function loadConfig(path: string = defaultConfigPath()): Config {
   const root = parse(readFileSync(path, 'utf8')) as Table;
   const { origin, rpId } = parseOrigin(str(root, 'public_origin', 'public_origin'));
@@ -90,6 +100,7 @@ export function loadConfig(path: string = defaultConfigPath()): Config {
   const herdr = table(root, 'herdr');
   const server = table(root, 'server');
   const paths = table(root, 'paths');
+  const launch = table(root, 'launch');
 
   return {
     publicOrigin: origin,
@@ -115,5 +126,6 @@ export function loadConfig(path: string = defaultConfigPath()): Config {
       codexSessions: expandHome(str(paths, 'codex_sessions', 'paths.codex_sessions', '~/.codex/sessions')),
       agyBrain: expandHome(str(paths, 'agy_brain', 'paths.agy_brain', '~/.gemini/antigravity-cli/brain')),
     },
+    launch: { agents: launchAgents(launch) },
   };
 }
