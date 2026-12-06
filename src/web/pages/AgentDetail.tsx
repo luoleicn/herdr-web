@@ -23,6 +23,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   // 刚从「新建 agent」过来：顶部提示一次，没发出去的第一条消息放进输入框
   const [handoff] = useState(() => takeHandoff(props.paneId));
   const [notice, setNotice] = useState(handoff?.notice ?? null);
+  // 草稿只用一次：输入框会随审批框、命令面板卸载再挂载，不能让已经发过的草稿再出现
+  const [draft, setDraft] = useState(handoff?.draft ?? null);
   const { paneId, agent } = props;
   const store = useMemo(() => new ChatStore(), [paneId]);
   const [view, setView] = useState<'chat' | 'terminal'>('chat');
@@ -415,7 +417,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
             onSend={sendInput}
             onInterrupt={async () => sendKey('Esc')}
             onReconfirm={reconfirm}
-            initialText={handoff?.draft ?? undefined}
+            initialText={draft ?? undefined}
+            onInitialTextUsed={() => setDraft(null)}
           />
         ))}
     </div>
