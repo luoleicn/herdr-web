@@ -1,11 +1,22 @@
 import { execFile } from 'node:child_process';
 import { LAUNCH_KINDS, type LaunchKind } from '../../shared/types.js';
 
-/** 手机上能新建的 agent：herdr 的类型 → 官方可执行文件、显示名、恢复会话的参数。 */
-export const LAUNCHABLE: Record<LaunchKind, { executable: string; label: string; resumeArgs: ((id: string) => string[]) | null }> = {
-  claude: { executable: 'claude', label: 'Claude', resumeArgs: (id) => ['--resume', id] },
-  codex: { executable: 'codex', label: 'Codex', resumeArgs: (id) => ['resume', id] },
-  agy: { executable: 'agy', label: 'Antigravity', resumeArgs: null },
+/**
+ * Codex 在终端标题里显示线程 ID（0.174 起；更早的版本只会提示一条配置警告），
+ * 网关据此确认窗格里正在进行的对话。
+ */
+export const CODEX_TITLE_ARGS = ['-c', 'tui.terminal_title=["thread-name","project-name","thread-id"]'];
+
+/** 手机上能新建的 agent：herdr 的类型 → 官方可执行文件、显示名、启动时固定加的参数、恢复会话的参数。 */
+export const LAUNCHABLE: Record<LaunchKind, {
+  executable: string;
+  label: string;
+  startArgs: string[];
+  resumeArgs: ((id: string) => string[]) | null;
+}> = {
+  claude: { executable: 'claude', label: 'Claude', startArgs: [], resumeArgs: (id) => ['--resume', id] },
+  codex: { executable: 'codex', label: 'Codex', startArgs: CODEX_TITLE_ARGS, resumeArgs: (id) => ['resume', id] },
+  agy: { executable: 'agy', label: 'Antigravity', startArgs: [], resumeArgs: null },
 };
 
 const DETECT_TTL_MS = 600_000;

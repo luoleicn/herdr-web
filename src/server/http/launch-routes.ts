@@ -215,7 +215,9 @@ export function launchRoutes(d: ApiDeps & { launch: LaunchDeps }): FastifyPlugin
       const resume = record !== null;
       return write(req, `ws:${workspaceId}`, 'start_agent', workspaceId, async () => {
         try {
-          const result = await launcher.startAgent({ workspaceId, kind: launchKind, cwd, args, firstMessage, rootPaneId });
+          const result = await launcher.startAgent({
+            workspaceId, kind: launchKind, cwd, args: [...LAUNCHABLE[launchKind].startArgs, ...args], firstMessage, rootPaneId,
+          });
           d.audit.write({ deviceId: req.deviceId ?? null, action: 'start_agent', workspaceId, paneId: result.paneId, kind: launchKind, resume, outcome: 'done' });
           return result;
         } catch (err) {

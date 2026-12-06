@@ -171,7 +171,7 @@ describe('launch routes', () => {
     const { post, config } = await setup();
     const r = await post('/workspaces/w1/agents', { kind: 'codex', cwd: repoDir, firstMessage: '合成消息' });
     expect(r.json()).toEqual({ paneId: 'w1:p9', state: 'ready', firstMessage: 'sent' });
-    expect(sent('agent.start')[0]).toMatchObject({ kind: 'codex', pane_id: 'w1:p9', args: [] });
+    expect(sent('agent.start')[0]).toMatchObject({ kind: 'codex', pane_id: 'w1:p9', args: ['-c', 'tui.terminal_title=["thread-name","project-name","thread-id"]'] });
     expect(audit(config.paths.stateDir).at(-1)).toMatchObject({ action: 'start_agent', workspaceId: 'w1', paneId: 'w1:p9', kind: 'codex', resume: false, outcome: 'done' });
     expect(readFileSync(join(config.paths.stateDir, 'audit.log'), 'utf8')).not.toContain('合成消息');
   });
