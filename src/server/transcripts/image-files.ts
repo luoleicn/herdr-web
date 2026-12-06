@@ -54,6 +54,11 @@ function raster(data: Buffer): Raster | null {
   return null;
 }
 
+/** 文件头是 PNG、JPEG 或 WebP，且像素数在上限内时返回它的类型。 */
+export function imageMimeOf(data: Buffer): string | null {
+  return mimeWithinBudget(data, undefined);
+}
+
 function mimeWithinBudget(data: Buffer, expected: string | null | undefined): string | null {
   const image = raster(data);
   return image && (!expected || expected === image.mime) && image.width > 0 && image.height > 0 &&
