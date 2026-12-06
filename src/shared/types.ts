@@ -16,6 +16,18 @@ export interface DirInfo {
   warning: DirWarning;
 }
 
+/** 新建 agent 的结果：ready 已就绪；blocked 启动时就在问问题（第一条消息留作草稿）。 */
+export interface StartResult {
+  paneId: string;
+  state: 'ready' | 'blocked';
+  firstMessage: 'sent' | 'draft' | 'none';
+}
+
+export interface CreatedWorkspace {
+  workspaceId: string;
+  rootPaneId: string;
+}
+
 export interface DirListing extends DirInfo {
   parent: string | null;
   entries: Array<{ name: string; path: string; isGitRepo: boolean }>;
