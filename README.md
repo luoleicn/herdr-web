@@ -261,6 +261,8 @@ node dist/server/cli.js enroll
 
 开发可运行 `npm test` 和 `npm run typecheck`。运行一次 `bash scripts/install-hooks.sh` 启用 Git 钩子。暂存内容和提交信息检查也使用 `private/leak-patterns.txt` 中的本地敏感词。推送前会用内置规则检查即将上传的 Git 对象。命中时只报告来源类型。
 
+确认卡片靠解析终端画面。Claude Code 或 Codex 升级后，遇到确认框时运行 `node dist/server/cli.js capture-dialog <窗格编号>`，把画面和解析结果存到 `private/dialog-captures/`（含真实对话，不进仓库），再运行 `npx vitest run test/server/dialog-captures.test.ts` 核对。流程和设计见 `docs/superpowers/specs/2026-12-07-herdr-web-dialog-contract.md`。
+
 ## 许可证与商标
 
 [MIT](LICENSE)。herdr-web 与 herdr 官方项目无隶属关系，也未获得其认可。
