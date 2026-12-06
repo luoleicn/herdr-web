@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionStore, SESSION_TTL_MS } from '../../src/server/auth/sessions.js';
@@ -92,5 +92,29 @@ describe('auth stores', () => {
     expect(results[10]).toBe(false);
     expect(b.take(T0 + 6000)).toBe(true);
     expect(b.take(T0 + 6000)).toBe(false);
+  });
+
+  it('caches unchanged auth files in memory while immediately observing atomic CLI replacements and removals', () => {
+    const base = dir();
+    const devFile = join(base, 'devices.json');
+    const sessFile = join(base, 'sessions.json');
+    const gatewayDevices = new DeviceStore(devFile);
+    const gatewaySessions = new SessionStore(sessFile);
+    gatewayDevices.add({ id: 'cred-1', name: '测试手机', publicKey: 'pk', counter: 0, createdAt: T0 });
+    const token = gatewaySessions.create('cred-1', T0);
+    expect(gatewayDevices.get('cred-1')?.name).toBe('测试手机');
+    expect(gatewaySessions.verify(token, T0)).toEqual({ deviceId: 'cred-1' });
+
+    // Simulate a separate CLI process running revoke (atomic rename changes inode).
+    new DeviceStore(devFile).remove('cred-1');
+    new SessionStore(sessFile).revokeDevice('cred-1');
+    expect(gatewayDevices.get('cred-1')).toBeNull();
+    expect(gatewaySessions.verify(token, T0)).toBeNull();
+
+    // Removing the file altogether is also observed immediately.
+    gatewayDevices.add({ id: 'cred-2', name: '备用手机', publicKey: 'pk', counter: 0, createdAt: T0 });
+    expect(gatewayDevices.get('cred-2')).not.toBeNull();
+    rmSync(devFile);
+    expect(gatewayDevices.get('cred-2')).toBeNull();
   });
 });

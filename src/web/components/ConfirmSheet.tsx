@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import type { Dialog, DialogOption } from '../../shared/types';
 import { kindName } from '../agents-view';
-import { agentTargetError, ApiError } from '../api';
+import { agentTargetError, ApiError, isStaleAgentError } from '../api';
 
 const ROLE_CLASS: Record<DialogOption['role'], string> = {
   allow: 'btn pri',
@@ -16,20 +16,24 @@ export function ConfirmSheet(props: {
   onChoose(key: string): Promise<void>;
   onRejectWithMessage(text: string): Promise<void>;
   onOpenTerminal(): void;
+  onReconfirm?(): void;
 }) {
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState('');
   const [error, setError] = useState('');
+  const [stale, setStale] = useState(false);
   const [sent, setSent] = useState(false);
   const d = props.dialog;
 
   async function run(fn: () => Promise<void>, after?: () => void) {
     setBusy(true);
     setError('');
+    setStale(false);
     try {
       await fn();
       after?.();
     } catch (e) {
+      setStale(isStaleAgentError(e));
       if (e instanceof ApiError && e.code === 'dialog_changed') setError('确认内容已经变了，请看清新的内容再选');
       else if (e instanceof ApiError && e.code === 'agent_not_ready') setError('agent 还没准备好，稍后再试');
       else setError(agentTargetError(e) ?? '操作失败，请重试');
@@ -73,9 +77,18 @@ export function ConfirmSheet(props: {
           去终端视图处理
         </button>
       )}
-      {error && <div class="comp-error">{error}</div>}
+      {error ? (
+        <div key="sheet-error" class="comp-error" role="alert">
+          <span>{error}</span>
+          {stale && props.onReconfirm && (
+            <button type="button" class="reconfirm-btn" onClick={() => { setError(''); setStale(false); props.onReconfirm!(); }}>
+              重新确认会话
+            </button>
+          )}
+        </div>
+      ) : null}
       {d.options.length > 0 && (
-        <div class="comp sheet-comp">
+        <div key="sheet-comp" class="comp sheet-comp">
           <textarea
             class="field-in"
             rows={1}

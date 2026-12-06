@@ -1,5 +1,5 @@
 import { useRef, useState } from 'preact/hooks';
-import { agentTargetError, ApiError } from '../api';
+import { agentTargetError, ApiError, isStaleAgentError } from '../api';
 import { slashCommand } from '../../shared/slash-command';
 
 function errorText(e: unknown): string {
@@ -13,12 +13,15 @@ function errorText(e: unknown): string {
 export function Composer(props: {
   placeholder: string;
   working: boolean;
+  disabled?: boolean;
   onSend(text: string): Promise<void>;
   onInterrupt(): Promise<void>;
+  onReconfirm?(): void;
 }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [stale, setStale] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const slash = text.trimStart().startsWith('/');
 
@@ -31,15 +34,17 @@ export function Composer(props: {
 
   async function send() {
     const t = text.trim();
-    if (!t || busy) return;
+    if (!t || busy || props.disabled) return;
     setBusy(true);
     setError('');
+    setStale(false);
     try {
       await props.onSend(t);
       setText('');
       if (ref.current) ref.current.style.height = 'auto';
     } catch (e) {
       setError(errorText(e));
+      setStale(isStaleAgentError(e));
     } finally {
       setBusy(false);
     }
@@ -47,19 +52,30 @@ export function Composer(props: {
 
   async function interrupt() {
     setError('');
+    setStale(false);
     try {
       await props.onInterrupt();
     } catch (e) {
       setError(errorText(e));
+      setStale(isStaleAgentError(e));
     }
   }
 
   return (
     <div class="comp-wrap">
-      {error && <div class="comp-error">{error}</div>}
-      <div class="comp">
+      {error ? (
+        <div key="comp-error" class="comp-error" role="alert">
+          <span>{error}</span>
+          {stale && props.onReconfirm && (
+            <button type="button" class="reconfirm-btn" onClick={() => { setError(''); setStale(false); props.onReconfirm!(); }}>
+              重新确认会话
+            </button>
+          )}
+        </div>
+      ) : null}
+      <div key="comp-input" class="comp">
         {props.working && (
-          <button class="stop" onClick={() => void interrupt()}>
+          <button class="stop" disabled={props.disabled} onClick={() => void interrupt()}>
             ■ 中断
           </button>
         )}
@@ -82,7 +98,7 @@ export function Composer(props: {
             }
           }}
         />
-        <button class="send" aria-label="发送" disabled={busy || !text.trim()} onClick={() => void send()}>
+        <button class="send" aria-label="发送" disabled={busy || props.disabled || !text.trim()} onClick={() => void send()}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
             <path d="M12 19V5M5 12l7-7 7 7" />
           </svg>

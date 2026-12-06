@@ -56,7 +56,7 @@ export class AgentService {
   private readonly refs = new Map<string, { key: string; ref: TranscriptRef; at: number; ownerKey?: string }>();
   private readonly previews = new Map<string, { key: string; text: string }>();
   private readonly changes = new Map<string, { seq: number; at: number | null }>();
-  private readonly completions = new Map<string, number>();
+  private readonly completions = new Map<string, { seq: number; terminalId?: string }>();
   private ready: { ok: boolean; at: number } | null = null;
   private readyProbe: Promise<boolean> | null = null;
   private listing: Promise<AgentsSnapshot> | null = null;
@@ -161,7 +161,7 @@ export class AgentService {
    * 会话被命名或改名时记录不变、标识不变；/new、/resume 换了对话时记录变了、标识随之改变。
    */
   private agentIdentity(raw: RawAgent, { pid, started }: ProcessOwner, ref?: TranscriptRef): string | null {
-    if (ref?.format === null && ref.reason === REASONS.codexConflict) return null;
+    if (ref?.format === null && (ref.reason === REASONS.codexConflict || ref.reason === REASONS.codexBusy)) return null;
     const native = raw.agent_session;
     const session = native?.agent === raw.agent && native.value ? [native.kind, native.value] : null;
     if (!session && started === null) return null;
@@ -193,14 +193,23 @@ export class AgentService {
     return this.refs.get(paneId)?.ref;
   }
 
-  markSeen(paneId: string): void {
-    this.d.seen.set(paneId, this.completions.get(paneId) ?? 0);
+  markSeen(paneId: string, raw?: RawAgent): void {
+    if (raw) {
+      const seq = raw.completion_seq ?? 0;
+      this.completions.set(paneId, { seq, terminalId: raw.terminal_id });
+      this.d.seen.set(paneId, seq, raw.terminal_id);
+      return;
+    }
+    const known = this.completions.get(paneId);
+    if (!known) return;
+    this.d.seen.set(paneId, known.seq, known.terminalId);
   }
 
   private async summarize(a: RawAgent, all: RawAgent[]): Promise<AgentSummary> {
     const ref = await this.ref(a, all);
     const seq = a.completion_seq ?? 0;
-    this.completions.set(a.pane_id, seq);
+    this.completions.set(a.pane_id, { seq, terminalId: a.terminal_id });
+    const seenSeq = this.d.seen.baseline(a.pane_id, seq, a.terminal_id);
     const observedAt = this.observe(a);
     let lastActivityAt: number | null = observedAt;
     if (ref.format) {
@@ -216,7 +225,7 @@ export class AgentService {
       status: a.agent_status,
       preview: await this.preview(a, ref),
       lastActivityAt,
-      unseen: seq > this.d.seen.get(a.pane_id) && (a.agent_status === 'done' || a.agent_status === 'idle'),
+      unseen: seq > seenSeq && (a.agent_status === 'done' || a.agent_status === 'idle'),
       chatMode: ref.format ? 'chat' : 'terminal',
     };
   }
@@ -242,7 +251,8 @@ export class AgentService {
     const key = JSON.stringify([a.terminal_id, a.agent, a.agent_session?.kind, a.agent_session?.value, a.cwd, peers, nativeTitle]);
     const ownerKey = owner && JSON.stringify(owner);
     const cached = this.refs.get(a.pane_id);
-    const ttl = cached?.ref.format === null && cached.ref.reason === REASONS.agyMissing ? AGY_LOG_PENDING_MS : REF_TTL_MS;
+    const pendingRef = cached?.ref.format === null && (cached.ref.reason === REASONS.agyMissing || cached.ref.reason === REASONS.codexBusy);
+    const ttl = pendingRef ? AGY_LOG_PENDING_MS : REF_TTL_MS;
     if (cached && cached.key === key && (ownerKey === undefined || cached.ownerKey === ownerKey) &&
       (cached.ref.format === 'claude' || this.now() - cached.at < ttl)) {
       return cached.ref;

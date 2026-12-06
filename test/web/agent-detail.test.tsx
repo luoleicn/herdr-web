@@ -86,17 +86,97 @@ describe('AgentDetail', () => {
     await findByText('电脑离线');
   });
 
-  it('shows the terminal key error and sends the viewed agent identity', async () => {
+  it('shows the terminal key error, reconfirms in place without auto-resending, and uses the refreshed identity', async () => {
+    let currentAgent = 'agent-old';
     const fetch = vi.fn(async (url: string, init?: RequestInit) => {
-      const key = url.endsWith('/keys');
-      if (key) expect(new Headers(init?.headers).get('x-herdr-agent')).toBe('agent');
-      const body = key ? { error: 'agent_changed' } : { mode: 'terminal', reason: '', agentId: 'agent' };
-      return new Response(JSON.stringify(body), { status: key ? 409 : 200, headers: { 'content-type': 'application/json' } });
+      if (url.endsWith('/keys')) {
+        const sentAgent = new Headers(init?.headers).get('x-herdr-agent');
+        const matched = sentAgent === currentAgent;
+        return new Response(JSON.stringify(matched ? { ok: true } : { error: 'agent_changed' }), {
+          status: matched ? 200 : 409, headers: { 'content-type': 'application/json' },
+        });
+      }
+      const body = url.endsWith('/chat')
+        ? { mode: 'terminal', reason: '', agentId: currentAgent }
+        : { paneId: 'w1:p1', text: 'fixture screen', revision: 1, dialog: null };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
     });
     vi.stubGlobal('fetch', fetch);
-    const { findByRole } = render(<AgentDetail paneId="w1:p1" agent={summary({ paneId: 'w1:p1' })} live={liveStub()} />);
-    fireEvent.click(await findByRole('button', { name: 'Esc' }));
-    expect((await findByRole('alert')).textContent).toBe('会话已切换，请返回列表重新打开');
+    const page = render(<AgentDetail paneId="w1:p1" agent={summary({ paneId: 'w1:p1' })} live={liveStub()} />);
+    await page.findByText('fixture screen');
+    currentAgent = 'agent-new';
+    fireEvent.click(await page.findByRole('button', { name: 'Esc' }));
+    expect((await page.findByRole('alert')).textContent).toContain('会话已变化，请重新确认当前会话');
+    fireEvent.click(page.getByRole('button', { name: '重新确认会话' }));
+    await waitFor(() => {
+      expect(fetch.mock.calls.filter(([u]) => String(u).endsWith('/chat'))).toHaveLength(2);
+      expect(page.getByRole<HTMLButtonElement>('button', { name: 'Esc' }).disabled).toBe(false);
+    });
+    // Reconfirming never resends the failed key by itself.
+    expect(fetch.mock.calls.filter(([u]) => String(u).endsWith('/keys'))).toHaveLength(1);
+    fireEvent.click(page.getByRole('button', { name: 'Esc' }));
+    await waitFor(() => expect(fetch.mock.calls.filter(([u]) => String(u).endsWith('/keys'))).toHaveLength(2));
+    expect(new Headers((fetch.mock.calls.at(-1)?.[1] as RequestInit)?.headers).get('x-herdr-agent')).toBe('agent-new');
+  });
+
+  it('preserves unsent composer draft across in-place session reconfirmation and avoids duplicate capacity opaque errors', async () => {
+    let currentAgent = 'agent-old';
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/prompt')) {
+        const sentAgent = new Headers(init?.headers).get('x-herdr-agent');
+        if (sentAgent !== currentAgent) {
+          return new Response(JSON.stringify({ error: 'agent_changed' }), { status: 409, headers: { 'content-type': 'application/json' } });
+        }
+        return new Response(JSON.stringify({ ok: true }), { headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({
+        mode: 'chat', items: [{ kind: 'assistant', id: 'm1', ts: null, markdown: `回复 ${currentAgent}` }],
+        before: null, end: 10, transcriptId: `tr-${currentAgent}`, agentId: currentAgent,
+      }), { headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetch);
+    const page = render(<AgentDetail paneId="w1:p1" agent={summary({ paneId: 'w1:p1' })} live={liveStub()} />);
+    await page.findByText('回复 agent-old');
+    currentAgent = 'agent-new';
+    const box = page.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.input(box, { target: { value: '保留的草稿消息' } });
+    fireEvent.click(page.getByRole('button', { name: '发送' }));
+    expect((await page.findByRole('alert')).textContent).toContain('会话已变化，请重新确认当前会话');
+    expect(box.value).toBe('保留的草稿消息');
+    fireEvent.click(page.getByRole('button', { name: '重新确认会话' }));
+    await page.findByText('回复 agent-new');
+    expect(box.value).toBe('保留的草稿消息');
+    expect(fetch.mock.calls.filter(([u]) => String(u).endsWith('/prompt'))).toHaveLength(1);
+    fireEvent.click(page.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(box.value).toBe(''));
+    expect(fetch.mock.calls.filter(([u]) => String(u).endsWith('/prompt'))).toHaveLength(2);
+  });
+
+  it('silently fills a missing terminal identity once the pane state updates', async () => {
+    const paneId = 'w1:p1';
+    let currentAgent: string | null = null;
+    let currentReason = '等待同步';
+    const fetch = vi.fn(async (url: string) => {
+      if (url.endsWith('/keys')) {
+        return new Response(JSON.stringify({ ok: true }), { headers: { 'content-type': 'application/json' } });
+      }
+      const body = url.endsWith('/chat')
+        ? { mode: 'terminal', reason: currentReason, agentId: currentAgent }
+        : { paneId, text: 'terminal output', revision: 1, dialog: null };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetch);
+    liveState.value = 'open';
+    const live = liveStub();
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId, chatMode: 'terminal', title: '初始标题' })} live={live} />);
+    await page.findByText('等待同步');
+    currentAgent = 'agent-ready';
+    currentReason = '同步完成';
+    page.rerender(<AgentDetail paneId={paneId} agent={summary({ paneId, chatMode: 'terminal', title: '同步后标题' })} live={live} />);
+    await page.findByText('同步完成');
+    fireEvent.click(page.getByRole('button', { name: 'Esc' }));
+    await waitFor(() => expect(fetch.mock.calls.filter(([u]) => String(u).endsWith('/keys'))).toHaveLength(1));
+    expect(new Headers((fetch.mock.calls.at(-1)?.[1] as RequestInit)?.headers).get('x-herdr-agent')).toBe('agent-ready');
   });
 
   it.each(['Esc', 'Enter'] as const)('keeps chat mounted and closes the picker when %s returns to the Codex input', async (finish) => {
@@ -384,5 +464,32 @@ describe('AgentDetail', () => {
     await findByText('正在输出…');
     rerender(<AgentDetail paneId={paneId} agent={{ ...agent, status: 'done' }} live={live} />);
     expect(queryByText(/正在输出/)).toBeNull();
+  });
+
+  it('keeps ConfirmSheet in sent state when screen revision increments with the same dialog', async () => {
+    const paneId = 'w1:p1';
+    const dialog = {
+      title: '需要你确认',
+      detail: 'rm -rf dist',
+      options: [
+        { key: '1', label: 'Yes', labelZh: '允许', role: 'allow' as const },
+        { key: '3', label: 'No', labelZh: '拒绝', role: 'deny' as const },
+      ],
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const body = url.endsWith('/chat')
+        ? { mode: 'chat', items: [], before: null, end: 10, transcriptId: 'fixture', agentId: 'agent' }
+        : url.includes('/screen')
+          ? { paneId, text: 'Allow?', revision: 1, dialog }
+          : { ok: true };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    }));
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'blocked' })} live={liveStub()} />);
+    fireEvent.click(await page.findByRole('button', { name: '允许' }));
+    await page.findByText('已发送，等待 agent 继续…');
+    // Echo redraw increments revision before leaving blocked; buttons must NOT reappear for the same dialog.
+    handleServerMsg({ type: 'screen', snapshot: { paneId, text: 'Allow? 1', revision: 2, dialog } });
+    expect(page.getByText('已发送，等待 agent 继续…')).toBeTruthy();
+    expect(page.queryByRole('button', { name: '允许' })).toBeNull();
   });
 });

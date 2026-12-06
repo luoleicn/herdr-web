@@ -1,8 +1,8 @@
 import { readJson, writeJsonAtomic } from '../jsonfile.js';
 
 const RETENTION_MS = 5 * 60_000;
-const MAX_RECEIPTS = 1024;
-const MAX_RECEIPTS_PER_DEVICE = 128;
+const MAX_RECEIPTS = 2048;
+const MAX_RECEIPTS_PER_DEVICE = 512;
 const MAX_IN_FLIGHT = 16;
 
 export class OperationError extends Error {
@@ -27,8 +27,12 @@ export class OperationReceipts {
     if (!this.file) return;
     const now = Date.now();
     const data = readJson<{ receipts?: Record<string, Stored> }>(this.file, {});
-    for (const [key, r] of Object.entries(data.receipts ?? {})) {
-      if (r && typeof r.fingerprint === 'string' && typeof r.expiresAt === 'number' && r.expiresAt > now) this.stored.set(key, r);
+    const valid = Object.entries(data.receipts ?? {}).filter(
+      ([, r]) => r && typeof r.fingerprint === 'string' && typeof r.expiresAt === 'number' && r.expiresAt > now,
+    );
+    valid.sort(([, a], [, b]) => a.expiresAt - b.expiresAt);
+    for (const [key, r] of valid.slice(-MAX_RECEIPTS)) {
+      this.stored.set(key, r);
     }
   }
 
@@ -65,12 +69,19 @@ export class OperationReceipts {
       return Promise.reject(new OperationError('agent_outcome_unknown', 504));
     }
     if (this.inFlight.has(paneId)) throw new OperationError('operation_busy', 409);
-    const perDevice = key ? [...this.receipts.keys()].filter((id) => device(id) === device(key)).length : 0;
-    if (this.inFlight.size >= MAX_IN_FLIGHT || (key && (this.receipts.size >= MAX_RECEIPTS || perDevice >= MAX_RECEIPTS_PER_DEVICE))) {
-      throw new OperationError('operation_capacity', 503);
+    if (this.inFlight.size >= MAX_IN_FLIGHT) throw new OperationError('operation_capacity', 503);
+    if (key) {
+      const activeKeys = new Set([...this.receipts.keys(), ...this.stored.keys()]);
+      const targetDevice = device(key);
+      let perDevice = 0;
+      for (const id of activeKeys) if (device(id) === targetDevice) perDevice++;
+      if (activeKeys.size >= MAX_RECEIPTS || perDevice >= MAX_RECEIPTS_PER_DEVICE) {
+        throw new OperationError('operation_capacity', 503);
+      }
     }
     this.inFlight.add(paneId);
     if (key) this.record(key, { fingerprint, state: 'started' });
+    let entry: { fingerprint: string; result: Promise<{ ok: true }>; expiresAt: number } | undefined;
     const result = Promise.resolve().then(action).then(
       (value) => {
         if (key) this.record(key, { fingerprint, state: 'ok' });
@@ -78,18 +89,24 @@ export class OperationReceipts {
       },
       (err: unknown) => {
         if (key) {
-          // OperationError 有明确结论（含"结果未知"），可以重放；其他错误发生在发送之前，允许重新执行
-          if (err instanceof OperationError) this.record(key, { fingerprint, state: 'error', code: err.code, status: err.status });
-          else this.record(key, null);
+          // OperationError 有明确结论（含已发生终端输入后的失败与"结果未知"），保留回执；尚未触达终端的错误释放回执以允许同 ID 重试
+          if (err instanceof OperationError) {
+            this.record(key, { fingerprint, state: 'error', code: err.code, status: err.status });
+          } else {
+            this.receipts.delete(key);
+            this.record(key, null);
+          }
         }
         throw err;
       },
     ).finally(() => {
       this.inFlight.delete(paneId);
-      const receipt = key ? this.receipts.get(key) : undefined;
-      if (receipt) receipt.expiresAt = Date.now() + RETENTION_MS;
+      if (key && entry && this.receipts.get(key) === entry) entry.expiresAt = Date.now() + RETENTION_MS;
     });
-    if (key) this.receipts.set(key, { fingerprint, result, expiresAt: Infinity });
+    if (key) {
+      entry = { fingerprint, result, expiresAt: Infinity };
+      this.receipts.set(key, entry);
+    }
     return result;
   }
 }

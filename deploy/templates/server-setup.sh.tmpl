@@ -322,8 +322,8 @@ fi
   echo '    AllowAgentForwarding no'
   echo '    PasswordAuthentication no'
   printf '    ForceCommand %s\n' "$NOLOGIN"
-  echo '    ClientAliveInterval 30'
-  echo '    ClientAliveCountMax 3'
+  echo '    ClientAliveInterval 15'
+  echo '    ClientAliveCountMax 2'
   if [ "${SSH_MAJ:-0}" -gt 7 ] || { [ "${SSH_MAJ:-0}" -eq 7 ] && [ "${SSH_MIN:-0}" -ge 8 ]; }; then
     echo "    PermitListen 127.0.0.1:$REMOTE_PORT"
   fi

@@ -130,6 +130,37 @@ describe('AgentService', () => {
     expect((await svc.list()).groups[0]!.agents[0]!.unseen).toBe(true);
   });
 
+  it('resets seen baseline on pane reuse or seq rollback, avoids clobbering on restart, and bounds seen entries', async () => {
+    const { svc, state, config } = await setup({
+      agents: [agent({ pane_id: 'w1:p1', terminal_id: 'term-1', agent_status: 'done', completion_seq: 20 })],
+    });
+    await svc.list();
+    svc.markSeen('w1:p1');
+    expect((await svc.list()).groups[0]!.agents[0]!.unseen).toBe(false);
+
+    // A fresh AgentService (gateway restart) calling markSeen without prior list() must not reset seen=20 to 0.
+    const restarted = new AgentService({
+      herdr: new HerdrClient({ socketPath: fake!.socketPath, timeoutMs: 1000 }),
+      config,
+      seen: new SeenStore(join(config.paths.dataDir, 'seen.json')),
+      now: () => clock.now,
+    });
+    restarted.markSeen('w1:p1');
+    expect((await restarted.list()).groups[0]!.agents[0]!.unseen).toBe(false);
+
+    // Herdr restart or new terminal reusing w1:p1 resets completion_seq to 1: unseen must light up again.
+    state.agents = [agent({ pane_id: 'w1:p1', terminal_id: 'term-2', agent_status: 'done', completion_seq: 1, revision: 3 })];
+    expect((await restarted.list()).groups[0]!.agents[0]!.unseen).toBe(true);
+
+    // Bounded capacity evicts the oldest pane entries.
+    const boundedFile = join(mkdtempSync(join(tmpdir(), 'hw-seen-')), 'seen.json');
+    const bounded = new SeenStore(boundedFile, 3);
+    for (const [id, seq] of [['p1', 1], ['p2', 2], ['p3', 3], ['p4', 4]] as const) bounded.set(id, seq);
+    const reloaded = new SeenStore(boundedFile, 3);
+    expect(reloaded.get('p1')).toBe(0);
+    expect(reloaded.get('p4')).toBe(4);
+  });
+
   it('chatMode', async () => {
     const { svc } = await setup({
       agents: [

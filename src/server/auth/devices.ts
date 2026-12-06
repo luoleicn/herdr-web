@@ -1,4 +1,4 @@
-import { readJson, writeJsonAtomic } from '../jsonfile.js';
+import { CachedJson } from '../jsonfile.js';
 
 export interface Device {
   id: string;
@@ -9,24 +9,29 @@ export interface Device {
   createdAt: number;
 }
 
-/** 每次操作都读盘：CLI（如 revoke）对文件的修改能立即被运行中的网关看到。 */
+/** 带 stat(ino/mtime) 校验的内存缓存：CLI（如 revoke）原子替换文件后仍能被运行中的网关立即看到。 */
 export class DeviceStore {
-  constructor(private readonly file: string) {}
+  private readonly store: CachedJson<Device[]>;
 
-  private get devices(): Device[] {
-    return readJson<Device[]>(this.file, []);
+  constructor(file: string) {
+    this.store = new CachedJson<Device[]>(file, []);
+  }
+
+  private get devices(): readonly Device[] {
+    return this.store.read();
   }
 
   private set devices(v: Device[]) {
-    writeJsonAtomic(this.file, v);
+    this.store.write(v);
   }
 
   list(): Device[] {
-    return [...this.devices];
+    return this.devices.map((d) => ({ ...d }));
   }
 
   get(id: string): Device | null {
-    return this.devices.find((d) => d.id === id) ?? null;
+    const hit = this.devices.find((d) => d.id === id);
+    return hit ? { ...hit } : null;
   }
 
   add(d: Device): void {
@@ -62,10 +67,7 @@ export class DeviceStore {
 
   updateCounter(id: string, n: number): void {
     const all = this.devices;
-    const d = all.find((x) => x.id === id);
-    if (d) {
-      d.counter = n;
-      this.devices = all;
-    }
+    if (!all.some((x) => x.id === id)) return;
+    this.devices = all.map((x) => (x.id === id ? { ...x, counter: n } : x));
   }
 }

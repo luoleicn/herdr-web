@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
 import { renderAnsi } from '../../src/web/ansi.js';
+import { codexInputVisible } from '../../src/shared/slash-command.js';
 
 function render(text: string): HTMLElement {
   const el = document.createElement('div');
@@ -39,5 +40,19 @@ describe('renderAnsi', () => {
     renderAnsi('one', el);
     renderAnsi('two', el);
     expect(el.textContent).toBe('two');
+  });
+
+  it('handles ITU colon SGR subparameters without leaking raw escapes or misreading zero subparams', () => {
+    const el = render('\x1b[1;4:3;38:2::12:34:56;58:2::255:0:0mCurly\x1b[4:0mPlainBold');
+    const spans = [...el.querySelectorAll('span')];
+    expect(el.textContent).toBe('CurlyPlainBold');
+    expect(spans[0]!.style.color).toBe('rgb(12, 34, 56)');
+    expect(spans[0]!.style.textDecoration).toBe('underline');
+    expect(spans[0]!.style.fontWeight).toBe('700');
+    // 4:0 disables underline without resetting bold (0) or color.
+    expect(spans[1]!.style.textDecoration).toBe('');
+    expect(spans[1]!.style.fontWeight).toBe('700');
+    expect(spans[1]!.style.color).toBe('rgb(12, 34, 56)');
+    expect(codexInputVisible('────────\n\x1b[38:2::120:120:120m› Ask Codex to do anything\x1b[0m\n────────')).toBe(true);
   });
 });

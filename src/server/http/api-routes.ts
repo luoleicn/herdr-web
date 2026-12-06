@@ -59,21 +59,41 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       return reply.code(500).send({ error: 'internal' });
     });
 
-    function write(req: FastifyRequest<PaneParams>, action: string, run: () => Promise<void | 'skipped'>) {
+    function toTouchedError(err: unknown): OperationError {
+      if (err instanceof OperationError) return err;
+      if (err instanceof PolicyError) {
+        return new OperationError(err.code, err.code === 'not_agent_pane' || err.code === 'agent_changed' ? 409 : 400);
+      }
+      if (err instanceof HerdrUnavailableError) {
+        return new OperationError(err.possiblySent ? 'agent_outcome_unknown' : 'herdr_unavailable', err.possiblySent ? 504 : 503);
+      }
+      if (err instanceof HerdrError) {
+        if (err.code === 'agent_blocked' || err.code === 'agent_not_ready') return new OperationError(err.code, 409);
+        if (err.code === 'pane_not_found' || err.code === 'agent_not_found') return new OperationError('not_agent_pane', 409);
+        return new OperationError('herdr_error', 502);
+      }
+      return new OperationError('internal', 500);
+    }
+
+    function write(req: FastifyRequest<PaneParams>, action: string, run: (markTouched: () => void) => Promise<void | 'skipped'>) {
       const id = req.headers['x-herdr-operation'];
       if (id !== undefined && (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id))) throw new PolicyError('bad_request');
       const key = id ? `${req.deviceId}:${id}` : null;
       const paneId = req.params.paneId;
       const fingerprint = key ? opaqueIdentity('operation', [paneId, action, req.headers['x-herdr-agent'], req.body]) : '';
       return receipts.run(paneId, key, fingerprint, async () => {
+        let touched = false;
+        const markTouched = () => { touched = true; };
         let result: void | 'skipped';
         try {
-          result = await run();
-        } catch (err) {
+          result = await run(markTouched);
+        } catch (rawErr) {
+          // 一旦已经向终端发出过输入（例如 /model 退出 Hooks 已按 Esc），后续报错必须保留回执，防止同 ID 重试重复按键
+          const err = touched ? toTouchedError(rawErr) : rawErr;
           // 先判断"结果未知"：agent_reject_followup_unknown 也以 agent_reject_ 开头，但不是 partial
           if (err instanceof OperationError && err.code.endsWith('_unknown')) {
             d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, outcome: 'unknown' });
-          } else if (err instanceof OperationError && err.code.startsWith('agent_reject_')) {
+          } else if (touched || (err instanceof OperationError && err.code.startsWith('agent_reject_'))) {
             d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, outcome: 'partial' });
           }
           throw err;
@@ -84,16 +104,24 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       });
     }
 
-    async function dispatch(method: 'agent.prompt' | 'agent.send_keys' | 'pane.send_text', params: Record<string, unknown>) {
+    async function dispatch(
+      markTouched: () => void,
+      method: 'agent.prompt' | 'agent.send_keys' | 'pane.send_text',
+      params: Record<string, unknown>,
+    ) {
       try {
         await d.herdr.request(method, params);
+        markTouched();
       } catch (err) {
-        if (err instanceof HerdrUnavailableError && err.possiblySent) throw new OperationError('agent_outcome_unknown', 504);
+        if (err instanceof HerdrUnavailableError && err.possiblySent) {
+          markTouched();
+          throw new OperationError('agent_outcome_unknown', 504);
+        }
         throw err;
       }
     }
 
-    async function prepareSlashInput(raw: RawAgent, expected: unknown, text: string): Promise<boolean> {
+    async function prepareSlashInput(raw: RawAgent, expected: unknown, text: string, markTouched: () => void): Promise<boolean> {
       if (raw.agent !== 'codex' || !slashCommand(text)) return true;
       const paneId = raw.pane_id;
       const read = async () => codexScreen(await readVisible(d.herdr, paneId));
@@ -105,7 +133,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
           if (view !== hooksView) continue;
           const current = await assertAgentTarget(d.agents, paneId, expected);
           if (current.agent_status === 'working' || current.agent_status === 'blocked') break;
-          await dispatch('agent.send_keys', { target: paneId, keys: ['esc'] });
+          await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: ['esc'] });
           for (let waited = 0; waited < HOOKS_EXIT_WAIT_MS; waited += HOOKS_EXIT_POLL_MS) {
             await delay(HOOKS_EXIT_POLL_MS);
             view = await read();
@@ -135,7 +163,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       if (raw !== undefined && !isIdentity(transcriptId)) throw new TranscriptChangedError();
       const r = await d.agents.resolve(req.params.paneId, before === undefined);
       if (!r) throw new PolicyError('not_agent_pane');
-      d.agents.markSeen(req.params.paneId);
+      d.agents.markSeen(req.params.paneId, r.raw);
       if (!r.transcript.format) {
         if (before !== undefined) throw new TranscriptChangedError();
         return { mode: 'terminal', reason: r.transcript.reason, agentId: r.agentId };
@@ -149,41 +177,41 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       return readScreen(d.herdr, raw, req.query.view === 'visible');
     });
 
-    app.post<PaneParams & { Body: { text?: unknown } }>('/api/agents/:paneId/prompt', (req) => write(req, 'prompt', async () => {
+    app.post<PaneParams & { Body: { text?: unknown } }>('/api/agents/:paneId/prompt', (req) => write(req, 'prompt', async (markTouched) => {
       const text = textParam(req.body?.text, 8000, { multiline: true });
       const expected = req.headers['x-herdr-agent'];
       const raw = await assertAgentTarget(d.agents, req.params.paneId, expected);
-      if (!(await prepareSlashInput(raw, expected, text))) return 'skipped';
-      await dispatch('agent.prompt', { target: raw.pane_id, text });
+      if (!(await prepareSlashInput(raw, expected, text, markTouched))) return 'skipped';
+      await dispatch(markTouched, 'agent.prompt', { target: raw.pane_id, text });
     }));
 
     app.post<PaneParams & { Body: { keys?: unknown; dialog?: { title?: unknown; detail?: unknown } } }>(
       '/api/agents/:paneId/keys',
-      (req) => write(req, 'keys', async () => {
+      (req) => write(req, 'keys', async (markTouched) => {
         const keys = toHerdrKeys(req.body?.keys);
         const paneId = req.params.paneId;
         // 先确认是 agent 的 pane，再读它的画面
         const raw = await assertAgentTarget(d.agents, paneId, req.headers['x-herdr-agent']);
         await checkDialog(raw.pane_id, req.body?.dialog);
-        await dispatch('agent.send_keys', { target: raw.pane_id, keys });
+        await dispatch(markTouched, 'agent.send_keys', { target: raw.pane_id, keys });
       }),
     );
 
-    app.post<PaneParams & { Body: { text?: unknown } }>('/api/agents/:paneId/text', (req) => write(req, 'text', async () => {
+    app.post<PaneParams & { Body: { text?: unknown } }>('/api/agents/:paneId/text', (req) => write(req, 'text', async (markTouched) => {
       const text = textParam(req.body?.text, 4000, { multiline: false });
       const expected = req.headers['x-herdr-agent'];
       const raw = await assertAgentTarget(d.agents, req.params.paneId, expected);
-      if (text === '/') await prepareSlashInput(raw, expected, text);
-      await dispatch('pane.send_text', { pane_id: raw.pane_id, text });
+      if (text === '/') await prepareSlashInput(raw, expected, text, markTouched);
+      await dispatch(markTouched, 'pane.send_text', { pane_id: raw.pane_id, text });
     }));
 
     app.post<PaneParams & { Body: { text?: unknown; dialog?: { title?: unknown; detail?: unknown } } }>(
-      '/api/agents/:paneId/reject', (req) => write(req, 'reject', async () => {
+      '/api/agents/:paneId/reject', (req) => write(req, 'reject', async (markTouched) => {
       const text = textParam(req.body?.text, 8000, { multiline: true });
       const expected = req.headers['x-herdr-agent'];
       const raw = await assertAgentTarget(d.agents, req.params.paneId, expected);
       await checkDialog(raw.pane_id, req.body?.dialog);
-      await dispatch('agent.send_keys', { target: raw.pane_id, keys: ['esc'] });
+      await dispatch(markTouched, 'agent.send_keys', { target: raw.pane_id, keys: ['esc'] });
       try {
         await d.herdr.request(
           'agent.wait',

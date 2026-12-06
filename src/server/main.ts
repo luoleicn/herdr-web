@@ -38,6 +38,7 @@ export function buildDeps(config: Config) {
     sessions: new SessionStore(join(data, 'sessions.json')),
     enroll: new EnrollCodes(join(data, 'enroll.json')),
     limiter: new TokenBucket({ capacity: 10, refillPerMs: 10 / 60_000 }),
+    loginLimiter: new TokenBucket({ capacity: 60, refillPerMs: 60 / 60_000 }),
     audit: new AuditLog(join(config.paths.stateDir, 'audit.log')),
     verifier: simpleWebAuthnVerifier(),
   };

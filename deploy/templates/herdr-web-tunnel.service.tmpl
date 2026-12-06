@@ -1,12 +1,15 @@
 [Unit]
 Description=herdr-web SSH reverse tunnel
 After=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 ExecStart={{SSH}} {{ARGS}}
 Restart=always
 RestartSec=5
+RestartSteps=5
+RestartMaxDelaySec=60
 
 [Install]
 WantedBy=default.target

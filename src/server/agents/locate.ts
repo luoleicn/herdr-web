@@ -14,6 +14,7 @@ export const REASONS = {
   codexAmbiguous: '同一目录下有多个 Codex，无法确定对话记录',
   codexUnconfirmed: '无法从近期记录中唯一确定这个 Codex 的对话',
   codexConflict: '窗格的会话上报与当前标题指向不同对话，等待同步',
+  codexBusy: 'Codex 状态库正忙，等待确认当前对话',
   codexMissing: '找不到 Codex 对话记录',
   agyUnreported: '等待 Herdr 上报 Antigravity CLI 会话，请在终端发出一条消息',
   agyMissing: '找不到当前 Antigravity CLI 会话记录',
@@ -67,6 +68,7 @@ export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Pro
       if (!path) return { format: null, reason: REASONS.codexMissing };
       if (name) {
         const match = await findCodexByTitle(name, agent.cwd, root);
+        if (match.status === 'busy') return { format: null, reason: REASONS.codexBusy };
         if (match.status === 'found' && match.path !== path) return { format: null, reason: REASONS.codexConflict };
       }
       return { format: 'codex', path, root };
@@ -80,6 +82,7 @@ export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Pro
       const match = await findCodexByTitle(name, agent.cwd, root);
       if (match.status === 'found') return { format: 'codex', path: match.path, root };
       if (match.status === 'ambiguous') return { format: null, reason: REASONS.codexUnconfirmed };
+      if (match.status === 'busy') return { format: null, reason: REASONS.codexBusy };
     }
     let started = ctx.codexStart;
     if (started === undefined) {
