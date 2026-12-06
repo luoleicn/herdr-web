@@ -1,0 +1,326 @@
+<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,"SF Pro Text","Inter","PingFang SC","Noto Sans CJK SC",sans-serif;background:#e9e9ee;padding:28px 24px;color:#1c1c1e;-webkit-font-smoothing:antialiased}
+h1{font-size:22px;margin-bottom:4px}
+.sub{color:#666;font-size:13.5px;margin-bottom:22px}
+.row{display:flex;gap:28px;justify-content:center;margin-bottom:10px}
+.rowtitle{font-size:16px;font-weight:700;margin:6px 0 14px 4px}
+.rowtitle span{font-weight:400;color:#666;font-size:13px;margin-left:8px}
+
+/* ---------- theme tokens ---------- */
+.light{--bg:#f4f4f7;--card:#fff;--card2:#f0f0f4;--text:#16161a;--muted:#8a8a96;--line:#e6e6ec;--accent:#5b5bd6;--accentFg:#fff;--me:#5b5bd6;--meFg:#fff;--code:#f3f3f7;--codeFg:#3a3a46;--shadow:0 1px 2px rgba(20,20,40,.06),0 4px 14px rgba(20,20,40,.05);--amberBg:#fff7e8;--amber:#e08a00;--green:#1fa463;--blue:#3b82f6;--gray:#a1a1aa;--red:#e5484d;--sheet:#fff}
+.dark{--bg:#0b0b0f;--card:#16161c;--card2:#1d1d25;--text:#ededf2;--muted:#8b8b9a;--line:#24242d;--accent:#8b7cf6;--accentFg:#fff;--me:#2a2640;--meFg:#e9e6ff;--code:#101016;--codeFg:#c9c9d6;--shadow:0 0 0 1px #20202a;--amberBg:#2a2112;--amber:#f5b041;--green:#3ddc97;--blue:#60a5fa;--gray:#5d5d6b;--red:#ff6369;--sheet:#17171e}
+
+.phone{width:320px;height:680px;border-radius:46px;background:#111;padding:9px;box-shadow:0 20px 50px rgba(0,0,0,.22)}
+.screen{width:100%;height:100%;border-radius:38px;overflow:hidden;background:var(--bg);color:var(--text);display:flex;flex-direction:column;position:relative}
+.sb{height:40px;display:flex;align-items:center;justify-content:space-between;padding:0 26px 0 30px;font-size:13px;font-weight:600;flex-shrink:0}
+.sb .isl{width:92px;height:26px;background:#000;border-radius:14px;position:absolute;left:50%;top:9px;transform:translateX(-50%)}
+.sb i{font-style:normal;letter-spacing:1px;font-size:11px}
+
+/* ---------- list ---------- */
+.lh{padding:6px 20px 10px;display:flex;align-items:flex-end;justify-content:space-between}
+.lh h2{font-size:30px;font-weight:750;letter-spacing:-.5px}
+.conn{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;margin-top:3px}
+.conn b{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 22%,transparent)}
+.avatar{width:34px;height:34px;border-radius:50%;background:var(--card);box-shadow:var(--shadow);display:grid;place-items:center;color:var(--muted)}
+.chips{display:flex;gap:7px;padding:4px 20px 14px;overflow:hidden}
+.chip{font-size:12.5px;padding:6px 12px;border-radius:20px;background:var(--card);box-shadow:var(--shadow);white-space:nowrap;color:var(--muted);font-weight:550}
+.chip.on{background:var(--text);color:var(--bg);box-shadow:none}
+.chip em{font-style:normal;opacity:.65;margin-left:4px}
+.ws{font-size:11.5px;font-weight:650;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;padding:6px 22px 8px;display:flex;justify-content:space-between}
+.list{padding:0 14px;display:flex;flex-direction:column;gap:9px}
+.item{background:var(--card);border-radius:18px;padding:12px 13px;display:flex;gap:11px;box-shadow:var(--shadow);position:relative}
+.item.blocked{box-shadow:0 0 0 1.5px var(--amber),var(--shadow)}
+.ic{width:36px;height:36px;border-radius:11px;flex-shrink:0;display:grid;place-items:center;font-size:17px;font-weight:700}
+.ic.claude{background:#f3e6dc;color:#d9773b}.dark .ic.claude{background:#2e211a;color:#f0935a}
+.ic.codex{background:#e7e7ec;color:#222;font-family:Menlo,monospace;font-size:13px}.dark .ic.codex{background:#23232b;color:#ddd}
+.mid{flex:1;min-width:0}
+.t{font-size:14.5px;font-weight:620;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.1px}
+.p{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.p code{font-family:Menlo,monospace;font-size:11.5px;color:var(--text);opacity:.85}
+.right{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex-shrink:0}
+.time{font-size:11px;color:var(--muted)}
+.pill{font-size:11px;font-weight:650;padding:3px 8px;border-radius:10px;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.pill b{width:6px;height:6px;border-radius:50%;background:currentColor}
+.pill.blocked{background:var(--amberBg);color:var(--amber)}
+.pill.working{background:color-mix(in srgb,var(--blue) 13%,transparent);color:var(--blue)}
+.pill.done{background:color-mix(in srgb,var(--green) 13%,transparent);color:var(--green)}
+.pill.idle{background:var(--card2);color:var(--muted)}
+.pill.working b{box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 25%,transparent)}
+.unread{position:absolute;left:-3px;top:50%;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:var(--green)}
+
+/* ---------- detail ---------- */
+.dh{display:flex;align-items:center;gap:10px;padding:4px 14px 10px}
+.back{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--card);box-shadow:var(--shadow);flex-shrink:0}
+.dh .mid .t{font-size:15px}
+.dh .mid .p{font-size:11.5px;margin-top:1px}
+.seg{margin:0 14px 6px;background:var(--card2);border-radius:11px;padding:3px;display:flex;font-size:12.5px;font-weight:600}
+.seg span{flex:1;text-align:center;padding:6px;border-radius:9px;color:var(--muted)}
+.seg .on{background:var(--card);color:var(--text);box-shadow:var(--shadow)}
+.msgs{flex:1;overflow:hidden;padding:8px 16px 0;display:flex;flex-direction:column;gap:10px;font-size:14px;line-height:1.55}
+.div{text-align:center;font-size:11px;color:var(--muted)}
+.me{align-self:flex-end;max-width:82%;background:var(--me);color:var(--meFg);padding:9px 13px;border-radius:18px 18px 5px 18px;font-size:14px}
+.tool{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);padding:7px 11px;background:var(--card);border-radius:12px;box-shadow:var(--shadow);align-self:flex-start}
+.tool code{font-family:Menlo,monospace;font-size:11.5px;color:var(--codeFg)}
+.tool .ok{color:var(--green)}
+.ai p{margin-bottom:4px}
+.ai code{font-family:Menlo,monospace;font-size:12px;background:var(--code);color:var(--codeFg);padding:1px 5px;border-radius:5px}
+.ai ul{padding-left:18px}
+.ai li{margin:1px 0}
+.sheet{background:var(--sheet);border-radius:24px 24px 0 0;padding:10px 16px 12px;box-shadow:0 -8px 30px rgba(0,0,0,.12);border-top:1px solid var(--line)}
+.grab{width:36px;height:4px;border-radius:2px;background:var(--line);margin:0 auto 10px}
+.ask-h{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700}
+.ask-h .dotA{width:22px;height:22px;border-radius:7px;background:var(--amberBg);color:var(--amber);display:grid;place-items:center;font-size:13px}
+.ask-s{font-size:12px;color:var(--muted);margin:3px 0 8px 30px}
+.cmd{font-family:Menlo,monospace;font-size:12.5px;background:var(--code);color:var(--codeFg);padding:9px 11px;border-radius:10px;margin-bottom:10px;border:1px solid var(--line)}
+.cmd span{color:var(--muted)}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.btn{border-radius:13px;padding:11px 0;text-align:center;font-size:13.5px;font-weight:650}
+.btn.pri{background:var(--accent);color:var(--accentFg);grid-column:span 2}
+.btn.sec{background:var(--card2);color:var(--text)}
+.btn.dan{background:color-mix(in srgb,var(--red) 12%,transparent);color:var(--red)}
+.comp{display:flex;align-items:center;gap:8px;padding:10px 12px 22px;background:var(--bg)}
+.field{flex:1;background:var(--card);border-radius:22px;padding:10px 14px;font-size:13.5px;color:var(--muted);box-shadow:var(--shadow)}
+.send{width:38px;height:38px;border-radius:50%;background:var(--accent);display:grid;place-items:center;flex-shrink:0}
+.stop{width:38px;height:38px;border-radius:50%;background:var(--card);box-shadow:var(--shadow);display:grid;place-items:center;flex-shrink:0}
+.cap{width:320px;font-size:13px;line-height:1.6;color:#444;margin-top:12px}
+.col{display:flex;flex-direction:column;align-items:center}
+.home{width:110px;height:4px;border-radius:2px;background:var(--text);opacity:.85;position:absolute;bottom:7px;left:50%;transform:translateX(-50%)}
+
+.ic{position:relative}
+.sd{position:absolute;right:-3px;bottom:-3px;width:12px;height:12px;border-radius:50%;border:2.5px solid var(--card)}
+.sd.blocked{background:var(--amber)}.sd.working{background:var(--blue)}.sd.done{background:var(--green)}.sd.idle{background:var(--gray)}
+.tr{display:flex;align-items:baseline;gap:8px}.tr .t{flex:1;min-width:0}
+.st{font-weight:650}.st.blocked{color:var(--amber)}.st.working{color:var(--blue)}.st.done{color:var(--green)}.st.idle{color:var(--muted);font-weight:500}
+.item.unseen .t::after{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);margin-left:6px;vertical-align:middle}
+</style></head>
+<style>
+body{padding:26px 24px 30px;font-family:-apple-system,"Inter","Noto Sans CJK SC",sans-serif}
+.row{gap:30px}
+.lh-act{display:flex;gap:8px;align-items:center}
+.plus{width:34px;height:34px;border-radius:50%;background:var(--accent);color:var(--accentFg);display:grid;place-items:center;font-size:22px;font-weight:500;line-height:1;box-shadow:0 4px 12px color-mix(in srgb,var(--accent) 35%,transparent)}
+.plus{position:relative}.new::after{content:"";position:absolute;inset:-7px;border:2.5px dashed #e5484d;border-radius:50%}
+.nh{display:flex;align-items:center;gap:10px;padding:4px 14px 10px}
+.nh .t{font-size:17px;font-weight:700}
+.search{margin:0 14px 10px;background:var(--card);border-radius:12px;padding:9px 12px;font-size:13px;color:var(--muted);box-shadow:var(--shadow);display:flex;gap:7px;align-items:center}
+.chips.sm{padding:0 14px 10px}
+.chips.sm .chip{font-size:12px;padding:5px 11px}
+.grp{font-size:11px;font-weight:650;color:var(--muted);letter-spacing:.5px;padding:4px 20px 7px}
+.list.tight{gap:7px}
+.item.s{padding:10px 11px;gap:10px;border-radius:15px}
+.item.s .ic{width:32px;height:32px;border-radius:10px;font-size:15px}
+.item.s .t{font-size:13.5px}
+.item.s .p{font-size:11.5px;margin-top:2px}
+.act{font-size:11px;font-weight:650;padding:4px 8px;border-radius:10px;background:var(--card2);color:var(--accent);white-space:nowrap;align-self:center}
+.act.run{background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
+.ic.gemini{background:#e3ecfd;color:#3b6fe0;font-size:15px}
+.dim{position:absolute;inset:0;background:rgba(10,10,20,.38)}
+.sheet.abs{position:absolute;left:0;right:0;bottom:0;padding:10px 16px 24px}
+.kv{font-size:12.5px;color:var(--muted);line-height:1.75;margin:6px 0 10px}
+.kv b{color:var(--text);font-weight:600}
+.quote{font-size:12.5px;background:var(--card2);border-radius:10px;padding:8px 10px;color:var(--text);margin-bottom:10px;line-height:1.5}
+.where{font-size:12px;display:flex;gap:6px;align-items:flex-start;color:var(--muted);margin-bottom:12px;line-height:1.5}
+.btn.pri.full{grid-column:span 2}
+.cap b{color:#111}
+.tag{display:inline-block;font-size:10.5px;font-weight:650;padding:1px 6px;border-radius:6px;background:var(--card2);color:var(--muted);margin-left:5px;vertical-align:1px}
+.sect{font-size:11.5px;font-weight:650;color:var(--muted);padding:6px 20px 7px;display:flex;justify-content:space-between}
+.opts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:0 14px 6px}
+.opt{background:var(--card);border-radius:14px;padding:10px 6px 9px;text-align:center;box-shadow:var(--shadow);display:flex;flex-direction:column;align-items:center;gap:5px}
+.opt .ic{width:30px;height:30px;border-radius:9px;font-size:14px}
+.opt .n{font-size:12.5px;font-weight:650}
+.opt .d{font-size:10.5px;color:var(--muted)}
+.opt.on{box-shadow:0 0 0 2px var(--accent),var(--shadow)}
+.dir{background:var(--card);border-radius:14px;padding:7px 11px;display:flex;gap:10px;align-items:center;box-shadow:var(--shadow)}
+.dir.on{box-shadow:0 0 0 2px var(--accent),var(--shadow)}
+.fi{width:28px;height:28px;border-radius:8px;background:var(--card2);display:grid;place-items:center;font-size:14px;flex-shrink:0}
+.dir .t{font-size:13px}.dir .p{font-size:11px;margin-top:1px}
+.more{font-size:12.5px;color:var(--accent);font-weight:600;padding:9px 20px 4px}
+.ta{margin:0 14px;background:var(--card);border-radius:12px;padding:10px 12px;font-size:12.5px;color:var(--muted);box-shadow:var(--shadow);height:54px}
+.foot{position:absolute;left:0;right:0;bottom:0;padding:8px 14px 22px;background:var(--bg)}
+.foot .where{margin-bottom:8px;font-size:11.5px}
+.foot .btn{padding:12px 0}
+.crumb{padding:0 20px 10px;font-size:13px;color:var(--muted)}
+.crumb b{color:var(--text)}
+.crumb span{color:var(--accent);font-weight:600}
+.warn{background:var(--amberBg);color:var(--amber);border-radius:12px;padding:9px 11px;font-size:12px;line-height:1.5;margin:0 0 10px}
+.git{font-size:10px;font-weight:700;color:var(--green);background:color-mix(in srgb,var(--green) 12%,transparent);padding:1px 5px;border-radius:5px;margin-left:5px;vertical-align:1px}
+.chev{color:var(--muted);font-size:16px}
+.bubble{align-self:flex-end;max-width:84%;background:var(--me);color:var(--meFg);padding:9px 13px;border-radius:18px 18px 5px 18px;font-size:13.5px}
+.sys{align-self:center;font-size:11.5px;color:var(--muted);background:var(--card);border-radius:10px;padding:6px 10px;box-shadow:var(--shadow)}
+.opts2{display:flex;flex-direction:column;gap:7px}
+.opts2 .btn{text-align:left;padding:10px 12px;font-size:13px}
+.wsrow{padding:9px 11px}.wm{font-size:11px;color:var(--muted);white-space:nowrap}
+</style>
+<style>
+.ws .cnt{display:flex;align-items:center;gap:10px}
+.addws{color:var(--accent);font-size:17px;font-weight:600;line-height:1;position:relative;display:inline-block;width:20px;text-align:center}
+.addws.new::after{inset:-6px -4px}
+.wsl{display:flex;flex-direction:column;gap:6px;padding:0 14px}
+.wsrow{background:var(--card);border-radius:12px;padding:7px 11px;display:flex;align-items:center;gap:10px;box-shadow:var(--shadow)}
+.wsrow.on{box-shadow:0 0 0 2px var(--accent),var(--shadow)}
+.radio{width:16px;height:16px;border-radius:50%;border:2px solid var(--line);flex-shrink:0}
+.radio.on{border:5px solid var(--accent)}
+.wsrow .t{font-size:13px}.wsrow .p{font-size:11px;margin-top:1px}
+.wsrow.mk .t{color:var(--accent)}
+.achips{display:flex;gap:7px;padding:0 14px}
+.achip{flex:1;background:var(--card);border-radius:12px;padding:8px 4px;display:flex;align-items:center;justify-content:center;gap:5px;font-size:12.5px;font-weight:650;box-shadow:var(--shadow);white-space:nowrap}
+.achip.on{box-shadow:0 0 0 2px var(--accent),var(--shadow)}
+.achip .ic{width:20px;height:20px;border-radius:6px;font-size:11px}
+.achip small{font-size:10px;color:var(--muted);font-weight:500}
+.dsel{margin:0 14px;background:var(--card);border-radius:12px;padding:8px 11px;display:flex;align-items:center;gap:10px;box-shadow:var(--shadow)}
+.dsel .t{font-size:13px}.dsel .p{font-size:11px;margin-top:1px}
+.dsel .chg{font-size:12px;color:var(--accent);font-weight:650;white-space:nowrap}
+.dsel.need{box-shadow:0 0 0 1.5px var(--accent),var(--shadow)}
+.pick{display:flex;justify-content:space-between;align-items:center;background:var(--card2);border-radius:11px;padding:9px 11px;font-size:12.5px;margin-bottom:12px}
+.pick .k{color:var(--muted)}.pick .v{font-weight:650}.pick .v i{font-style:normal;color:var(--accent);margin-left:4px}
+.nm{margin:8px 0 0;background:var(--card2);border-radius:10px;padding:7px 10px;font-size:12px;color:var(--muted)}
+.nm b{color:var(--text);font-weight:600}
+.wsrow{padding:9px 11px}.wm{font-size:11px;color:var(--muted);white-space:nowrap}
+</style>
+<style>
+.nh .ttl{display:flex;flex-direction:column}
+.nh .sub2{font-size:11.5px;color:var(--muted);font-weight:500;margin-top:1px}
+.has{font-size:10px;font-weight:650;color:var(--muted);background:var(--card2);padding:2px 6px;border-radius:6px;white-space:nowrap}
+.namef{margin:0 14px;background:var(--card);border-radius:12px;padding:10px 12px;font-size:13.5px;box-shadow:var(--shadow);display:flex;justify-content:space-between}
+.namef span{color:var(--muted);font-size:12px}
+.foot .btn+.btn{margin-top:8px}
+</style>
+<body>
+<h1>新建 agent · 草图 3：右上角只建工作区，agent 在工作区里建</h1>
+<div class="sub">数据都是虚构的示例。红色虚线圈出的是两个入口。</div>
+<div class="row">
+
+<div class="col"><div class="phone light"><div class="screen">
+  <div class="sb"><span>9:41</span><div class="isl"></div><i>5G ▮▮</i></div>
+  <div class="lh"><div><h2>Agents</h2><div class="conn"><b></b>my-workstation · 已连接</div></div>
+    <div class="lh-act"><div class="plus new">+</div><div class="avatar"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg></div></div></div>
+  <div class="chips"><span class="chip on">全部<em>3</em></span><span class="chip">等你<em>0</em></span><span class="chip">进行中<em>1</em></span><span class="chip">已完成<em>1</em></span></div>
+  <div class="ws"><span>herdr-web</span><span class="cnt">2<b class="addws new">＋</b></span></div>
+  <div class="list">
+    <div class="item"><div class="ic claude">✳<span class="sd working"></span></div><div class="mid"><div class="tr"><div class="t">修复登录页布局错位</div><span class="time">3 分钟</span></div><div class="p"><span class="st working">进行中</span> · 读取 src/web/app.css…</div></div></div>
+    <div class="item unseen"><div class="ic codex">›_<span class="sd done"></span></div><div class="mid"><div class="tr"><div class="t">补充分页测试</div><span class="time">20 分钟前</span></div><div class="p"><span class="st done">完成</span> · 新增 6 个测试，全部通过</div></div></div>
+  </div>
+  <div class="ws" style="margin-top:12px"><span>data-pipeline</span><span class="cnt">1<b class="addws">＋</b></span></div>
+  <div class="list">
+    <div class="item"><div class="ic codex">›_<span class="sd idle"></span></div><div class="mid"><div class="tr"><div class="t">重构配置加载模块</div><span class="time">1 小时前</span></div><div class="p"><span class="st idle">空闲</span> · 已拆分为 load / validate 两步</div></div></div>
+  </div>
+  <div class="ws" style="margin-top:12px"><span>scratch</span><span class="cnt">0<b class="addws">＋</b></span></div>
+  <div style="padding:0 22px;font-size:12px;color:var(--muted)">没有 agent</div>
+  <div class="home"></div>
+</div></div>
+<div class="cap"><b>① 两个「＋」分工</b>：右上角的只用来<b>新建工作区</b>；工作区标题旁的用来<b>在这个工作区新建 agent</b>。没有 agent 的工作区也显示。</div></div>
+
+<div class="col"><div class="phone light"><div class="screen">
+  <div class="sb"><span>9:41</span><div class="isl"></div><i>5G ▮▮</i></div>
+  <div class="nh"><div class="back">‹</div><div class="t">新建工作区</div></div>
+  <div class="sect"><span>目录 · 最近用过</span></div>
+  <div class="list tight">
+    <div class="dir on"><div class="fi">📁</div><div class="mid"><div class="t">notes-app</div><div class="p">~/code/notes-app · 3 天前</div></div><span style="color:var(--accent);font-weight:700">✓</span></div>
+    <div class="dir"><div class="fi">📁</div><div class="mid"><div class="t">herdr-web</div><div class="p">~/code/herdr-web · 今天</div></div><span class="has">已有工作区</span></div>
+    <div class="dir"><div class="fi">📁</div><div class="mid"><div class="t">report-tools</div><div class="p">~/work/report-tools · 上周</div></div></div>
+  </div>
+  <div class="more">浏览其他目录 ›</div>
+  <div class="sect" style="margin-top:6px"><span>名称</span></div>
+  <div class="namef">notes-app<span>按目录自动填 ✎</span></div>
+  <div class="foot">
+    <div class="where">▸ 在电脑上新建这个工作区，不抢焦点</div>
+    <div class="btn pri">创建，并在里面新建 agent</div>
+    <div class="btn sec">只创建工作区</div>
+  </div>
+  <div class="home"></div>
+</div></div>
+<div class="cap"><b>② 新建工作区</b>：选目录（最近用过 + 浏览），名称按目录自动填。已经有工作区在用的目录会标出来，点它直接去那个工作区新建 agent。创建后默认接着新建 agent。</div></div>
+
+<div class="col"><div class="phone light"><div class="screen">
+  <div class="sb"><span>9:41</span><div class="isl"></div><i>5G ▮▮</i></div>
+  <div class="nh"><div class="back">‹</div><div class="ttl"><div class="t">新建 agent</div><div class="sub2">herdr-web 工作区</div></div></div>
+  <div class="seg"><span>接着做</span><span class="on">新任务</span></div>
+  <div class="sect" style="margin-top:6px"><span>AGENT</span></div>
+  <div class="achips">
+    <div class="achip on"><span class="ic claude">✳</span>Claude</div>
+    <div class="achip"><span class="ic codex">›_</span>Codex</div>
+    <div class="achip"><span class="ic gemini">✦</span>Gemini<small>终端</small></div>
+  </div>
+  <div class="sect" style="margin-top:8px"><span>目录</span></div>
+  <div class="dsel"><div class="fi">📁</div><div class="mid"><div class="t">~/code/herdr-web</div><div class="p">这个工作区最常用的目录</div></div><span class="chg">更换 ›</span></div>
+  <div class="sect" style="margin-top:8px"><span>第一条消息（可不填）</span></div>
+  <div class="ta">启动后自动发给 agent…</div>
+  <div class="foot">
+    <div class="where">▸ 在「herdr-web」工作区新开标签页</div>
+    <div class="btn pri">启动 Claude</div>
+  </div>
+  <div class="home"></div>
+</div></div>
+<div class="cap"><b>③ 新建 agent · 新任务</b>：标题下写明是哪个工作区，不用再选。目录默认是这个工作区最常用的目录，可以「更换」。</div></div>
+
+</div>
+<div class="row" style="margin-top:34px">
+
+<div class="col"><div class="phone light"><div class="screen">
+  <div class="sb"><span>9:41</span><div class="isl"></div><i>5G ▮▮</i></div>
+  <div class="nh"><div class="back">‹</div><div class="ttl"><div class="t">新建 agent</div><div class="sub2">herdr-web 工作区</div></div></div>
+  <div class="seg"><span class="on">接着做</span><span>新任务</span></div>
+  <div style="height:8px"></div>
+  <div class="search">⌕ 搜索标题或目录</div>
+  <div class="grp">这个工作区的目录</div>
+  <div class="list tight">
+    <div class="item s"><div class="ic codex">›_</div><div class="mid"><div class="t">补充分页测试</div><div class="p">herdr-web · 20 分钟前</div></div><span class="act run">● 运行中</span></div>
+    <div class="item s"><div class="ic claude">✳</div><div class="mid"><div class="t">排查 WebSocket 断线重连</div><div class="p">herdr-web · 5 小时前</div></div><span class="act">恢复</span></div>
+    <div class="item s"><div class="ic codex">›_</div><div class="mid"><div class="t">升级依赖并跑全量测试</div><div class="p">herdr-web · 昨天 16:42</div></div><span class="act">恢复</span></div>
+  </div>
+  <div class="grp" style="margin-top:8px">其他目录</div>
+  <div class="list tight">
+    <div class="item s"><div class="ic claude">✳</div><div class="mid"><div class="t">整理周报数据脚本</div><div class="p">notes-app · 昨天 22:10</div></div><span class="act">恢复</span></div>
+    <div class="item s"><div class="ic claude">✳</div><div class="mid"><div class="t">设计导出 CSV 的接口</div><div class="p">data-pipeline · 3 天前</div></div><span class="act">恢复</span></div>
+  </div>
+  <div class="home"></div>
+</div></div>
+<div class="cap"><b>④ 新建 agent · 接着做</b>：先列这个工作区用过的目录里的会话，其他目录的排在下面，也能搜。「运行中」的点了直接打开，不会再开第二个。</div></div>
+
+<div class="col"><div class="phone light"><div class="screen">
+  <div class="sb"><span>9:41</span><div class="isl"></div><i>5G ▮▮</i></div>
+  <div class="nh"><div class="back">‹</div><div class="ttl"><div class="t">新建 agent</div><div class="sub2">herdr-web 工作区</div></div></div>
+  <div class="seg"><span class="on">接着做</span><span>新任务</span></div>
+  <div style="height:8px"></div>
+  <div class="search">⌕ 搜索标题或目录</div>
+  <div class="grp">这个工作区的目录</div>
+  <div class="list tight">
+    <div class="item s"><div class="ic codex">›_</div><div class="mid"><div class="t">补充分页测试</div><div class="p">herdr-web · 20 分钟前</div></div><span class="act run">● 运行中</span></div>
+    <div class="item s"><div class="ic claude">✳</div><div class="mid"><div class="t">排查 WebSocket 断线重连</div><div class="p">herdr-web · 5 小时前</div></div><span class="act">恢复</span></div>
+  </div>
+  <div class="dim"></div>
+  <div class="sheet abs">
+    <div class="grab"></div>
+    <div class="ask-h"><div class="ic claude" style="width:26px;height:26px;border-radius:8px;font-size:13px">✳</div>恢复这个会话？</div>
+    <div class="kv">Claude · <b>~/code/herdr-web</b> · 5 小时前 · 48 条消息</div>
+    <div class="quote"><span style="color:var(--muted)">最后一条：</span>重连逻辑已改为指数退避，还差断网恢复后的补拉测试…</div>
+    <div class="where">▸ 在「herdr-web」工作区新开标签页，不抢电脑上的焦点</div>
+    <div class="btns"><div class="btn pri full">恢复并打开</div><div class="btn sec full" style="grid-column:span 2">取消</div></div>
+  </div>
+  <div class="home"></div>
+</div></div>
+<div class="cap"><b>⑤ 恢复前确认一次</b>：写明 agent、目录、最后一条消息，以及会放进哪个工作区（就是当前这个，不用选）。</div></div>
+
+<div class="col"><div class="phone light"><div class="screen">
+  <div class="sb"><span>9:41</span><div class="isl"></div><i>5G ▮▮</i></div>
+  <div class="nh"><div class="back">‹</div><div class="t">更换目录</div></div>
+  <div class="sect"><span>这个工作区用过的</span></div>
+  <div class="list tight">
+    <div class="dir on"><div class="fi">📁</div><div class="mid"><div class="t">herdr-web</div><div class="p">~/code/herdr-web</div></div><span style="color:var(--accent);font-weight:700">✓</span></div>
+    <div class="dir"><div class="fi">📁</div><div class="mid"><div class="t">tmp</div><div class="p">/tmp</div></div></div>
+  </div>
+  <div class="sect" style="margin-top:8px"><span>最近用过</span></div>
+  <div class="list tight">
+    <div class="dir"><div class="fi">📁</div><div class="mid"><div class="t">data-pipeline</div><div class="p">~/work/data-pipeline · 昨天</div></div></div>
+    <div class="dir"><div class="fi">📁</div><div class="mid"><div class="t">notes-app</div><div class="p">~/code/notes-app · 3 天前</div></div></div>
+  </div>
+  <div class="more">浏览其他目录 ›</div>
+  <div class="foot">
+    <div class="warn" style="margin:0">⚠ 选家目录、<code>/</code> 或不是项目的目录时，在这里提醒一下，不拦。</div>
+  </div>
+  <div class="home"></div>
+</div></div>
+<div class="cap"><b>⑥ 更换目录</b>（和上一版一样）：先列这个工作区用过的，再列最近用过的，最后是逐级浏览。新建工作区时选目录也用这套列表。</div></div>
+
+</div></body></html>
