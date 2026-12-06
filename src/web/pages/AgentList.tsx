@@ -46,8 +46,8 @@ export function AgentList(props: {
           />
         </div>
         <div class="lh-actions">
-          <button class="lh-action plus" aria-label="新建工作区" onClick={() => navigate(NEW_WORKSPACE_HASH)}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+          <button class="lh-action" aria-label="新建工作区" onClick={() => navigate(NEW_WORKSPACE_HASH)}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
               <path d="M12 5v14M5 12h14" />
             </svg>
           </button>
