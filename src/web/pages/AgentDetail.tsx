@@ -94,7 +94,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         } else {
           setReason(r.reason);
           // 新 Codex 还没有对话：留在对话页，可以直接发第一条消息，记录写出后自动加载
-          if (r.reason !== TRANSCRIPT_REASONS.codexNoConversation) {
+          if (r.reason !== TRANSCRIPT_REASONS.noConversation) {
             // 指令面板开着时先不切，等面板收起再切到终端
             if (!latestView.current.viewport) setView('terminal');
             else terminalPending.current = true;

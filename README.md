@@ -165,7 +165,7 @@ node dist/server/cli.js enroll
 
 ### Claude Code
 
-执行 `herdr integration install claude`。Herdr 会上报 Claude Code 的会话，网关据此读取 `~/.claude/projects` 下对应的对话记录。
+执行 `herdr integration install claude`。Herdr 会上报 Claude Code 的会话，网关据此读取 `~/.claude/projects` 下对应的对话记录。新开的 Claude Code 要等第一条消息发出后才写对话记录，在那之前对话页显示「还没有对话，发出第一条消息后显示」，可以直接在对话页发第一条消息。
 
 ### Codex
 

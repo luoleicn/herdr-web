@@ -166,7 +166,7 @@ The gateway reads each agent's own transcript to show the chat. Run these steps 
 
 ### Claude Code
 
-Run `herdr integration install claude`. Herdr reports Claude Code sessions, and the gateway reads the matching transcript under `~/.claude/projects`.
+Run `herdr integration install claude`. Herdr reports Claude Code sessions, and the gateway reads the matching transcript under `~/.claude/projects`. A new Claude Code session writes its transcript only after the first message. Until then, the chat view shows "No conversation yet. It appears after the first message.", and you can send the first message from there.
 
 ### Codex
 

@@ -207,7 +207,7 @@ export const messages = {
   toolResult: ['工具结果', 'Tool result'],
   excerpt: [CHAT_EXCERPT_SUFFIX, '… (Message truncated)'],
   claudeMissing: [TRANSCRIPT_REASONS.claudeMissing, 'The Claude transcript for this session could not be found.'],
-  codexNoConversation: [TRANSCRIPT_REASONS.codexNoConversation, 'No conversation yet. It appears after the first message.'],
+  noConversation: [TRANSCRIPT_REASONS.noConversation, 'No conversation yet. It appears after the first message.'],
   codexNoId: [TRANSCRIPT_REASONS.codexNoId, 'This Codex conversation could not be confirmed. Run /title once in its pane and add thread-id.'],
   codexUnconfirmed: [TRANSCRIPT_REASONS.codexUnconfirmed, 'The Codex transcript could not be verified against recent sessions.'],
   codexBusy: [TRANSCRIPT_REASONS.codexBusy, 'Codex data is busy. Waiting to verify the current session.'],

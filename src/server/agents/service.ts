@@ -268,7 +268,7 @@ export class AgentService {
     const key = JSON.stringify([a.terminal_id, a.agent, session, a.cwd, titleId, legacy]);
     const cached = this.refs.get(a.pane_id);
     const pendingRef = cached?.ref.format === null && (cached.ref.reason === REASONS.agyMissing ||
-      cached.ref.reason === REASONS.codexBusy || cached.ref.reason === REASONS.codexNoConversation);
+      cached.ref.reason === REASONS.codexBusy || cached.ref.reason === REASONS.noConversation);
     const ttl = pendingRef ? AGY_LOG_PENDING_MS : REF_TTL_MS;
     if (cached && cached.key === key && (cached.ref.format === 'claude' || this.now() - cached.at < ttl)) {
       return cached.ref;

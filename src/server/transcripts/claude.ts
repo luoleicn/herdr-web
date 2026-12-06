@@ -187,9 +187,12 @@ export function parseClaudeRecords(records: unknown[], offsets?: number[], inclu
   return items;
 }
 
+/** Claude 会话 ID 的合法形式（也是对话记录的文件名）。 */
+export const CLAUDE_SESSION_ID = /^[A-Za-z0-9_-]+$/;
+
 /** 在 projectsDir/*\/<sessionId>.jsonl 中查找对话记录。 */
 export async function findClaudeTranscript(sessionId: string, projectsDir: string): Promise<string | null> {
-  if (!/^[A-Za-z0-9_-]+$/.test(sessionId)) return null;
+  if (!CLAUDE_SESSION_ID.test(sessionId)) return null;
   let dirs: string[];
   try {
     dirs = await readdir(projectsDir);

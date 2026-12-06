@@ -99,7 +99,7 @@ describe('AgentDetail', () => {
     await page.findByText('first fixture message');
   });
 
-  it('stays in the chat view with the input box while a new Codex has no conversation yet', async () => {
+  it('stays in the chat view with the input box while a new Claude or Codex has no conversation yet', async () => {
     const paneId = 'w1:p1';
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const body = url.endsWith('/chat')
