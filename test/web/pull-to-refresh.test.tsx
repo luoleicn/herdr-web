@@ -28,16 +28,21 @@ describe('homepage pull to refresh', () => {
     const page = render(<Fixture onRefresh={refresh} />);
     const target = page.getByRole('status');
     emit(target, 'touchstart', [point(120, 60)]);
-    expect(emit(target, 'touchmove', [point(120, 90)]).defaultPrevented).toBe(true);
+    expect(emit(target, 'touchmove', [point(120, 160)]).defaultPrevented).toBe(true);
     expect(target.textContent).toBe('pulling');
-    emit(target, 'touchmove', [point(125, 160)]);
+    emit(target, 'touchend', [], [point(120, 160)]);
+    expect(target.textContent).toBe('idle');
+    expect(refresh).not.toHaveBeenCalled();
+
+    emit(target, 'touchstart', [point(120, 60)]);
+    emit(target, 'touchmove', [point(125, 170)]);
     expect(target.textContent).toBe('armed');
     expect(refresh).not.toHaveBeenCalled();
-    expect(emit(target, 'touchend', [], [point(125, 160)]).defaultPrevented).toBe(true);
+    expect(emit(target, 'touchend', [], [point(125, 170)]).defaultPrevented).toBe(true);
     expect(target.textContent).toBe('refreshing');
     emit(target, 'touchstart', [point(120, 60)]);
-    emit(target, 'touchmove', [point(120, 160)]);
-    emit(target, 'touchend', [], [point(120, 160)]);
+    emit(target, 'touchmove', [point(120, 170)]);
+    emit(target, 'touchend', [], [point(120, 170)]);
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
