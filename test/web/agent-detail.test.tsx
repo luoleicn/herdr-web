@@ -503,5 +503,27 @@ describe('AgentDetail', () => {
     fireEvent.click(page.getByLabelText('关闭提示'));
     expect(page.queryByText('已在电脑上「p」工作区新开标签页')).toBeNull();
   });
+
+  it('uses the launch draft only once, even when the composer comes back after an approval', async () => {
+    const paneId = 'w1:p1';
+    const dialog = { title: '需要你确认', detail: 'rm -rf dist', options: [
+      { key: '1', label: 'Yes', labelZh: '允许', role: 'allow' },
+      { key: '3', label: 'No', labelZh: '拒绝', role: 'deny' },
+    ] };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const body = url.endsWith('/chat') ? { mode: 'chat', items: [], before: null, end: 42, transcriptId: 'fixture', agentId: 'agent' }
+        : url.includes('/screen') ? { paneId, text: 'Allow?', revision: 2, dialog }
+        : { ok: true };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    }));
+    setHandoff(paneId, { notice: '已在电脑上「p」工作区新开标签页', draft: '合成草稿' });
+    const live = liveStub();
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'idle' })} live={live} />);
+    expect(((await page.findByRole('textbox')) as HTMLTextAreaElement).value).toBe('合成草稿');
+    page.rerender(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'blocked' })} live={live} />);
+    await page.findByRole('button', { name: '允许' });
+    page.rerender(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'idle' })} live={live} />);
+    expect(((await page.findByRole('textbox')) as HTMLTextAreaElement).value).toBe('');
+  });
 });
 

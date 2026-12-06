@@ -1,4 +1,4 @@
-import { useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { agentTargetError, ApiError, isStaleAgentError } from '../api';
 import { slashCommand } from '../../shared/slash-command';
 
@@ -19,8 +19,13 @@ export function Composer(props: {
   onReconfirm?(): void;
   /** 打开时输入框里的内容（例如启动时没发出去的第一条消息）。 */
   initialText?: string;
+  /** 用过 initialText 后调用一次，调用方据此清掉它，输入框重新挂载时不会再出现。 */
+  onInitialTextUsed?(): void;
 }) {
   const [text, setText] = useState(props.initialText ?? '');
+  useEffect(() => {
+    if (props.initialText) props.onInitialTextUsed?.();
+  }, []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
