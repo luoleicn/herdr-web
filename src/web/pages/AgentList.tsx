@@ -6,6 +6,10 @@ import { AgentCard } from '../components/AgentCard';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { FilterChips } from '../components/FilterChips';
 import { ThemePicker } from '../components/ThemePicker';
+import { usePullToRefresh } from '../use-pull-to-refresh';
+
+const reloadPage = () => window.location.reload();
+const refreshLabels = { idle: '', pulling: '下拉刷新', armed: '松手刷新', refreshing: '正在刷新…' };
 
 export function AgentList(props: {
   snapshot: AgentsSnapshot | null;
@@ -18,6 +22,7 @@ export function AgentList(props: {
   const [filter, setFilter] = useState<Filter>('all');
   const [menu, setMenu] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const refresh = usePullToRefresh(reloadPage, !menu);
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(t);
@@ -27,7 +32,8 @@ export function AgentList(props: {
   const shown = applyFilter(groups, filter);
 
   return (
-    <div class="page">
+    <div class="page agent-home" ref={refresh.ref}>
+      <div class="pull-refresh" role="status">{refreshLabels[refresh.status]}</div>
       <div class="lh">
         <div>
           <h2>Agents</h2>

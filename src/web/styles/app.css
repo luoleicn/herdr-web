@@ -35,6 +35,10 @@ code, pre, .mono { font-family: ui-monospace, Menlo, "SF Mono", monospace; }
 .center-note { min-height: 60dvh; display: grid; place-items: center; color: var(--muted); }
 
 /* ---------- 首页 ---------- */
+html:has(.agent-home) { overscroll-behavior-y: none; }
+.agent-home { min-height: 100dvh; }
+.pull-refresh { text-align: center; color: var(--accent); font-size: 12px; }
+.pull-refresh:not(:empty) { padding: 5px 0 8px; }
 .lh { padding: 6px 20px 10px; display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
 .lh > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .lh h2 { font-size: 30px; font-weight: 750; letter-spacing: -0.5px; margin: 0; }
