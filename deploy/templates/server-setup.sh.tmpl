@@ -19,7 +19,10 @@ CRON_FILE=/etc/cron.d/herdr-web-cert
 DAILY_FILE=/etc/periodic/daily/herdr-web-cert
 # 备份放在配置目录之外：放在 sites-enabled/ 等目录里会被 include 通配符当成配置加载
 BACKUP_DIR=/var/backups/herdr-web
+LOCK_FILE="$BACKUP_DIR/.setup.lock"
+# 旧版本用目录做锁；没有 flock 的系统也用它（记录 PID，进程不在了就视为残留）
 LOCK_DIR="$BACKUP_DIR/.setup-lock"
+LOCK_KIND=''
 TRANSACTION=''
 MANAGED=()
 SSH_CHANGED=no
@@ -44,12 +47,80 @@ restore_files() {
   for ((i=${#MANAGED[@]} - 1; i>=0; i--)); do
     path=${MANAGED[i]}
     slot=$TRANSACTION/$i
-    if ! rm -f -- "$path"; then failed=1; continue; fi
     if [ -e "$slot" ] || [ -L "$slot" ]; then
-      cp -a -- "$slot" "$path" || failed=1
+      # 先拷到旁边再原子替换：拷贝失败（例如磁盘满）时原文件还在，不会让 sshd_config 消失
+      if cp -a -- "$slot" "$path.herdr-web-restore" 2>/dev/null && mv -f -- "$path.herdr-web-restore" "$path"; then :; else
+        rm -f -- "$path.herdr-web-restore"
+        failed=1
+      fi
+    else
+      rm -f -- "$path" || failed=1
     fi
   done
   return "$failed"
+}
+
+acquire_lock() {
+  if command -v flock >/dev/null 2>&1; then
+    # 锁跟着进程走：进程无论怎么退出（包括 ssh 断开、被杀），锁都会自动释放
+    exec 9>"$LOCK_FILE"
+    if ! flock -n 9; then
+      echo "已有 herdr-web 配置事务在运行（锁：$LOCK_FILE）；确认没有其他配置在执行后再重试" >&2
+      return 1
+    fi
+    LOCK_KIND=flock
+    rm -rf -- "$LOCK_DIR"
+    return 0
+  fi
+  if ! mkdir -m 700 "$LOCK_DIR" 2>/dev/null; then
+    local owner
+    owner=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+      echo "已有 herdr-web 配置事务在运行（锁：$LOCK_DIR，进程 $owner）" >&2
+      return 1
+    fi
+    rm -rf -- "$LOCK_DIR"
+    mkdir -m 700 "$LOCK_DIR" || { echo "无法创建锁 $LOCK_DIR" >&2; return 1; }
+  fi
+  echo $$ > "$LOCK_DIR/pid"
+  LOCK_KIND=dir
+}
+
+release_lock() {
+  if [ "$LOCK_KIND" = dir ]; then rm -rf -- "$LOCK_DIR"; fi
+  LOCK_KIND=''
+}
+
+# 退出处理：成功什么都不做；失败（包括 ssh 断开、Ctrl-C）就回滚本次修改。
+# 此时终端可能已经断开，所有输出都写日志、写失败也不能中断回滚。
+finish() {
+  local status=$? restored=yes log
+  trap - EXIT
+  trap '' PIPE
+  set +e
+  log=${TRANSACTION:-$BACKUP_DIR}/rollback.log
+  if [ "$status" -ne 0 ]; then
+    restore_files || restored=no
+    if [ "$SSH_CHANGED" = yes ]; then
+      if ! sshd -t >>"$log" 2>&1 || ! reload_sshd >>"$log" 2>&1; then restored=no; fi
+    fi
+    if [ "$NGINX_CHANGED" = yes ]; then
+      if ! nginx -t >>"$log" 2>&1 || ! nginx -s reload >>"$log" 2>&1; then restored=no; fi
+    fi
+    if [ "$SSH_DIR_CREATED" = yes ]; then rmdir -- "$TUNNEL_HOME/.ssh" 2>/dev/null; fi
+    if [ "$ACCOUNT_CREATED" = yes ]; then
+      if command -v userdel >/dev/null 2>&1; then userdel "$TUNNEL_USER" >>"$log" 2>&1 || restored=no;
+      else deluser "$TUNNEL_USER" >>"$log" 2>&1 || restored=no; fi
+    fi
+    if [ "$restored" = yes ]; then
+      [ -z "$TRANSACTION" ] || rm -rf -- "$TRANSACTION"
+      echo '配置失败，已恢复本次修改的文件' >&2 2>/dev/null
+    else
+      echo "回滚未完全成功，备份和日志保存在 ${TRANSACTION:-$BACKUP_DIR}" >&2 2>/dev/null
+    fi
+  fi
+  release_lock
+  exit "$status"
 }
 
 prune_backups() {
@@ -172,37 +243,15 @@ fi
 install -d -m 700 "$BACKUP_DIR"
 SSHD_CONF=$(readlink -f "$SSHD_CONF")
 NGINX_CONF=$(readlink -f "$NGINX_CONF")
-mkdir -m 700 "$LOCK_DIR" || { echo '已有 herdr-web 配置事务运行中' >&2; exit 1; }
-
-finish() {
-  local status=$? restored=yes
-  trap - EXIT
-  if [ "$status" -ne 0 ]; then
-    restore_files || restored=no
-    if [ "$SSH_CHANGED" = yes ]; then
-      if ! sshd -t || ! reload_sshd; then restored=no; fi
-    fi
-    if [ "$NGINX_CHANGED" = yes ]; then
-      if ! nginx -t || ! nginx -s reload; then restored=no; fi
-    fi
-    if [ "$SSH_DIR_CREATED" = yes ]; then rmdir -- "$TUNNEL_HOME/.ssh" 2>/dev/null || true; fi
-    if [ "$ACCOUNT_CREATED" = yes ]; then
-      if command -v userdel >/dev/null 2>&1; then userdel "$TUNNEL_USER" || restored=no;
-      else deluser "$TUNNEL_USER" || restored=no; fi
-    fi
-    if [ "$restored" = yes ]; then
-      [ -z "$TRANSACTION" ] || rm -rf -- "$TRANSACTION" || true
-      echo '配置失败，已恢复本次修改的文件' >&2
-    else
-      echo "回滚未完全成功，备份保存在 $TRANSACTION" >&2
-    fi
-  fi
-  rmdir "$LOCK_DIR" || true
-  exit "$status"
-}
+acquire_lock || exit 1
+# BEGIN traps
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# ssh 断开时远端 bash 会收到 SIGHUP/SIGPIPE：当成失败处理，触发回滚
+trap 'exit 129' HUP
+trap 'exit 141' PIPE
+# END traps
 TRANSACTION=$(mktemp -d "$BACKUP_DIR/setup.$TS.XXXXXX")
 
 echo "== 1/4 隧道账号 $TUNNEL_USER"
