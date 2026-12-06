@@ -35,8 +35,8 @@ type Sent = { status: number; body: string; headers: IncomingMessage['headers'] 
 /** 只发请求头和给定的数据，不一定发完：用来确认网关在收到数据之前就拒绝。 */
 function send(port: string, opts: { path?: string; headers?: Record<string, string>; data?: Buffer; end?: boolean; signal?: AbortSignal }): Promise<Sent> {
   return new Promise((resolve, reject) => {
-    const req = request({ socketPath: port, method: 'POST', signal: opts.signal, path: opts.path ?? '/herdr/api/uploads?name=a.txt&kind=file',
-      headers: { host: 'example.com', 'content-type': 'application/octet-stream', ...opts.headers } }, (res) => {
+    const req = request({ socketPath: port, method: 'POST', signal: opts.signal, path: opts.path ?? '/herdr/api/uploads?kind=file',
+      headers: { host: 'example.com', 'content-type': 'application/octet-stream', 'x-herdr-upload-name': 'a.txt', ...opts.headers } }, (res) => {
       let body = '';
       res.on('data', (c) => { body += c; });
       res.on('end', () => resolve({ status: res.statusCode ?? 0, body, headers: res.headers }));
@@ -57,7 +57,7 @@ const authed = (cookie: string, extra: Record<string, string> = {}) => ({ cookie
 describe('upload route', () => {
   it('saves an image for a signed-in phone and returns an opaque id', async () => {
     const { port, cookie, config, audit } = await setup();
-    const r = await send(port, { path: '/herdr/api/uploads?name=shot.jpg&kind=image', headers: authed(cookie, { 'content-length': String(PNG.length) }), data: PNG });
+    const r = await send(port, { path: '/herdr/api/uploads?kind=image', headers: authed(cookie, { 'content-length': String(PNG.length), 'x-herdr-upload-name': 'shot.jpg' }), data: PNG });
     expect(r.status).toBe(200);
     const saved = JSON.parse(r.body);
     expect(saved).toMatchObject({ name: 'shot.png', size: PNG.length, kind: 'image' });
@@ -77,7 +77,7 @@ describe('upload route', () => {
       [authed(cookie, { 'transfer-encoding': 'chunked' }), 411, 'length_required'],
     ];
     for (const [headers, status, error] of cases) {
-      const path = '/herdr/api/uploads?name=a.png&kind=image';
+      const path = '/herdr/api/uploads?kind=image';
       const r = await send(port, { path, headers, data: Buffer.from('x'), end: false });
       expect([r.status, JSON.parse(r.body).error]).toEqual([status, error]);
       expect(r.headers.connection).toBe('close');
@@ -85,11 +85,23 @@ describe('upload route', () => {
     expect(existsSync(config.paths.uploadDir) ? readdirSync(config.paths.uploadDir).length : 0).toBe(0);
   });
 
+  it('takes the file name from a header so it never appears in request lines or server logs', async () => {
+    const { port, cookie } = await setup();
+    const named = await send(port, { headers: authed(cookie, { 'content-length': '1', 'x-herdr-upload-name': encodeURIComponent('构建 日志.log') }), data: Buffer.from('x') });
+    expect([named.status, JSON.parse(named.body).name]).toEqual([200, '构建 日志.log']);
+    for (const name of ['', '%E0%A4%A', encodeURIComponent('x'.repeat(401))]) {
+      const r = await send(port, { headers: authed(cookie, { 'content-length': '1', 'x-herdr-upload-name': name }), data: Buffer.from('x') });
+      expect([r.status, JSON.parse(r.body).error]).toEqual([400, 'bad_request']);
+    }
+    const query = await send(port, { path: '/herdr/api/uploads?kind=file&name=a.txt', headers: authed(cookie, { 'content-length': '1' }), data: Buffer.from('x') });
+    expect(query.status).toBe(400);
+  });
+
   it('rejects an unknown kind and a body that is not an image', async () => {
     const { port, cookie } = await setup();
-    const kind = await send(port, { path: '/herdr/api/uploads?name=a&kind=video', headers: authed(cookie, { 'content-length': '1' }), data: Buffer.from('x') });
+    const kind = await send(port, { path: '/herdr/api/uploads?kind=video', headers: authed(cookie, { 'content-length': '1' }), data: Buffer.from('x') });
     expect(kind.status).toBe(400);
-    const fake = await send(port, { path: '/herdr/api/uploads?name=a.png&kind=image', headers: authed(cookie, { 'content-length': '6' }), data: Buffer.from('<html>') });
+    const fake = await send(port, { path: '/herdr/api/uploads?kind=image', headers: authed(cookie, { 'content-length': '6' }), data: Buffer.from('<html>') });
     expect([fake.status, JSON.parse(fake.body).error]).toEqual([415, 'not_image']);
   });
 

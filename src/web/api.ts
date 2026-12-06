@@ -110,9 +110,10 @@ export function uploadAttachment(blob: Blob, opts: UploadOptions): Promise<Uploa
   return new Promise((resolve, reject) => {
     if (opts.signal.aborted) return reject(new DOMException('aborted', 'AbortError'));
     const xhr = new XMLHttpRequest();
-    const query = new URLSearchParams({ name: opts.name.slice(0, 200), kind: opts.kind });
-    xhr.open('POST', `${BASE}/uploads?${query}`);
+    xhr.open('POST', `${BASE}/uploads?kind=${opts.kind}`);
     xhr.setRequestHeader('content-type', 'application/octet-stream');
+    // 文件名放在请求头里：服务器的 nginx 日志只记请求行
+    xhr.setRequestHeader('x-herdr-upload-name', encodeURIComponent(opts.name.slice(0, 200)));
     xhr.timeout = 10 * 60_000;
     const abort = () => xhr.abort();
     opts.signal.addEventListener('abort', abort, { once: true });

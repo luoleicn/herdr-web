@@ -580,7 +580,7 @@ describe('AgentDetail', () => {
 
 describe('AgentDetail attachments', () => {
   it('uploads a picked file and sends its id with the message and the interface language', async () => {
-    const uploads: Array<{ url: string; type: string | null }> = [];
+    const uploads: Array<{ url: string; type: string | null; name: string | null }> = [];
     class FakeXhr {
       upload: { onprogress: ((e: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = { onprogress: null };
       status = 0;
@@ -592,12 +592,16 @@ describe('AgentDetail attachments', () => {
       onabort: (() => void) | null = null;
       private url = '';
       private type: string | null = null;
+      private name: string | null = null;
       open(_method: string, url: string) { this.url = url; }
-      setRequestHeader(name: string, value: string) { if (name === 'content-type') this.type = value; }
+      setRequestHeader(name: string, value: string) {
+        if (name === 'content-type') this.type = value;
+        if (name === 'x-herdr-upload-name') this.name = value;
+      }
       getResponseHeader() { return 'application/json'; }
       abort() { this.onabort?.(); }
       send() {
-        uploads.push({ url: this.url, type: this.type });
+        uploads.push({ url: this.url, type: this.type, name: this.name });
         this.status = 200;
         this.responseText = JSON.stringify({ id: 'up-1', name: 'build.log', size: 3, kind: 'file' });
         queueMicrotask(() => this.onload?.());
@@ -621,7 +625,7 @@ describe('AgentDetail attachments', () => {
     await waitFor(() => expect(send.disabled).toBe(false));
     fireEvent.click(send);
     await waitFor(() => expect(fetch.mock.calls.some(([u]) => String(u).endsWith('/prompt'))).toBe(true));
-    expect(uploads).toEqual([{ url: '/herdr/api/uploads?name=build.log&kind=file', type: 'application/octet-stream' }]);
+    expect(uploads).toEqual([{ url: '/herdr/api/uploads?kind=file', type: 'application/octet-stream', name: 'build.log' }]);
     const [, init] = fetch.mock.calls.find(([u]) => String(u).endsWith('/prompt'))! as unknown as [string, RequestInit];
     expect(JSON.parse(String(init.body))).toEqual({ text: '看看这个日志', attachments: ['up-1'], lang: 'zh' });
   });
