@@ -1,3 +1,4 @@
+import { t } from './locale';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { api, AuthError, UNAUTHORIZED_EVENT, type Me } from './api';
 import { parseRoute, navigate, type Route } from './router';
@@ -108,13 +109,13 @@ export function App() {
   }
 
   if (logoutState) return logoutState === 'pending'
-    ? <div class="center-note">正在退出…</div>
-    : <div class="center-note"><button onClick={() => void logout()}>退出未确认，点此重试</button></div>;
-  if (me.status === 'loading') return <div class="center-note">加载中…</div>;
+    ? <div class="center-note">{t('signingOut')}</div>
+    : <div class="center-note"><button onClick={() => void logout()}>{t('signOutUnknown')}</button></div>;
+  if (me.status === 'loading') return <div class="center-note">{t('loading')}</div>;
   if (me.status === 'offline') {
     return (
       <div class="center-note" onClick={() => void refreshMe()}>
-        电脑离线 · 点一下重试
+        {t('offlineRetry')}
       </div>
     );
   }

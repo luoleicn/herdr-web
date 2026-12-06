@@ -1,0 +1,106 @@
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { language, setLanguage, t, type MessageKey } from '../locale';
+import { setThemePreference, themePreference, type ThemePreference } from '../theme';
+
+const themeOptions: [ThemePreference, MessageKey, string][] = [
+  ['system', 'themeSystem', 'M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 21h8m-4-4v4'],
+  ['light', 'themeLight', 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M6.3 17.7l-1.4 1.4m14.2-14.2-1.4 1.4'],
+  ['dark', 'themeDark', 'M20.8 14.3A9 9 0 0 1 9.7 3.2 9 9 0 1 0 20.8 14.3Z'],
+];
+
+export function SettingsButton(props: {
+  deviceName?: string;
+  onLogout?(): void;
+  onOpenChange?(open: boolean): void;
+}) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDialogElement>(null);
+
+  useLayoutEffect(() => {
+    const dialog = panel.current;
+    if (!open || !dialog) return;
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', '');
+  }, [open]);
+
+  function close() {
+    panel.current?.close?.();
+    setOpen(false);
+    props.onOpenChange?.(false);
+    trigger.current?.focus();
+  }
+
+  return (
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        class="lh-action"
+        aria-label={t('settings')}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => {
+          setOpen(true);
+          props.onOpenChange?.(true);
+        }}
+      >
+        <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10.2 3h3.6l.6 2.2 1.7 1 2.2-.6 1.8 3.1-1.6 1.6v2l1.6 1.6-1.8 3.1-2.2-.6-1.7 1-.6 2.2h-3.6l-.6-2.2-1.7-1-2.2.6-1.8-3.1 1.6-1.6v-2L3.9 8.7l1.8-3.1 2.2.6 1.7-1z" />
+          <circle cx="12" cy="11.3" r="2.7" />
+        </svg>
+      </button>
+      {open && (
+        <dialog
+          ref={panel}
+          class="settings-dialog"
+          aria-labelledby="settings-title"
+          onCancel={(e) => { e.preventDefault(); close(); }}
+          onClick={(e) => { if (e.target === e.currentTarget) close(); }}
+        >
+          <div class="settings-content">
+            <div class="settings-head">
+              <h2 id="settings-title">{t('settings')}</h2>
+              <button type="button" class="settings-close" aria-label={t('close')} onClick={close}>
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
+              </button>
+            </div>
+            <section>
+              <h3 id="settings-language">{t('language')}</h3>
+              <div class="seg settings-options" role="group" aria-labelledby="settings-language">
+                <button type="button" lang="zh-CN" aria-label="简体中文" title="简体中文"
+                  class={language.value === 'zh' ? 'on' : ''} aria-pressed={language.value === 'zh'} onClick={() => setLanguage('zh')}>
+                  <span class="settings-glyph" aria-hidden="true">中</span>
+                </button>
+                <button type="button" lang="en" aria-label="English" title="English"
+                  class={language.value === 'en' ? 'on' : ''} aria-pressed={language.value === 'en'} onClick={() => setLanguage('en')}>
+                  <span class="settings-glyph" aria-hidden="true">E</span>
+                </button>
+              </div>
+            </section>
+            <section>
+              <h3 id="settings-theme">{t('theme')}</h3>
+              <div class="seg settings-options" role="group" aria-labelledby="settings-theme">
+                {themeOptions.map(([value, label, path]) => (
+                  <button key={value} type="button" aria-label={t(label)} title={t(label)}
+                    class={themePreference.value === value ? 'on' : ''} aria-pressed={themePreference.value === value} onClick={() => setThemePreference(value)}>
+                    <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d={path} />
+                    </svg>
+                  </button>
+                ))}
+              </div>
+            </section>
+            {props.onLogout && (
+              <section class="settings-account">
+                <h3>{t('account')}</h3>
+                <div class="settings-device">{props.deviceName ?? t('thisDevice')}</div>
+                <button type="button" class="btn dan" onClick={() => { close(); props.onLogout?.(); }}>{t('signOut')}</button>
+              </section>
+            )}
+          </div>
+        </dialog>
+      )}
+    </>
+  );
+}

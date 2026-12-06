@@ -1,10 +1,11 @@
+import { t } from '../locale';
 import type { ClientKey } from '../../shared/types';
 
 const KEYS: Array<[ClientKey, string]> = [
   ['Esc', 'Esc'],
   ['Up', '↑'],
   ['Down', '↓'],
-  ['Enter', '回车'],
+  ['Enter', 'Enter'],
   ['1', '1'],
   ['2', '2'],
   ['3', '3'],
@@ -18,7 +19,7 @@ const MENU_KEYS: Array<[ClientKey, string]> = [
   ['Down', '↓'],
   ['Right', '→'],
   ['Tab', 'Tab'],
-  ['Enter', '回车'],
+  ['Enter', 'Enter'],
   ['CtrlC', 'Ctrl-C'],
 ];
 
@@ -32,7 +33,7 @@ export function KeyBar(props: {
       {keys.map(([k, label]) => (
         <button key={k} type="button" class="key" disabled={props.disabled || (props.escapeOnlyEnabled && k !== 'Esc')}
           onClick={() => props.onKey(k)}>
-          {label}
+          {k === 'Enter' ? t('enter') : label}
         </button>
       ))}
     </div>

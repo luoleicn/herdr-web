@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, fireEvent, cleanup, within } from '@testing-library/preact';
+import { render, fireEvent, cleanup, within, act } from '@testing-library/preact';
 import antigravityIcon from '../../src/web/assets/antigravity.svg';
 import { AgentCard } from '../../src/web/components/AgentCard.js';
 import { ConnectionBanner } from '../../src/web/components/ConnectionBanner.js';
 import { AgentList } from '../../src/web/pages/AgentList.js';
 import { initTheme, setThemePreference } from '../../src/web/theme.js';
+import { initLanguage, language, setLanguage } from '../../src/web/locale.js';
 import { summary, snapshot } from './fixtures.js';
 
 afterEach(() => {
   cleanup();
+  setLanguage('zh');
+  localStorage.removeItem('herdr-web:language');
   location.hash = '';
 });
 
@@ -79,14 +82,16 @@ describe('agent list ui', () => {
         <AgentList snapshot={snapshot()} live="open" displayName="my-workstation" onResume={() => {}} onLogout={() => {}} />,
       );
       expect(root.dataset.theme).toBe('dark');
-      fireEvent.click(getByRole('button', { name: '显示主题（跟随系统）' }));
-      fireEvent.click(getByRole('button', { name: '浅色' }));
+      fireEvent.click(getByRole('button', { name: '设置' }));
+      const light = getByRole('button', { name: '浅色' });
+      expect(light.querySelector('svg')).toBeTruthy();
+      expect(light.textContent).toBe('');
+      fireEvent.click(light);
       expect(root.dataset.theme).toBe('light');
 
       stopTheme();
       stopTheme = initTheme();
       expect(root.dataset.theme).toBe('light');
-      fireEvent.click(getByRole('button', { name: '显示主题（浅色）' }));
       fireEvent.click(getByRole('button', { name: '跟随系统' }));
       expect(root.dataset.theme).toBe('dark');
 
@@ -104,18 +109,48 @@ describe('agent list ui', () => {
   it('account menu logs out without window.confirm', () => {
     const confirmSpy = vi.spyOn(window, 'confirm');
     let out = 0;
-    const { container, getByLabelText, getByText, queryByText } = render(
+    const { getByLabelText, getByText, queryByText } = render(
       <AgentList snapshot={snapshot()} live="open" displayName="my-workstation" deviceName="我的手机" onResume={() => {}} onLogout={() => out++} />,
     );
     expect(queryByText('退出登录')).toBeNull();
-    fireEvent.click(getByLabelText('账户'));
-    expect(container.textContent).toContain('已登录：我的手机');
-    fireEvent.click(getByText('取消'));
+    fireEvent.click(getByLabelText('设置'));
+    expect(getByText('我的手机')).toBeTruthy();
+    expect(queryByText(/退出后需要重新/)).toBeNull();
+    fireEvent.click(getByLabelText('关闭'));
     expect(queryByText('退出登录')).toBeNull();
-    fireEvent.click(getByLabelText('账户'));
+    fireEvent.click(getByLabelText('设置'));
     fireEvent.click(getByText('退出登录'));
     expect(out).toBe(1);
     expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it('switches the UI language in settings and restores it from browser storage', () => {
+    const { getByRole, getByText, queryByRole } = render(
+      <AgentList snapshot={snapshot()} live="open" displayName="my-workstation" onResume={() => {}} onLogout={() => {}} />,
+    );
+    const settings = getByRole('button', { name: '设置' });
+    const header = settings.closest('.lh-actions') as HTMLElement;
+    expect(within(header).getAllByRole('button')).toHaveLength(2);
+    expect(getByRole('heading', { name: 'Agents' })).toBeTruthy();
+    fireEvent.click(settings);
+    const panel = getByRole('dialog', { name: '设置' });
+    const chinese = within(panel).getByRole('button', { name: '简体中文' });
+    const english = within(panel).getByRole('button', { name: 'English' });
+    expect(chinese.textContent).toBe('中');
+    expect(english.textContent).toBe('E');
+    expect(chinese.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(english);
+    expect(getByRole('dialog', { name: 'Settings' })).toBe(panel);
+    expect(getByText('my-workstation · Connected')).toBeTruthy();
+    expect(getByRole('button', { name: 'New workspace' })).toBeTruthy();
+    expect(getByRole('heading', { name: 'Agents' })).toBeTruthy();
+    expect(document.documentElement.lang).toBe('en');
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
+    expect(queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(settings);
+    act(() => { language.value = 'zh'; initLanguage(); });
+    expect(language.value).toBe('en');
   });
 
   it('opens new workspace from the header and new agent from a workspace', () => {

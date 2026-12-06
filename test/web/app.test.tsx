@@ -24,10 +24,10 @@ it('keeps control locked after a failed logout and offers a retry', async () => 
     return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
   }));
   const { findByRole, queryByRole } = render(<App />);
-  fireEvent.click(await findByRole('button', { name: '账户' }));
+  fireEvent.click(await findByRole('button', { name: '设置' }));
   fireEvent.click(await findByRole('button', { name: '退出登录' }));
   const retry = await findByRole('button', { name: '退出未确认，点此重试' });
-  expect(queryByRole('button', { name: '账户' })).toBeNull();
+  expect(queryByRole('button', { name: '设置' })).toBeNull();
   fireEvent.click(retry);
   await findByRole('heading', { name: 'herdr' });
   expect(attempts).toBe(2);

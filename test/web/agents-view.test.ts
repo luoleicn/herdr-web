@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { applyFilter, counts, relativeTimeZh, statusLabel } from '../../src/web/agents-view.js';
+import { applyFilter, counts, relativeTime, statusLabel } from '../../src/web/agents-view.js';
 import { snapshot } from './fixtures.js';
 
 describe('agents view logic', () => {
@@ -14,11 +14,11 @@ describe('agents view logic', () => {
 
   it('relative time', () => {
     const now = 1_800_000_000_000;
-    expect(relativeTimeZh(now - 30_000, now)).toBe('刚刚');
-    expect(relativeTimeZh(now - 4 * 60_000, now)).toBe('4 分钟前');
-    expect(relativeTimeZh(now - 2 * 3600_000, now)).toBe('2 小时前');
-    expect(relativeTimeZh(now - 3 * 86400_000, now)).toBe('3 天前');
-    expect(relativeTimeZh(null, now)).toBe('');
+    expect(relativeTime(now - 30_000, now)).toBe('刚刚');
+    expect(relativeTime(now - 4 * 60_000, now)).toBe('4 分钟前');
+    expect(relativeTime(now - 2 * 3600_000, now)).toBe('2 小时前');
+    expect(relativeTime(now - 3 * 86400_000, now)).toBe('3 天前');
+    expect(relativeTime(null, now)).toBe('');
   });
 
   it('status labels', () => {

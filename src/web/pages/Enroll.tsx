@@ -1,35 +1,37 @@
+import { SettingsButton } from '../components/SettingsButton';
+import { t, type MessageKey } from '../locale';
 import { useState } from 'preact/hooks';
 import { startRegistration } from '@simplewebauthn/browser';
 import { api, ApiError, OfflineError } from '../api';
 import appIcon from '../assets/herdr-web-icon.png';
 
-const MESSAGES: Record<string, string> = {
-  bad_code: '绑定码不对',
-  code_locked: '绑定码已作废，请在电脑上重新生成',
-  rate_limited: '尝试太频繁，请稍后再试',
-  verify_failed: '验证失败，请重试',
+const MESSAGES: Record<string, MessageKey> = {
+  bad_code: 'badCode',
+  code_locked: 'lockedCode',
+  rate_limited: 'tooManyAttempts',
+  verify_failed: 'verifyFailed',
 };
 
 export function Enroll(props: { onDone(): void }) {
   const [code, setCode] = useState('');
-  const [name, setName] = useState('我的手机');
+  const [name, setName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<MessageKey | null>(null);
 
   async function enroll(e: Event) {
     e.preventDefault();
     setBusy(true);
-    setError('');
+    setError(null);
     try {
-      const { options, challengeId } = await api.enrollOptions(code, name);
+      const { options, challengeId } = await api.enrollOptions(code, (name ?? '').trim() || t('myPhone'));
       const response = await startRegistration({ optionsJSON: options as never });
       await api.enrollVerify(code, challengeId, response);
       props.onDone();
     } catch (err) {
-      if (err instanceof OfflineError) setError('电脑离线');
-      else if (err instanceof ApiError) setError(MESSAGES[err.code] ?? '绑定失败，请重试');
-      else if (err instanceof Error && err.name === 'NotAllowedError') setError('已取消');
-      else setError('绑定失败，请重试');
+      if (err instanceof OfflineError) setError('offline');
+      else if (err instanceof ApiError) setError(Object.hasOwn(MESSAGES, err.code) ? MESSAGES[err.code]! : 'pairFailed');
+      else if (err instanceof Error && err.name === 'NotAllowedError') setError('cancelled');
+      else setError('pairFailed');
     } finally {
       setBusy(false);
     }
@@ -37,13 +39,15 @@ export function Enroll(props: { onDone(): void }) {
 
   return (
     <div class="auth">
+      <div class="auth-actions"><SettingsButton /></div>
       <form class="auth-card" onSubmit={enroll}>
         <img class="auth-logo" src={appIcon} alt="" width={64} height={64} />
-        <h1>绑定这台手机</h1>
-        <p class="muted">在电脑上运行 herdr-web enroll 获取绑定码</p>
+        <h1>{t('pairDevice')}</h1>
+        <p class="muted">{t('pairHint')}</p>
         <input
           class="field code"
           placeholder="ABCD-EFGH"
+          aria-label={t('pairCode')}
           autoComplete="one-time-code"
           autoCapitalize="characters"
           value={code}
@@ -51,15 +55,16 @@ export function Enroll(props: { onDone(): void }) {
         />
         <input
           class="field"
-          placeholder="设备名"
-          value={name}
+          placeholder={t('deviceName')}
+          aria-label={t('deviceName')}
+          value={name ?? t('myPhone')}
           onInput={(e) => setName((e.target as HTMLInputElement).value)}
         />
         <button class="btn pri" type="submit" disabled={busy || code.trim().length < 8}>
-          {busy ? '正在绑定…' : '绑定这台手机'}
+          {busy ? t('pairing') : t('pairDevice')}
         </button>
-        {error && <div class="error-text">{error}</div>}
-        <a class="link" href="#/">返回登录</a>
+        {error && <div class="error-text">{t(error)}</div>}
+        <a class="link" href="#/">{t('backToSignIn')}</a>
       </form>
     </div>
   );

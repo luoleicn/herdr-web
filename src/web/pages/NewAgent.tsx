@@ -1,7 +1,8 @@
+import { t } from '../locale';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { DirInfo, LaunchKind, LaunchOptions, SessionItem, SessionList, StartResponse, WorkspaceLaunchInfo } from '../../shared/types';
 import { api, launchErrorText } from '../api';
-import { relativeTimeZh } from '../agents-view';
+import { relativeTime } from '../agents-view';
 import { AgentIcon } from '../components/AgentIcon';
 import { DirPicker, DirWarningBar, displayPath } from '../components/DirPicker';
 import { ResumeSheet } from '../components/ResumeSheet';
@@ -78,7 +79,7 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
       navigate(agentHash(result.paneId));
       return;
     }
-    setHandoff(result.paneId, { notice: `已在电脑上「${label}」工作区新开标签页`, draft: result.firstMessage === 'draft' ? draft : null });
+    setHandoff(result.paneId, { notice: t('newTabOpened', { workspace: label }), draft: result.firstMessage === 'draft' ? draft : null });
     navigate(agentHash(result.paneId));
   }
 
@@ -118,12 +119,12 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
         <div class="dir-row sess" key={it.token}>
           <AgentIcon kind={it.agent} />
           <span class="mid">
-            <span class="t">{it.title}</span>
-            <span class="p">{`${it.cwdName} · ${relativeTimeZh(it.lastActiveAt, now)}`}</span>
+            <span class="t">{it.untitled ? t('untitledSession') : it.title}</span>
+            <span class="p">{`${it.cwdName} · ${relativeTime(it.lastActiveAt, now)}`}</span>
           </span>
           {it.runningPaneId
-            ? <button type="button" class="act run" onClick={() => navigate(agentHash(it.runningPaneId!))}>运行中</button>
-            : <button type="button" class="act" onClick={() => setResuming(it)}>恢复</button>}
+            ? <button type="button" class="act run" onClick={() => navigate(agentHash(it.runningPaneId!))}>{t('openRunning')}</button>
+            : <button type="button" class="act" onClick={() => setResuming(it)}>{t('resume')}</button>}
         </div>
       ))}
     </div>
@@ -132,17 +133,17 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
   return (
     <div class="page launch">
       <div class="dh">
-        <button class="back" aria-label="返回" onClick={() => navigate('#/')}>
+        <button class="back" aria-label={t('back')} onClick={() => navigate('#/')}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 18l-6-6 6-6" /></svg>
         </button>
         <div class="mid">
-          <div class="t">新建 agent</div>
-          {info && <div class="p">{`${label} 工作区`}</div>}
+          <div class="t">{t('newAgent')}</div>
+          {info && <div class="p">{t('workspaceLabel', { workspace: label })}</div>}
         </div>
       </div>
       <div class="seg">
-        <button class={tab === 'resume' ? 'on' : ''} aria-pressed={tab === 'resume'} onClick={() => switchTab('resume')}>接着做</button>
-        <button class={tab === 'new' ? 'on' : ''} aria-pressed={tab === 'new'} onClick={() => switchTab('new')}>新任务</button>
+        <button class={tab === 'resume' ? 'on' : ''} aria-pressed={tab === 'resume'} onClick={() => switchTab('resume')}>{t('resumeTab')}</button>
+        <button class={tab === 'new' ? 'on' : ''} aria-pressed={tab === 'new'} onClick={() => switchTab('new')}>{t('newTask')}</button>
       </div>
       {loadError && <div class="launch-error">{loadError}</div>}
 
@@ -150,7 +151,7 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
         <>
           <div class="sect">AGENT</div>
           {agents.length === 0 ? (
-            <div class="note">没有检测到可用的 agent</div>
+            <div class="note">{t('noDetectedAgents')}</div>
           ) : (
             <div class="achips">
               {agents.map((a) => (
@@ -161,31 +162,31 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
               ))}
             </div>
           )}
-          <div class="sect">目录</div>
+          <div class="sect">{t('folder')}</div>
           {dir && (
             <div class="dir-row">
               <span class="mid">
                 <span class="t">{displayPath(dir.path, home)}</span>
-                <span class="p">{dir.path === info.defaultDir.path ? '这个工作区最常用的目录' : dir.name}</span>
+                <span class="p">{dir.path === info.defaultDir.path ? t('commonFolder') : dir.name}</span>
               </span>
-              <button type="button" class="chg" onClick={() => setPicker(true)}>更换 ›</button>
+              <button type="button" class="chg" onClick={() => setPicker(true)}>{t('change')}</button>
             </div>
           )}
           {dir && <DirWarningBar warning={dir.warning} />}
-          <div class="sect">第一条消息（可不填）</div>
+          <div class="sect">{t('firstMessage')}</div>
           <textarea
             class="field name-field first-message"
             rows={3}
-            placeholder="启动后自动发给 agent…"
+            placeholder={t('firstMessageHint')}
             value={text}
             onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
           />
           {error && <div class="launch-error">{error}</div>}
           {current && (
             <div class="launch-foot">
-              <div class="where">{`▸ 在「${label}」工作区新开标签页`}</div>
+              <div class="where">{t('newWorkspaceTab', { workspace: label })}</div>
               <button class="btn pri" disabled={busy || !dir} onClick={() => void startNew()}>
-                {busy ? '正在启动…' : `启动 ${current.label}`}
+                {busy ? t('starting') : t('startAgent', { name: current.label })}
               </button>
             </div>
           )}
@@ -196,22 +197,22 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
         <>
           <input
             class="field name-field search"
-            placeholder="搜索标题或目录"
+            placeholder={t('searchSessions')}
             value={query}
             onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
           />
           {sessionError && <div class="launch-error">{sessionError}</div>}
-          {!sessions && !sessionError && <div class="note">加载中…</div>}
-          {sessions && here.length === 0 && other.length === 0 && <div class="note">最近 30 天没有可恢复的会话</div>}
+          {!sessions && !sessionError && <div class="note">{t('loading')}</div>}
+          {sessions && here.length === 0 && other.length === 0 && <div class="note">{t('noSessions')}</div>}
           {here.length > 0 && (
             <>
-              <div class="sect">这个工作区的目录</div>
+              <div class="sect">{t('sessionsHere')}</div>
               {sessionRows(here)}
             </>
           )}
           {other.length > 0 && (
             <>
-              <div class="sect">其他目录</div>
+              <div class="sect">{t('sessionsElsewhere')}</div>
               {sessionRows(other)}
             </>
           )}
@@ -220,7 +221,7 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
 
       {picker && info && options && (
         <DirPicker
-          title="更换目录"
+          title={t('changeFolder')}
           home={home}
           usedDirs={info.usedDirs}
           recentDirs={options.recentDirs.filter((d) => !usedPaths.has(d.path))}

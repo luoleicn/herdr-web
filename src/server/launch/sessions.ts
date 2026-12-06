@@ -1,3 +1,4 @@
+import { UNTITLED_SESSION } from '../../shared/generated-copy.js';
 import { lstat, open, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { Config } from '../config.js';
@@ -26,6 +27,7 @@ export interface SessionRecord {
   path: string;
   cwd: string;
   title: string;
+  untitled?: true;
   lastActiveAt: number;
 }
 
@@ -93,8 +95,8 @@ async function claudeRecord(file: { path: string; id: string; mtimeMs: number })
       if (r?.type === 'ai-title' && typeof r.aiTitle === 'string' && r.aiTitle.trim()) ai = r.aiTitle;
     }
     const firstPrompt = parseClaudeRecords(head).find((i) => i.kind === 'user');
-    const title = titleLine(custom) || titleLine(ai) || titleLine(firstPrompt?.kind === 'user' ? firstPrompt.text : '') || '未命名会话';
-    return { agent: 'claude', id: file.id, path: file.path, cwd, title, lastActiveAt: file.mtimeMs };
+    const title = titleLine(custom) || titleLine(ai) || titleLine(firstPrompt?.kind === 'user' ? firstPrompt.text : '');
+    return { agent: 'claude', id: file.id, path: file.path, cwd, title: title || UNTITLED_SESSION, untitled: title ? undefined : true, lastActiveAt: file.mtimeMs };
   } catch {
     return null;
   }
@@ -147,8 +149,8 @@ export async function listCodexSessions(sessionsDir: string, now: number): Promi
     if (typeof row.id !== 'string' || typeof row.rollout_path !== 'string' || typeof row.cwd !== 'string' || !row.cwd) return null;
     const path = await resolveTranscriptFile(row.rollout_path, root);
     if (!path) return null;
-    const title = titleLine(row.name) || titleLine(row.title) || titleLine(row.first_user_message) || '未命名会话';
-    return { agent: 'codex', id: row.id, path, cwd: row.cwd, title, lastActiveAt: Number(row.recency_at_ms) };
+    const title = titleLine(row.name) || titleLine(row.title) || titleLine(row.first_user_message);
+    return { agent: 'codex', id: row.id, path, cwd: row.cwd, title: title || UNTITLED_SESSION, untitled: title ? undefined : true, lastActiveAt: Number(row.recency_at_ms) };
   });
   return records.filter((r): r is SessionRecord => r !== null);
 }

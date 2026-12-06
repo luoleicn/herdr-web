@@ -1,3 +1,4 @@
+import { t } from '../locale';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { DirInfo, LaunchOptions } from '../../shared/types';
 import { api, launchErrorText } from '../api';
@@ -52,25 +53,25 @@ export function NewWorkspace() {
   return (
     <div class="page launch">
       <div class="dh">
-        <button class="back" aria-label="返回" onClick={() => navigate('#/')}>
+        <button class="back" aria-label={t('back')} onClick={() => navigate('#/')}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 18l-6-6 6-6" /></svg>
         </button>
-        <div class="mid"><div class="t">新建工作区</div></div>
+        <div class="mid"><div class="t">{t('newWorkspace')}</div></div>
       </div>
 
-      <div class="sect">目录 · 最近用过</div>
-      {!options && !loadError && <div class="note">加载中…</div>}
+      <div class="sect">{t('recentFolders')}</div>
+      {!options && !loadError && <div class="note">{t('loading')}</div>}
       {loadError && <div class="launch-error">{loadError}</div>}
       {options && (
         <DirRows dirs={shown} home={home} value={dir?.path ?? null} taken={taken} onPick={pick} onTaken={(id) => navigate(newAgentHash(id))} />
       )}
-      {options && <button type="button" class="more-link" onClick={() => setPicker(true)}>浏览其他目录 ›</button>}
+      {options && <button type="button" class="more-link" onClick={() => setPicker(true)}>{t('browseFolders')}</button>}
       {dir && <DirWarningBar warning={dir.warning} />}
 
-      <div class="sect">名称</div>
+      <div class="sect">{t('name')}</div>
       <input
         class="field name-field"
-        aria-label="名称"
+        aria-label={t('name')}
         maxLength={40}
         value={name}
         onInput={(e) => {
@@ -81,18 +82,18 @@ export function NewWorkspace() {
       {error && <div class="launch-error">{error}</div>}
 
       <div class="launch-foot">
-        <div class="where">▸ 在电脑上新建这个工作区，不抢焦点</div>
+        <div class="where">{t('createWorkspaceHint')}</div>
         <button class="btn pri" disabled={disabled} onClick={() => void create('continue')}>
-          {busy === 'continue' ? '正在创建…' : '创建，并在里面新建 agent'}
+          {busy === 'continue' ? t('creating') : t('createAndAdd')}
         </button>
         <button class="btn sec" disabled={disabled} onClick={() => void create('only')}>
-          {busy === 'only' ? '正在创建…' : '只创建工作区'}
+          {busy === 'only' ? t('creating') : t('createOnly')}
         </button>
       </div>
 
       {picker && options && (
         <DirPicker
-          title="选择目录"
+          title={t('chooseFolder')}
           home={home}
           recentDirs={recent}
           taken={taken}

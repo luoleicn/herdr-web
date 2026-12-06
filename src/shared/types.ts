@@ -47,6 +47,7 @@ export interface SessionItem {
   token: string;
   agent: 'claude' | 'codex';
   title: string;
+  untitled?: true;
   cwd: string;
   cwdName: string;
   lastActiveAt: number;
@@ -96,11 +97,12 @@ export interface AgentsSnapshot {
 export interface ChatImage {
   id: string;
   label: string;
+  toolImage?: true;
 }
 
 export type ChatItem = (
-  | { kind: 'user'; id: string; ts: number | null; text: string }
-  | { kind: 'assistant'; id: string; ts: number | null; markdown: string }
+  | { kind: 'user'; id: string; ts: number | null; text: string; excerpt?: true }
+  | { kind: 'assistant'; id: string; ts: number | null; markdown: string; excerpt?: true }
   | {
       kind: 'tool';
       id: string;

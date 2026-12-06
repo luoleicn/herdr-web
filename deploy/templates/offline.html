@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,7 +12,12 @@
   .box { text-align: center; padding: 24px; }
   h1 { font-size: 22px; margin: 0 0 8px; }
   p { color: #8a8a96; margin: 0; }
-  @media (prefers-color-scheme: dark) { body { background: #0b0b0f; color: #ededf2; } p { color: #8b8b9a; } }
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]) body { background: #0b0b0f; color: #ededf2; }
+    html:not([data-theme="light"]) p { color: #8b8b9a; }
+  }
+  html[data-theme="dark"] body { background: #0b0b0f; color: #ededf2; }
+  html[data-theme="dark"] p { color: #8b8b9a; }
 </style>
 </head>
 <body>
@@ -20,5 +25,19 @@
   <h1>电脑离线</h1>
   <p>herdr-web 暂时连不上你的电脑，每 30 秒自动重试。</p>
 </div>
+<script>
+  try {
+    if (localStorage.getItem('herdr-web:language') === 'en') {
+      document.documentElement.lang = 'en';
+      document.title = 'Computer offline · herdr-web';
+      document.querySelector('h1').textContent = 'Computer offline';
+      document.querySelector('p').textContent = 'herdr-web cannot reach your computer. Retrying every 30 seconds.';
+    }
+    const theme = localStorage.getItem('herdr-web:theme');
+    if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme;
+  } catch {
+    // Use the default language and system theme if browser storage is unavailable.
+  }
+</script>
 </body>
 </html>

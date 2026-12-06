@@ -1,3 +1,4 @@
+import { UNTITLED_SESSION_EN } from '../../shared/generated-copy.js';
 import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -139,14 +140,15 @@ export function launchRoutes(d: ApiDeps & { launch: LaunchDeps }): FastifyPlugin
       const other: SessionItem[] = [];
       for (const r of all) {
         const cwdName = basename(r.cwd) || r.cwd;
-        if (needle && !r.title.toLowerCase().includes(needle) && !cwdName.toLowerCase().includes(needle)) continue;
+        if (needle && !r.title.toLowerCase().includes(needle) && !cwdName.toLowerCase().includes(needle) &&
+            !(r.untitled && UNTITLED_SESSION_EN.toLowerCase().includes(needle))) continue;
         const group = wsDirs.includes(r.cwd) || wsReal.has(await realpath(r.cwd).catch(() => r.cwd)) ||
           (wsRoots.size > 0 && wsRoots.has((await rootOf(r.cwd)) ?? '')) ? here : other;
         if (group.length >= SESSIONS_PER_GROUP) continue;
         const runningPaneId = live.running.get(r.path) ?? null;
         const maybe = runningPaneId ? undefined : live.unconfirmed.find((u) => u.kind === r.agent && u.cwd === r.cwd);
         group.push({
-          token: catalog.token(r), agent: r.agent, title: r.title, cwd: r.cwd, cwdName, lastActiveAt: r.lastActiveAt,
+          token: catalog.token(r), agent: r.agent, title: r.title, untitled: r.untitled, cwd: r.cwd, cwdName, lastActiveAt: r.lastActiveAt,
           runningPaneId, maybeRunningPaneId: maybe?.paneId ?? null,
         });
       }

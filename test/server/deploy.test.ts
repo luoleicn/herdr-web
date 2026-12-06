@@ -134,7 +134,9 @@ describe('deploy rendering', () => {
     expect(html).toContain('电脑离线');
     expect(html).toContain('herdr-web 暂时连不上你的电脑，每 30 秒自动重试。');
     expect(html).toContain('<meta http-equiv="refresh" content="30">');
-    expect(html).not.toContain('<script');
+    expect(html).toContain("localStorage.getItem('herdr-web:language')");
+    expect(html).toContain('Computer offline');
+    expect(html).not.toMatch(/<script[^>]*src=/);
     expect(html).toContain('prefers-color-scheme');
   });
 
