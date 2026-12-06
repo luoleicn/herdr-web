@@ -312,9 +312,9 @@ describe('live hub', () => {
     const page = await readPage(transcript, FORMATS.agy, {});
     const { ws, msgs } = await connect(cookie);
     ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: page.end, transcriptId: page.transcriptId }));
-    appendFileSync(transcript, agyReply(1, '合成的增量回复') + '\n');
+    appendFileSync(transcript, agyReply(1, '合成的增量回复\n![合成截图](./fixture.png)') + '\n');
     await until(() => of(msgs, 'chat_upsert').length === 1);
-    expect(of(msgs, 'chat_upsert')[0]!.items).toMatchObject([{ kind: 'assistant', markdown: '合成的增量回复' }]);
+    expect(of(msgs, 'chat_upsert')[0]!.items).toMatchObject([{ kind: 'assistant', images: [{ label: '合成截图' }] }]);
 
     agyLog(config.paths.agyBrain, second, agyReply(0, '新的合成会话'));
     state.agents = [agy(second)];

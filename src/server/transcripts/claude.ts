@@ -3,6 +3,7 @@ import { readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { ChatItem } from '../../shared/types.js';
 import { resolveTranscriptFile } from './file.js';
+import type { ReadImages } from './images.js';
 
 type Obj = Record<string, unknown>;
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
@@ -115,7 +116,7 @@ function resultText(content: unknown): string {
   return '';
 }
 
-export function parseClaudeRecords(records: unknown[], offsets?: number[], includeUnpairedResults = false): ChatItem[] {
+export function parseClaudeRecords(records: unknown[], offsets?: number[], includeUnpairedResults = false, readImages?: ReadImages): ChatItem[] {
   const items: ChatItem[] = [];
   const tools = new Map<string, ToolItem>();
 
@@ -146,6 +147,8 @@ export function parseClaudeRecords(records: unknown[], offsets?: number[], inclu
           if (tool) {
             tool.status = b.is_error === true ? 'error' : 'ok';
             tool.output = truncate(resultText(b.content), OUTPUT_LIMIT);
+            const images = readImages?.(rec, offsets?.[index], idx);
+            if (images?.length) tool.images = images;
           }
         } else if (b.type === 'text' && typeof b.text === 'string' && !isWrapper(b.text) && b.text.trim()) {
           items.push({ kind: 'user', id: `${uuid}#${idx}`, ts: when, text: b.text });
@@ -157,9 +160,7 @@ export function parseClaudeRecords(records: unknown[], offsets?: number[], inclu
     if (!Array.isArray(content)) continue;
     content.forEach((b, idx) => {
       if (!isObj(b)) return;
-      if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
-        items.push({ kind: 'assistant', id: `${uuid}#${idx}`, ts: when, markdown: b.text });
-      } else if (b.type === 'tool_use' && typeof b.id === 'string') {
+      if (b.type === 'tool_use' && typeof b.id === 'string') {
         const name = typeof b.name === 'string' ? b.name : 'tool';
         const input = isObj(b.input) ? b.input : {};
         const tool: ToolItem = {
@@ -174,6 +175,12 @@ export function parseClaudeRecords(records: unknown[], offsets?: number[], inclu
         };
         tools.set(b.id, tool);
         items.push(tool);
+      } else if (b.type === 'text' || b.type === 'image') {
+        const markdown = typeof b.text === 'string' ? b.text : '';
+        const images = readImages?.(rec, offsets?.[index], idx);
+        if (markdown.trim() || images?.length) {
+          items.push({ kind: 'assistant', id: `${uuid}#${idx}`, ts: when, markdown, ...(images?.length ? { images } : {}) });
+        }
       }
     });
   }

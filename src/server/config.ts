@@ -24,7 +24,7 @@ export interface Config {
     /** dedicated 模式下 nginx 监听 TLS 的地址，如 "443" 或 "127.0.0.1:8443"。 */
     tlsListen: string;
   };
-  paths: { dataDir: string; stateDir: string; claudeProjects: string; codexSessions: string; agyBrain: string };
+  paths: { dataDir: string; stateDir: string; claudeProjects: string; codexSessions: string; agyBrain: string; imageRoots: string[] };
   /** agents：写死可以新建的 agent，写了就不再用登录 shell 检测；null 表示自动检测。 */
   launch: { agents: LaunchKind[] | null };
 }
@@ -86,6 +86,14 @@ function tlsListen(t: Table, publicOrigin: string): string {
   throw new Error('config: invalid server.tls_listen (e.g. "443" or "127.0.0.1:8443")');
 }
 
+function imageRoots(t: Table): string[] {
+  const roots = t.image_roots ?? [];
+  if (!Array.isArray(roots) || roots.length > 8 || roots.some((root) => typeof root !== 'string' || !/^(?:\/|~\/).+/.test(root))) {
+    throw new Error('config: paths.image_roots must be a list of up to eight absolute directories');
+  }
+  return (roots as string[]).map(expandHome);
+}
+
 function launchAgents(t: Table): LaunchKind[] | null {
   const v = t.agents;
   if (v === undefined) return null;
@@ -125,6 +133,7 @@ export function loadConfig(path: string = defaultConfigPath()): Config {
       claudeProjects: expandHome(str(paths, 'claude_projects', 'paths.claude_projects', '~/.claude/projects')),
       codexSessions: expandHome(str(paths, 'codex_sessions', 'paths.codex_sessions', '~/.codex/sessions')),
       agyBrain: expandHome(str(paths, 'agy_brain', 'paths.agy_brain', '~/.gemini/antigravity-cli/brain')),
+      imageRoots: imageRoots(paths),
     },
     launch: { agents: launchAgents(launch) },
   };

@@ -93,7 +93,12 @@ export interface AgentsSnapshot {
   groups: WorkspaceGroup[];
 }
 
-export type ChatItem =
+export interface ChatImage {
+  id: string;
+  label: string;
+}
+
+export type ChatItem = (
   | { kind: 'user'; id: string; ts: number | null; text: string }
   | { kind: 'assistant'; id: string; ts: number | null; markdown: string }
   | {
@@ -106,7 +111,8 @@ export type ChatItem =
       input: string;
       output: string | null;
       resultOnly?: true;
-    };
+    }
+) & { images?: ChatImage[] };
 
 export interface ChatPage {
   mode: 'chat';

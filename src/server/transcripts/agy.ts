@@ -1,4 +1,5 @@
 import type { ChatItem } from '../../shared/types.js';
+import type { ReadImages } from './images.js';
 
 type Row = Record<string, unknown>;
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
@@ -80,7 +81,7 @@ function toolInput(value: unknown): string {
   return truncate(JSON.stringify(decoded, null, 2), INPUT_LIMIT);
 }
 
-export function parseAgyRecords(records: unknown[], offsets?: number[], includeUnpairedResults = false): ChatItem[] {
+export function parseAgyRecords(records: unknown[], offsets?: number[], includeUnpairedResults = false, readImages?: ReadImages): ChatItem[] {
   const items: ChatItem[] = [];
   const tools = new Map<string, ToolItem>();
 
@@ -95,8 +96,10 @@ export function parseAgyRecords(records: unknown[], offsets?: number[], includeU
     if (text) items.push({ kind: 'user', id, ts, text });
 
     if (isPlanner(row)) {
-      if (typeof row.content === 'string' && row.content.trim()) {
-        items.push({ kind: 'assistant', id, ts, markdown: row.content });
+      const markdown = typeof row.content === 'string' ? row.content : '';
+      const images = readImages?.(row, offsets?.[position]);
+      if (markdown.trim() || images?.length) {
+        items.push({ kind: 'assistant', id, ts, markdown, ...(images?.length ? { images } : {}) });
       }
       for (const call of calls(row)) {
         const name = truncate(call.name, 120);
@@ -118,6 +121,8 @@ export function parseAgyRecords(records: unknown[], offsets?: number[], includeU
         tool.status = running ? 'pending' : row.status === 'DONE' ? 'ok' : 'error';
         const output = typeof row.content === 'string' ? row.content : typeof row.error === 'string' ? row.error : '';
         tool.output = output ? truncate(output, OUTPUT_LIMIT) : null;
+        const images = readImages?.(row, offsets?.[position]);
+        if (images?.length) tool.images = images;
       }
     }
   }

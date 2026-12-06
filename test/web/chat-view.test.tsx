@@ -11,20 +11,20 @@ const items: ChatItem[] = Array.from({ length: 5 }, (_, i) => ({ kind: 'user', i
 describe('ChatView', () => {
   it('reloads the latest page by itself when newer messages arrive at the bottom', () => {
     const onReload = vi.fn();
-    const view = render(<ChatView items={items} before={null} onLoadOlder={async () => {}} onReload={onReload} />);
-    view.rerender(<ChatView items={items} before={null} newer onLoadOlder={async () => {}} onReload={onReload} />);
+    const view = render(<ChatView paneId="fixture" items={items} before={null} onLoadOlder={async () => {}} onReload={onReload} />);
+    view.rerender(<ChatView paneId="fixture" items={items} before={null} newer onLoadOlder={async () => {}} onReload={onReload} />);
     expect(onReload).toHaveBeenCalledTimes(1);
   });
 
   it('offers a jump to the latest messages while the user reads history', () => {
     const onReload = vi.fn();
-    const view = render(<ChatView items={items} before={null} onLoadOlder={async () => {}} onReload={onReload} />);
+    const view = render(<ChatView paneId="fixture" items={items} before={null} onLoadOlder={async () => {}} onReload={onReload} />);
     const box = view.container.querySelector('.msgs') as HTMLDivElement;
     Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 2000 });
     Object.defineProperty(box, 'clientHeight', { configurable: true, value: 400 });
     box.scrollTop = 600;
     fireEvent.scroll(box);
-    view.rerender(<ChatView items={items} before={null} newer onLoadOlder={async () => {}} onReload={onReload} />);
+    view.rerender(<ChatView paneId="fixture" items={items} before={null} newer onLoadOlder={async () => {}} onReload={onReload} />);
     expect(onReload).not.toHaveBeenCalled();
     fireEvent.click(view.getByRole('button', { name: '有新消息 · 回到最新' }));
     expect(onReload).toHaveBeenCalledTimes(1);
@@ -50,7 +50,7 @@ describe('ChatView', () => {
       rerenderView();
     });
 
-    const view = render(<ChatView items={currentItems} before={currentBefore} onLoadOlder={onLoadOlder} />);
+    const view = render(<ChatView paneId="fixture" items={currentItems} before={currentBefore} onLoadOlder={onLoadOlder} />);
     const box = view.container.querySelector('.msgs') as HTMLDivElement;
     let scrollTop = 40;
     Object.defineProperty(box, 'scrollTop', {
@@ -64,7 +64,7 @@ describe('ChatView', () => {
       get: () => currentItems.reduce((sum, it) => sum + (heights[it.id] ?? 100), 0),
     });
     rerenderView = () => {
-      view.rerender(<ChatView items={currentItems} before={currentBefore} trimmed onLoadOlder={onLoadOlder} />);
+      view.rerender(<ChatView paneId="fixture" items={currentItems} before={currentBefore} trimmed onLoadOlder={onLoadOlder} />);
     };
     const origRect = HTMLElement.prototype.getBoundingClientRect;
     HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
@@ -90,5 +90,22 @@ describe('ChatView', () => {
     } finally {
       HTMLElement.prototype.getBoundingClientRect = origRect;
     }
+  });
+
+  it('shows bounded same-origin previews and loads the original inside the page on demand', () => {
+    const attachment = { id: '0.0.fixture', label: '合成预览' };
+    const view = render(<ChatView paneId="w1:p1" before={null} onLoadOlder={async () => {}} items={[
+      { id: 'reply', ts: null, kind: 'assistant', markdown: '![预览](https://example.com/filtered.png)', images: [attachment] },
+      { id: 'tool', ts: null, kind: 'tool', name: 'screenshot', summary: '截图', status: 'ok',
+        input: '', output: null, images: [{ id: '1.0.fixture', label: '工具截图' }] },
+    ]} />);
+    const image = view.getByRole('img', { name: '合成预览' });
+    expect(image.getAttribute('src')).toBe('/herdr/api/agents/w1%3Ap1/images/0.0.fixture?preview=1');
+    expect(image.getAttribute('loading')).toBe('lazy');
+    expect(view.getByRole('img', { name: '工具截图' })).toBeTruthy();
+    expect(view.queryByRole('img', { name: '预览' })).toBeNull();
+    fireEvent.error(image);
+    fireEvent.click(view.getByRole('button', { name: '打开原图：合成预览' }));
+    expect(view.getByRole('img', { name: '合成预览' }).getAttribute('src')).toBe('/herdr/api/agents/w1%3Ap1/images/0.0.fixture');
   });
 });

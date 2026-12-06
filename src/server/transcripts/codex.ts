@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import type { ChatItem } from '../../shared/types.js';
 import { toolSummary } from './claude.js';
 import { openTranscript, resolveTranscriptFile } from './file.js';
+import type { ReadImages } from './images.js';
 
 type Obj = Record<string, unknown>;
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
@@ -72,12 +73,14 @@ function parseArgs(raw: unknown): Record<string, unknown> {
   }
 }
 
-export function parseCodexRecords(records: unknown[], offsets?: number[], includeUnpairedResults = false): ChatItem[] {
+export function parseCodexRecords(records: unknown[], offsets?: number[], includeUnpairedResults = false, readImages?: ReadImages): ChatItem[] {
   const items: ChatItem[] = [];
   const tools = new Map<string, ToolItem>();
+  const generated = new Map<string, Extract<ChatItem, { kind: 'assistant' }>>();
 
   records.forEach((rec, index) => {
-    const p = payloadOf(rec);
+    const event = isObj(rec) && rec.type === 'event_msg' && isObj(rec.payload) && rec.payload.type === 'image_generation_end';
+    const p = event ? rec.payload as Obj : payloadOf(rec);
     if (!p) return;
     const t = typeof (rec as Obj).timestamp === 'string' ? Date.parse((rec as Obj).timestamp as string) : NaN;
     const ts = Number.isFinite(t) ? t : null;
@@ -90,7 +93,22 @@ export function parseCodexRecords(records: unknown[], offsets?: number[], includ
           if (text !== null) items.push({ kind: 'user', id, ts, text });
         } else if (p.role === 'assistant') {
           const md = texts(p.content);
-          if (md.trim()) items.push({ kind: 'assistant', id, ts, markdown: md });
+          const images = readImages?.(rec, offsets?.[index]);
+          if (md.trim() || images?.length) items.push({ kind: 'assistant', id, ts, markdown: md, ...(images?.length ? { images } : {}) });
+        }
+        return;
+      }
+      case 'image_generation_call':
+      case 'image_generation_end': {
+        const images = readImages?.(rec, offsets?.[index]);
+        if (!images?.length) return;
+        const key = `image-generation-${typeof p.call_id === 'string' && p.call_id ? p.call_id : id}`;
+        const existing = generated.get(key);
+        if (existing) existing.images = images;
+        else {
+          const item = { kind: 'assistant' as const, id: key, ts, markdown: '', images };
+          generated.set(key, item);
+          items.push(item);
         }
         return;
       }
@@ -130,6 +148,8 @@ export function parseCodexRecords(records: unknown[], offsets?: number[], includ
         if (tool) {
           tool.status = 'ok';
           tool.output = truncate(texts(p.output), OUTPUT_LIMIT);
+          const images = readImages?.(rec, offsets?.[index]);
+          if (images?.length) tool.images = images;
         }
         return;
       }

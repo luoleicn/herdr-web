@@ -6,9 +6,10 @@ import { agyToolRefs, isAgyPromptRecord, parseAgyRecords } from './agy.js';
 import { claudeToolRefs, isClaudePromptRecord, parseClaudeRecords } from './claude.js';
 import { codexToolRefs, isCodexPromptRecord, parseCodexRecords } from './codex.js';
 import { openTranscript, type TranscriptFile } from './file.js';
+import { imageReader, type ImageScope, type ReadImages } from './images.js';
 
 export interface TranscriptFormat {
-  parse(records: unknown[], offsets?: number[], includeUnpairedResults?: boolean): ChatItem[];
+  parse(records: unknown[], offsets?: number[], includeUnpairedResults?: boolean, readImages?: ReadImages): ChatItem[];
   isPromptRecord(rec: unknown): boolean;
   toolRefs(rec: unknown): { calls: string[]; results: string[] };
 }
@@ -96,8 +97,8 @@ async function scanBackward(
   return scan;
 }
 
-function parse(fmt: TranscriptFormat, records: RecordLine[], includeUnpairedResults = false): ChatItem[] {
-  return fmt.parse(records.map((r) => r.value), records.map((r) => r.offset), includeUnpairedResults);
+function parse(fmt: TranscriptFormat, records: RecordLine[], includeUnpairedResults = false, readImages?: ReadImages): ChatItem[] {
+  return fmt.parse(records.map((r) => r.value), records.map((r) => r.offset), includeUnpairedResults, readImages);
 }
 
 /** Tool intervals cover every cut after a call through its last result. */
@@ -187,9 +188,9 @@ function clipMessage(item: ChatItem): ChatItem {
   return item;
 }
 
-function boundedPage(fmt: TranscriptFormat, records: RecordLine[], historical: boolean, forced: boolean) {
+function boundedPage(fmt: TranscriptFormat, records: RecordLine[], historical: boolean, forced: boolean, readImages?: ReadImages) {
   function present(start: number, includeUnpairedResults: boolean) {
-    const parsed = parse(fmt, records.slice(start), includeUnpairedResults);
+    const parsed = parse(fmt, records.slice(start), includeUnpairedResults, readImages);
     let clipped = false;
     const items = parsed.map((item): ChatItem => {
       const shown = clipMessage(item);
@@ -225,10 +226,12 @@ function boundedPage(fmt: TranscriptFormat, records: RecordLine[], historical: b
   return { items: items.reverse(), start, limited: true };
 }
 
+type ImageContext = Omit<ImageScope, 'transcriptId'>;
+
 export async function readPage(
   source: TranscriptFile,
   fmt: TranscriptFormat,
-  opts: { before?: number; minItems?: number; maxBytes?: number; transcriptId?: string },
+  opts: { before?: number; minItems?: number; maxBytes?: number; transcriptId?: string; images?: ImageContext },
 ): Promise<ChatPage> {
   const { file, size, transcriptId } = await openTranscript(source);
   try {
@@ -244,7 +247,8 @@ export async function readPage(
     const forced = cut === undefined && !scan.atStart;
     const start = cut ?? (forced ? pageCut(scan, fmt, minItems, maxBytes, true) : undefined) ?? 0;
     const records = scan.records.slice(start);
-    const page = boundedPage(fmt, records, opts.before !== undefined && boundary < size, forced);
+    const readImages = opts.images && imageReader({ ...opts.images, transcriptId });
+    const page = boundedPage(fmt, records, opts.before !== undefined && boundary < size, forced, readImages);
     // If the window contains only a fragment of one huge record, advance the older cursor
     // by a full window so the next page can reach records before it.
     const before = records[page.start]?.offset ?? (scan.atStart ? 0 : boundary - scan.bytes);
@@ -259,7 +263,9 @@ export async function readPage(
 
 export type TranscriptDelta = { reset: true } | { reset: false; items: ChatItem[]; end: number };
 
-export async function readSince(source: TranscriptFile, fmt: TranscriptFormat, after: number, expectedId?: string): Promise<TranscriptDelta> {
+export async function readSince(
+  source: TranscriptFile, fmt: TranscriptFormat, after: number, expectedId?: string, images?: ImageContext,
+): Promise<TranscriptDelta> {
   const { file, size, transcriptId } = await openTranscript(source);
   try {
     if (expectedId !== undefined && transcriptId !== expectedId) return { reset: true };
@@ -287,9 +293,10 @@ export async function readSince(source: TranscriptFile, fmt: TranscriptFormat, a
     if (cut === undefined) return { reset: true };
 
     const records = scan.records.slice(cut);
-    const older = parse(fmt, records.filter((r) => r.next <= after));
+    const readImages = images && imageReader({ ...images, transcriptId });
+    const older = parse(fmt, records.filter((r) => r.next <= after), false, readImages);
     const previous = new Map(older.map((item) => [item.id, JSON.stringify(item)]));
-    const items = parse(fmt, records).filter((item) => previous.get(item.id) !== JSON.stringify(item)).map(clipMessage);
+    const items = parse(fmt, records, false, readImages).filter((item) => previous.get(item.id) !== JSON.stringify(item)).map(clipMessage);
     return fitsResponse(items) ? { reset: false, items, end } : { reset: true };
   } finally {
     await file.close();

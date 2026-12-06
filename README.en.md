@@ -83,6 +83,12 @@ Run `herdr integration install antigravity-cli` as the workstation user who runs
 
 If AGY stores its `brain` directory elsewhere, set `agy_brain` under `[paths]` in the workstation configuration. The workstation gateway reads the transcript on demand and uses the existing pagination and live updates.
 
+### View images produced by agents
+
+The chat view detects references to local images in Claude Code, Codex, and AGY replies and tool results. It also shows inline images from supported tool results and Codex images with a recorded save path. Images load on demand. Tap a preview to open the original.
+
+The gateway accepts explicit image references within the project and within confirmed Codex and AGY session output directories. To allow a different screenshot directory, list it under `image_roots` in the workstation's `[paths]` configuration. PNG, JPEG, and WebP are supported. Local images are capped at 8 MiB and inline images at 1 MiB, subject to the existing transcript read limits.
+
 ### Create workspaces and agents from your phone
 
 The ＋ at the top right of the home screen creates a Herdr workspace. Pick a directory (recently used, or browse), and the name defaults to the directory name. The ＋ next to each workspace title starts an agent in that workspace, with two tabs:

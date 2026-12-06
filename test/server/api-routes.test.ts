@@ -70,6 +70,7 @@ async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unkno
 
 const W = (cookie: string) => ({ ...ORIGIN, cookie });
 const P = '/herdr/api/agents/w1%3Ap1';
+const pixelPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 async function writeHeaders(app: FastifyInstance, cookie: string) {
   const page = await app.inject({ url: `${P}/chat`, headers: W(cookie) });
   const { agentId } = page.json();
@@ -101,13 +102,101 @@ describe('agent api', () => {
     expect(r.json().groups[0].agents[0]).toMatchObject({ paneId: 'w1:p1', chatMode: 'chat', preview: '你好！' });
   });
 
+  it('serves referenced local images to a signed-in phone and confines file access', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'hw-image-project-'));
+    const other = mkdtempSync(join(tmpdir(), 'hw-image-external-'));
+    const session = { agent: 'claude', kind: 'id' as const, value: 'sess-1' };
+    const { app, cookie, config, state } = await setup([
+      agent({ pane_id: 'w1:p1', agent_session: session, cwd }),
+      agent({ pane_id: 'w1:p2', agent_session: session, cwd }),
+    ]);
+    const bytes = Buffer.from(pixelPng, 'base64');
+    writeFileSync(join(cwd, 'test preview.png'), bytes);
+    writeFileSync(join(other, 'outside.png'), bytes);
+    symlinkSync(join(other, 'outside.png'), join(cwd, 'link.png'));
+    writeFileSync(join(cwd, 'invalid.png'), '<html>Not an image</html>');
+    const largeHeader = Buffer.from(bytes);
+    largeHeader.writeUInt32BE(100_000, 16);
+    largeHeader.writeUInt32BE(100_000, 20);
+    writeFileSync(join(cwd, 'too-many-pixels.png'), largeHeader);
+    writeFileSync(join(cwd, 'large.png'), Buffer.concat([bytes, Buffer.alloc(2 * 1024 * 1024)]));
+    writeFileSync(join(config.paths.claudeProjects, '-repo-p', 'sess-1.jsonl'), reply([
+      '![预览](./test%20preview.png)', '![符号链接](./link.png)', '![格式错误](./invalid.png)',
+      '![超大尺寸](./too-many-pixels.png)', `![外部产物](${join(other, 'outside.png')})`, '![大图](./large.png)',
+      '![远程图](https://example.com/remote.png)',
+    ].join('\n')) + '\n');
+
+    const page = await app.inject({ url: `${P}/chat`, headers: W(cookie) });
+    const images = page.json().items[0].images as Array<{ label: string; id: string }>;
+    expect(images.map((image) => image.label)).toEqual(['预览', '符号链接', '格式错误', '超大尺寸', '外部产物', '大图']);
+    expect(JSON.stringify(images)).not.toContain(cwd);
+    const url = `${P}/images/${images[0]!.id}`;
+    expect((await app.inject({ url, headers: ORIGIN })).statusCode).toBe(401);
+    const image = await app.inject({ url, headers: W(cookie) });
+    expect(image.statusCode).toBe(200);
+    expect(image.headers['content-type']).toBe('image/png');
+    expect(image.headers['cache-control']).toBe('no-store');
+    expect(image.rawPayload).toEqual(bytes);
+    expect((await app.inject({ url: url.replace('w1%3Ap1', 'w1%3Ap2'), headers: W(cookie) })).statusCode).toBe(404);
+    expect((await app.inject({ url: `${url}0`, headers: W(cookie) })).statusCode).toBe(404);
+    for (const entry of images.slice(1, -1)) {
+      expect((await app.inject({ url: `${P}/images/${entry.id}`, headers: W(cookie) })).statusCode).toBe(404);
+    }
+    const largeUrl = `${P}/images/${images[5]!.id}`;
+    expect((await app.inject({ url: `${largeUrl}?preview=1`, headers: W(cookie) })).statusCode).toBe(413);
+    expect((await app.inject({ url: largeUrl, headers: W(cookie) })).statusCode).toBe(200);
+    config.paths.imageRoots = [other];
+    expect((await app.inject({ url: `${P}/images/${images[4]!.id}`, headers: W(cookie) })).rawPayload).toEqual(bytes);
+    state.agents[0] = agent({ pane_id: 'w1:p1', cwd, agent_session: { ...session, value: 'sess-changed' } });
+    expect((await app.inject({ url, headers: W(cookie) })).statusCode).toBe(404);
+  });
+
+  it('discovers Codex output saved under the current session and inline tool images', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'hw-image-codex-'));
+    const cwd = mkdtempSync(join(tmpdir(), 'hw-image-fixture-'));
+    const id = '11111111-0000-4000-8000-000000000001';
+    const { app, cookie, config } = await setup([agent({ pane_id: 'w1:p1', agent: 'codex', cwd,
+      agent_session: { agent: 'codex', kind: 'id', value: id } })]);
+    config.paths.codexSessions = join(home, 'sessions');
+    const today = new Date();
+    const day = join(config.paths.codexSessions, String(today.getFullYear()), String(today.getMonth() + 1).padStart(2, '0'),
+      String(today.getDate()).padStart(2, '0'));
+    mkdirSync(day, { recursive: true });
+    const output = join(home, 'generated_images', id);
+    mkdirSync(output, { recursive: true });
+    const file = join(output, 'fixture.png');
+    writeFileSync(file, Buffer.from(pixelPng, 'base64'));
+    const response = (payload: object) => ({ type: 'response_item', payload });
+    writeFileSync(join(day, `rollout-fixture-${id}.jsonl`), [
+      { type: 'session_meta', payload: { id, cwd } },
+      response({ type: 'image_generation_call', id: 'fixture-image-call', saved_path: file }),
+      { type: 'event_msg', payload: { type: 'image_generation_end', call_id: 'fixture-image-call', saved_path: file, image: { result: pixelPng } } },
+      response({ type: 'function_call', call_id: 'fixture-tool', name: 'screenshot', arguments: '{}' }),
+      response({ type: 'function_call_output', call_id: 'fixture-tool', output: [{ type: 'input_image', image_url: `data:image/png;base64,${pixelPng}` }] }),
+    ].map((entry) => JSON.stringify(entry)).join('\n') + '\n');
+    const chat = await app.inject({ url: `${P}/chat`, headers: W(cookie) });
+    const { items } = chat.json();
+    expect(items).toMatchObject([
+      { kind: 'assistant', images: [{ label: 'fixture.png' }] },
+      { kind: 'tool', images: [{ label: '工具图片' }] },
+    ]);
+    expect(chat.body).not.toContain(pixelPng);
+    for (const item of items) {
+      const image = await app.inject({ url: `${P}/images/${item.images[0].id}`, headers: W(cookie) });
+      expect(image.statusCode).toBe(200);
+      expect(image.rawPayload.toString('base64')).toBe(pixelPng);
+    }
+  });
+
   it('opens the exact AGY conversation and rejects writes and pagination from the previous session', async () => {
     const first = '11111111-0000-4000-8000-000000000001';
     const second = '22222222-0000-4000-8000-000000000002';
     const pane = agent({ pane_id: 'w1:p1', agent: 'agy' });
     const { app, cookie, config, state } = await setup([pane]);
     agyLog(config.paths.agyBrain, first, agyReply(0, '第一份合成记录'));
-    const secondPath = agyLog(config.paths.agyBrain, second, agyReply(0, '第二份合成记录'));
+    const secondImage = join(config.paths.agyBrain, second, 'fixture-screenshot.png');
+    const secondPath = agyLog(config.paths.agyBrain, second, agyReply(0, `第二份合成记录\n![会话截图](${secondImage})`));
+    writeFileSync(secondImage, Buffer.from(pixelPng, 'base64'));
     const chat = async (query = '') => (await app.inject({ url: `${P}/chat${query}`, headers: W(cookie) })).json();
 
     expect(await chat()).toMatchObject({ mode: 'terminal' });
@@ -118,7 +207,10 @@ describe('agent api', () => {
     expect(list.json().groups[0].agents[0]).toMatchObject({ chatMode: 'chat', preview: '第一份合成记录' });
 
     state.agents = [{ ...pane, agent_session: { agent: 'agy', kind: 'path', value: secondPath } }];
-    expect((await chat()).items).toMatchObject([{ kind: 'assistant', markdown: '第二份合成记录' }]);
+    const switched = await chat();
+    expect(switched.items).toMatchObject([{ kind: 'assistant', images: [{ label: '会话截图' }] }]);
+    const image = await app.inject({ url: `${P}/images/${switched.items[0].images[0].id}`, headers: W(cookie) });
+    expect(image.rawPayload.toString('base64')).toBe(pixelPng);
     expect(await chat(`?before=${old.end}&transcriptId=${old.transcriptId}`)).toEqual({ error: 'transcript_changed' });
     const write = await app.inject({ method: 'POST', url: `${P}/prompt`, headers: { ...W(cookie), 'x-herdr-agent': old.agentId }, payload: { text: '合成请求' } });
     expect(write.json()).toEqual({ error: 'agent_changed' });
