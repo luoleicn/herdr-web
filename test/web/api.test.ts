@@ -136,6 +136,17 @@ describe('api client', () => {
     timeout.mockRestore();
   });
 
+  it('waits before retrying a launch write, like other writes', async () => {
+    const times: number[] = [];
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      times.push(Date.now());
+      if (times.length === 1) throw new TypeError('Failed to fetch');
+      return new Response('{"workspaceId":"w3","rootPaneId":"w3:p1"}', { status: 200, headers: { 'content-type': 'application/json' } });
+    }));
+    await api.createWorkspace('/repo/p', 'p');
+    expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(POST_RETRY_DELAY_MS - 30);
+  });
+
   it('builds launch read paths', async () => {
     const f = respond(200, '{}');
     vi.stubGlobal('fetch', f);
