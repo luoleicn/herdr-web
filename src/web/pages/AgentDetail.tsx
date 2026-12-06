@@ -1,5 +1,5 @@
 import { t, terminalReasonText } from '../locale';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
 import type { AgentSummary, ClientKey, ScreenSnapshot } from '../../shared/types';
 import { agentTargetError, api, ApiError, isStaleAgentError, OfflineError } from '../api';
 import { kindName, statusLabel } from '../agents-view';
@@ -15,6 +15,7 @@ import { ConfirmSheet } from '../components/ConfirmSheet';
 import { TerminalView } from '../components/TerminalView';
 import { WorkingBubble } from '../components/WorkingBubble';
 import { takeHandoff } from '../launch-handoff';
+import { initialPageState, pageReducer, returnsToChat } from '../agent-page-state';
 
 function matchingScreen(snap: ScreenSnapshot | null, paneId: string, viewport: boolean) {
   return snap?.paneId === paneId && (snap.viewport === true) === viewport ? snap : null;
@@ -28,15 +29,16 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const [draft, setDraft] = useState(handoff?.draft ?? null);
   const { paneId, agent } = props;
   const store = useMemo(() => new ChatStore(), [paneId]);
-  const [view, setView] = useState<'chat' | 'terminal'>('chat');
+  // 加载状态和对话/终端视图的切换规则见 agent-page-state.ts
+  const [page, dispatch] = useReducer(pageReducer, initialPageState);
+  const { view, reason, agentId, load: loadState } = page;
+  const latestPage = useRef(page);
+  latestPage.current = page;
   const [command, setCommand] = useState<{ name: string; outcome: 'sent' | 'unknown' | 'needs-input'; model: boolean } | null>(null);
-  const [reason, setReason] = useState('');
-  const [agentId, setAgentId] = useState<string | null>(null);
   const agentIdRef = useRef<string | null>(null);
   agentIdRef.current = agentId;
   const [followupError, setFollowupError] = useState('');
   const [followupStale, setFollowupStale] = useState(false);
-  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const viewport = command !== null;
   const showScreen = view === 'terminal' || viewport;
   const latestView = useRef({ view, viewport, showScreen, command });
@@ -44,12 +46,10 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const modelMenuSeen = useRef<typeof command>(null);
   // 单发 "/" 只打开 agent 的指令菜单；没在菜单里确认（回车/Tab）就离开时，要把输入框里的 "/" 删掉
   const slashChosen = useRef(false);
-  const terminalPending = useRef(false);
   const generation = useRef(0);
   const [request, setRequest] = useState(0);
   // 已经为哪个列表状态重新加载过一次对话：避免同一状态下反复加载
   const chatReloadKey = useRef<string | null>(null);
-  const preferChat = useRef(true);
   const live = liveState.value;
   const probeKey = `${live}|${agent?.status ?? ''}|${agent?.title ?? ''}|${agent?.chatMode ?? ''}`;
   const lastProbeKey = useRef(probeKey);
@@ -57,10 +57,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   function reload() {
     generation.current++;
     store.end.value = null;
-    setAgentId(null);
-    setReason('');
     if (screen.peek()?.paneId === paneId) screen.value = null;
-    setLoadState('loading');
+    dispatch({ type: 'reload' });
     setRequest((n) => n + 1);
   }
 
@@ -84,26 +82,16 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
       .chat(paneId)
       .then((r) => {
         if (cancelled || started !== generation.current) return;
-        setAgentId(r.agentId);
+        const current = latestView.current;
         if (r.mode === 'chat') {
-          setReason('');
           store.setInitial(r);
-          const current = latestView.current;
           props.live.watch(paneId, current.showScreen, () => store.cursor(), current.viewport);
-        } else {
-          setReason(r.reason);
-          // 新 Codex 还没有对话：留在对话页，可以直接发第一条消息，记录写出后自动加载
-          if (r.reason !== 'noConversation') {
-            // 指令面板开着时先不切，等面板收起再切到终端
-            if (!latestView.current.viewport) setView('terminal');
-            else terminalPending.current = true;
-          }
         }
-        setLoadState('ready');
+        dispatch({ type: 'loaded', page: r, agentId: r.agentId, panelOpen: current.viewport });
       })
       .catch(() => {
         if (cancelled || started !== generation.current) return;
-        setLoadState('failed');
+        dispatch({ type: 'failed' });
       });
     return () => {
       cancelled = true;
@@ -119,7 +107,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   useEffect(() => {
     if (agent?.chatMode === 'chat' && reason && loadState === 'ready' && chatReloadKey.current !== probeKey) {
       chatReloadKey.current = probeKey;
-      if (preferChat.current) setView('chat');
+      dispatch({ type: 'chatConfirmed' });
       reload();
       return;
     }
@@ -134,17 +122,13 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
     const started = generation.current;
     void api.chat(paneId).then((r) => {
       if (cancelled || started !== generation.current) return;
-      setAgentId(r.agentId);
+      const current = latestView.current;
       if (r.mode === 'chat') {
-        setReason('');
         store.setInitial(r);
-        const switchChat = preferChat.current && !latestView.current.viewport;
-        if (switchChat) setView('chat');
-        const current = latestView.current;
+        const switchChat = returnsToChat(latestPage.current, current.viewport);
         props.live.watch(paneId, switchChat ? false : current.showScreen, () => store.cursor(), current.viewport);
-      } else {
-        setReason(r.reason);
       }
+      dispatch({ type: 'probed', page: r, agentId: r.agentId, panelOpen: current.viewport });
     }).catch(() => undefined);
     return () => {
       cancelled = true;
@@ -185,11 +169,10 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
     };
   }, [paneId, showScreen, viewport, blocked, request, command]);
 
+  // 指令面板收起：之前等着切终端的，现在切
   useEffect(() => {
-    if (command || !terminalPending.current) return;
-    terminalPending.current = false;
-    if (reason) setView('terminal');
-  }, [command, reason]);
+    if (!command) dispatch({ type: 'panelClosed' });
+  }, [command]);
 
   // agent 弹出确认时让出位置给确认卡片；此时不发任何按键，免得落到确认框上
   useEffect(() => {
@@ -230,9 +213,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   }
 
   function openView(next: 'chat' | 'terminal') {
-    preferChat.current = next === 'chat';
     closeCommand();
-    setView(next);
+    dispatch({ type: 'chose', view: next });
   }
 
   async function sendInput(text: string, fromTerminal = false, attachments?: string[]) {
