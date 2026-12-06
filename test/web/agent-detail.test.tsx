@@ -71,6 +71,34 @@ describe('AgentDetail', () => {
     page.rerender(<AgentDetail paneId={paneId} live={live} agent={summary({ paneId, chatMode: 'chat' })} />);
     await page.findByText('fixture message');
   });
+  it('still opens the chat when the list turns to chat before a late terminal answer arrives', async () => {
+    const paneId = 'w1:p1';
+    let written = false;
+    let releaseFirst: () => void = () => {};
+    const firstAnswer = new Promise<void>((r) => { releaseFirst = r; });
+    let chatCalls = 0;
+    const f = vi.fn(async (url: string) => {
+      if (url.endsWith('/chat')) {
+        chatCalls++;
+        // 第一次请求在服务器上算出的是"还没有对话"，但回复晚到
+        const body = chatCalls === 1 || !written
+          ? { mode: 'terminal', reason: '还没有对话，发出第一条消息后显示', agentId: 'pane-agent' }
+          : { mode: 'chat', agentId: 'pane-agent', items: [{ id: 'm', kind: 'user', text: 'first fixture message', ts: null }], before: null, end: 1, transcriptId: 'test' };
+        if (chatCalls === 1) await firstAnswer;
+        return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({ paneId, text: '', revision: 1 }), { headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', f);
+    const live = liveStub();
+    const page = render(<AgentDetail paneId={paneId} live={live} agent={summary({ paneId, chatMode: 'terminal' })} />);
+    await waitFor(() => expect(chatCalls).toBe(1));
+    written = true;
+    page.rerender(<AgentDetail paneId={paneId} live={live} agent={summary({ paneId, chatMode: 'chat' })} />);
+    releaseFirst();
+    await page.findByText('first fixture message');
+  });
+
   it('shows pause state and resumes on tap', async () => {
     stubFetch();
     const live = liveStub();
