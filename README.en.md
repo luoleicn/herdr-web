@@ -83,6 +83,22 @@ Run `herdr integration install antigravity-cli` as the workstation user who runs
 
 If AGY stores its `brain` directory elsewhere, set `agy_brain` under `[paths]` in the workstation configuration. The workstation gateway reads the transcript on demand and uses the existing pagination and live updates.
 
+### Create workspaces and agents from your phone
+
+The ＋ at the top right of the home screen creates a Herdr workspace. Pick a directory (recently used, or browse), and the name defaults to the directory name. The ＋ next to each workspace title starts an agent in that workspace, with two tabs:
+
+- **New task**: pick Claude, Codex, or Antigravity. The directory defaults to the one this workspace uses most, and you can include a first message.
+- **Continue**: lists Claude and Codex sessions from the last 30 days, with this workspace's directories first. A session that is already running in a pane opens that pane instead of starting a second copy.
+
+The new agent opens in a new tab of that workspace on your workstation without taking focus. The phone then opens its chat. If the start fails, the new tab is closed. Choosing your home directory, `/`, or a directory outside any git repository shows a warning but is allowed.
+
+The gateway detects installed agents through the workstation user's login shell and caches the result for 10 minutes. If detection is unreliable, list them in `config.toml`:
+
+```toml
+[launch]
+agents = ["claude", "codex"]
+```
+
 ### Dedicated subdomain (recommended)
 
 A dedicated subdomain, such as `herdr.example.com`, gives herdr-web its own browser origin and isolates it from other sites.
