@@ -22,12 +22,16 @@ const MENU_KEYS: Array<[ClientKey, string]> = [
   ['CtrlC', 'Ctrl-C'],
 ];
 
-export function KeyBar(props: { menu?: boolean; escapeOnly?: boolean; disabled?: boolean; onKey(k: ClientKey): void }) {
+/** escapeOnlyEnabled：还没拿到画面时只允许按 Esc（退出未知界面总是安全的）。 */
+export function KeyBar(props: {
+  menu?: boolean; escapeOnly?: boolean; disabled?: boolean; escapeOnlyEnabled?: boolean; onKey(k: ClientKey): void;
+}) {
   const keys = props.escapeOnly ? KEYS.slice(0, 1) : props.menu ? MENU_KEYS : KEYS;
   return (
     <div class="keys">
       {keys.map(([k, label]) => (
-        <button key={k} type="button" class="key" disabled={props.disabled} onClick={() => props.onKey(k)}>
+        <button key={k} type="button" class="key" disabled={props.disabled || (props.escapeOnlyEnabled && k !== 'Esc')}
+          onClick={() => props.onKey(k)}>
           {label}
         </button>
       ))}

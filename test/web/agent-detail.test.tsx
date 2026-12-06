@@ -276,6 +276,68 @@ describe('AgentDetail', () => {
     expect(page.getByRole('button', { name: '对话', pressed: true })).toBeTruthy();
   });
 
+  it('closes the needs-input notice once Esc brings back the Codex input', async () => {
+    const paneId = 'w1:p1';
+    let frame = 'Other menu';
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const prompt = url.endsWith('/prompt');
+      if (url.endsWith('/keys') && JSON.parse(String(init?.body)).keys[0] === 'Esc') frame = '────────\n› Ask Codex to do anything\n────────';
+      const body = prompt ? { error: 'agent_command_needs_input' }
+        : url.endsWith('/chat') ? { mode: 'chat', items: [], before: null, end: 42, transcriptId: 'fixture', agentId: 'agent' }
+        : url.includes('/screen') ? { paneId, text: frame, revision: frame.length, viewport: true, dialog: null } : { ok: true };
+      return new Response(JSON.stringify(body), { status: prompt ? 409 : 200, headers: { 'content-type': 'application/json' } });
+    }));
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId, kind: 'codex' })} live={liveStub()} />);
+    await page.findByText('还没有对话');
+    fireEvent.input(page.getByRole('textbox'), { target: { value: '/status' } });
+    fireEvent.click(page.getByRole('button', { name: '发送' }));
+    const panel = within(await page.findByRole('region', { name: '指令结果' }));
+    await panel.findByText('Other menu');
+    fireEvent.click(panel.getByRole('button', { name: 'Esc' }));
+    await waitFor(() => expect(page.queryByRole('region', { name: '指令结果' })).toBeNull());
+    expect(page.getByRole('textbox')).toBeTruthy();
+  });
+
+  it('keeps Esc usable in a command panel when the screen cannot be read', async () => {
+    const paneId = 'w1:p1';
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('/screen')) return new Response(JSON.stringify({ error: 'herdr_unavailable' }), { status: 503, headers: { 'content-type': 'application/json' } });
+      const body = url.endsWith('/chat') ? { mode: 'chat', items: [], before: null, end: 42, transcriptId: 'fixture', agentId: 'agent' } : { ok: true };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    }));
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId })} live={liveStub()} />);
+    await page.findByText('还没有对话');
+    fireEvent.input(page.getByRole('textbox'), { target: { value: '/status' } });
+    fireEvent.click(page.getByRole('button', { name: '发送' }));
+    const panel = within(await page.findByRole('region', { name: '指令结果' }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Esc' }).disabled).toBe(false);
+    expect(panel.getByRole<HTMLButtonElement>('button', { name: '回车' }).disabled).toBe(true);
+  });
+
+  it('switches to the terminal after a command panel closes on a pane that lost its transcript', async () => {
+    const paneId = 'w1:p1';
+    let chats = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const body = url.endsWith('/chat')
+        ? (++chats === 1 ? { mode: 'chat', items: [], before: null, end: 42, transcriptId: 'fixture', agentId: 'agent' }
+          : { mode: 'terminal', reason: '找不到对话记录', agentId: 'agent' })
+        : url.includes('/screen') ? { paneId, text: 'fixture', revision: 1, dialog: null, ...(url.endsWith('?view=visible') ? { viewport: true } : {}) }
+        : { ok: true };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    }));
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId })} live={liveStub()} />);
+    await page.findByText('还没有对话');
+    fireEvent.input(page.getByRole('textbox'), { target: { value: '/status' } });
+    fireEvent.click(page.getByRole('button', { name: '发送' }));
+    await page.findByRole('region', { name: '指令结果' });
+    handleServerMsg({ type: 'chat_reset', paneId });
+    await waitFor(() => expect(chats).toBe(2));
+    await new Promise((r) => setTimeout(r, 20));
+    fireEvent.click(page.getByRole('button', { name: '收起指令结果' }));
+    await waitFor(() => expect(page.getByRole('button', { name: '终端', pressed: true })).toBeTruthy());
+  });
+
   it('resumes from the received position without re-fetching when the connection reopens', async () => {
     const f = stubFetch();
     const live = liveStub();

@@ -36,6 +36,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const modelMenuSeen = useRef<typeof command>(null);
   // 单发 "/" 只打开 agent 的指令菜单；没在菜单里确认（回车/Tab）就离开时，要把输入框里的 "/" 删掉
   const slashChosen = useRef(false);
+  const terminalPending = useRef(false);
   const generation = useRef(0);
   const [request, setRequest] = useState(0);
   const previousChatMode = useRef(agent?.chatMode);
@@ -73,7 +74,9 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
           props.live.watch(paneId, current.showScreen, () => store.cursor(), current.viewport);
         } else {
           setReason(r.reason);
+          // 指令面板开着时先不切，等面板收起再切到终端
           if (!latestView.current.viewport) setView('terminal');
+          else terminalPending.current = true;
         }
         setLoadState('ready');
       })
@@ -134,6 +137,12 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
     };
   }, [paneId, showScreen, viewport, blocked, request, command]);
 
+  useEffect(() => {
+    if (command || !terminalPending.current) return;
+    terminalPending.current = false;
+    if (reason) setView('terminal');
+  }, [command, reason]);
+
   // agent 弹出确认时让出位置给确认卡片；此时不发任何按键，免得落到确认框上
   useEffect(() => {
     if (blocked && command) setCommand(null);
@@ -148,12 +157,14 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
     : codexModel && !modelMenu ? '等待 Codex 显示模型菜单' : '';
 
   useEffect(() => {
-    if (!command || !codexModel || !scr) return;
+    if (!command || agent?.kind !== 'codex' || !scr) return;
     if (modelMenu) modelMenuSeen.current = command;
-    else if ((modelMenuSeen.current === command || command.outcome === 'needs-input') && codexInputVisible(scr.text)) {
+    // 回到空输入框就收起：/model 选完或取消，或者任何指令在提示"请按 Esc"后用户已按了 Esc
+    const done = codexModel && modelMenuSeen.current === command;
+    if ((done || command.outcome === 'needs-input') && !modelMenu && codexInputVisible(scr.text)) {
       setCommand((open) => open === command ? null : open);
     }
-  }, [command, codexModel, modelMenu, scr]);
+  }, [command, agent?.kind, codexModel, modelMenu, scr]);
 
   function target(): string {
     if (!agentId) throw new ApiError(409, 'agent_unverified');
