@@ -2,7 +2,8 @@ import { TOOL_IMAGE_LABEL } from '../../shared/generated-copy.js';
 import { basename, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { marked } from 'marked';
-import type { ChatImage } from '../../shared/types.js';
+import type { ChatImage, ChatItem } from '../../shared/types.js';
+import { splitAttachmentLines, uploadParts } from '../uploads/lines.js';
 import type { TranscriptRef } from '../agents/locate.js';
 import { opaqueIdentity } from '../identity.js';
 
@@ -158,6 +159,8 @@ export interface ImageScope {
   cwd: string;
   format: Format;
   transcriptId: string;
+  /** 手机上传目录：用户消息里指向这里的附件行显示为附件。 */
+  uploadRoot?: string;
 }
 
 function sourceKey(source: ImageSource): string {
@@ -182,6 +185,42 @@ export function imageReader(scope: ImageScope): ReadImages {
     }
     return images.filter((image) => image.part === part).map(({ id, label, toolImage }) => ({ id, label, toolImage }));
   };
+}
+
+/**
+ * 用户消息里的附件行换成附件：图片拿到签过名的 id（只对这个对话有效），其他文件只显示文件名。
+ * 发给手机的内容里不带工作站路径。
+ */
+export function attachmentView(scope: ImageScope): ((item: ChatItem) => ChatItem) | null {
+  const root = scope.uploadRoot;
+  if (!root) return null;
+  return (item) => {
+    if (item.kind !== 'user') return item;
+    const { text, paths } = splitAttachmentLines(item.text, root);
+    if (!paths.length) return item;
+    const images: ChatImage[] = [];
+    const files: { name: string }[] = [];
+    for (const path of paths) {
+      const parts = uploadParts(path, root)!;
+      if (imageMime(parts.name)) images.push({ id: attachmentImageId(scope, parts.dir), label: label(parts.name, 'image'), attachment: true });
+      else files.push({ name: label(parts.name, 'file') });
+    }
+    return {
+      ...item, text,
+      ...(images.length ? { images: [...(item.images ?? []), ...images].slice(0, MAX_REFERENCES) } : {}),
+      ...(files.length ? { files } : {}),
+    };
+  };
+}
+
+function attachmentImageId(scope: ImageScope, dir: string): string {
+  return `a.${dir}.${signature(scope, `a.${dir}`)}`;
+}
+
+/** 附件图片的 id 换回上传目录里的随机子目录名；签名不对就不认。 */
+export function attachmentLocator(scope: ImageScope, id: string): string | null {
+  const match = /^a\.([a-f0-9]{24})\.([a-f0-9]{64})$/.exec(id);
+  return match && signature(scope, `a.${match[1]}`) === match[2] ? match[1]! : null;
 }
 
 export function imageLocator(scope: ImageScope, id: string) {

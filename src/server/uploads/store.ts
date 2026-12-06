@@ -41,24 +41,7 @@ export function cleanName(name: string, kind: UploadKind): string {
   return n || (kind === 'image' ? 'image.jpg' : 'file');
 }
 
-/** 消息里的附件行，标签跟随手机界面语言。 */
-export function attachmentLine(lang: 'zh' | 'en', path: string): string {
-  return lang === 'en' ? `Attachment: ${path}` : `附件：${path}`;
-}
-
-/** 从用户消息里拿出指向上传目录的附件行；其余文字原样保留。 */
-export function splitAttachmentLines(text: string, root: string): { text: string; paths: string[] } {
-  const paths: string[] = [];
-  const kept: string[] = [];
-  const prefix = `${root}/`;
-  for (const line of text.split('\n')) {
-    const m = /^(?:附件|Attachment)\s*[:：]\s*(.+?)\s*$/.exec(line);
-    const path = m?.[1];
-    if (path && path.startsWith(prefix) && /^[a-f0-9]{24}\/[^/]+$/.test(path.slice(prefix.length))) paths.push(path);
-    else kept.push(line);
-  }
-  return { text: paths.length ? kept.join('\n').trimEnd() : text, paths };
-}
+export { attachmentLine, splitAttachmentLines } from './lines.js';
 
 const ownUid = () => process.getuid?.() ?? -1;
 

@@ -98,6 +98,13 @@ export interface ChatImage {
   id: string;
   label: string;
   toolImage?: true;
+  /** 从手机发出的附件；读不到时显示「附件已过期」。 */
+  attachment?: true;
+}
+
+/** 从手机发出的非图片附件，只显示文件名。 */
+export interface ChatFile {
+  name: string;
 }
 
 export type ChatItem = (
@@ -114,7 +121,7 @@ export type ChatItem = (
       output: string | null;
       resultOnly?: true;
     }
-) & { images?: ChatImage[] };
+) & { images?: ChatImage[]; files?: ChatFile[] };
 
 export interface ChatPage {
   mode: 'chat';

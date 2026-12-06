@@ -303,7 +303,7 @@ export class LiveHub {
       if (info.size === after) return;
       const { checked } = watch;
       if (checked?.size === info.size && checked.mtimeMs === info.mtimeMs) return;
-      const images = cwd === undefined ? undefined : { paneId: watch.paneId, cwd, format: current.format };
+      const images = cwd === undefined ? undefined : { paneId: watch.paneId, cwd, format: current.format, uploadRoot: this.d.config.paths.uploadDir };
       const deltaKey = JSON.stringify([current.format, fileKey, info.transcriptId, after, images]);
       const delta = await sharedRead(reads.delta, deltaKey, () => readSince(current, FORMATS[current.format], after, info.transcriptId, images));
       if (client.watch !== watch) return;
