@@ -23,6 +23,22 @@ function stubFetch() {
   return f;
 }
 
+const posts = (fetch: ReturnType<typeof vi.fn>) => fetch.mock.calls
+  .filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST')
+  .map(([url, init]) => [String(url).split('/').at(-1), JSON.parse(String((init as RequestInit).body))]);
+
+function slashFetch(paneId: string) {
+  const fetch = vi.fn(async (url: string, _init?: RequestInit) => {
+    const body = url.endsWith('/chat') ? { mode: 'chat', items: [], before: null, end: 42, transcriptId: 'fixture', agentId: 'agent' }
+      : url.includes('/screen') ? { paneId, text: '/\n  /clear   清空上下文', revision: 1, dialog: null,
+        ...(url.endsWith('?view=visible') ? { viewport: true } : {}) }
+      : { ok: true };
+    return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+  });
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+}
+
 const liveStub = () => ({ watch: vi.fn<LiveHandle['watch']>(), touch: vi.fn(), resume: vi.fn(), close: vi.fn() });
 
 describe('AgentDetail', () => {
@@ -155,7 +171,7 @@ describe('AgentDetail', () => {
     expect(page.queryByText(/› Model B/)).toBeNull();
   });
 
-  it('opens slash suggestions without Enter and submits a full command from terminal input', async () => {
+  it('terminal input always types literally and keeps the normal keys', async () => {
     const paneId = 'w1:p1';
     const fetch = vi.fn(async (url: string, _init?: RequestInit) => {
       const body = url.endsWith('/chat')
@@ -170,14 +186,72 @@ describe('AgentDetail', () => {
     const input = page.getByRole('textbox');
     fireEvent.input(input, { target: { value: '/' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    await page.findByRole('button', { name: 'Tab' });
-    fireEvent.click(page.getByRole('button', { name: 'Esc' }));
-    fireEvent.input(input, { target: { value: '/model Model-B' } });
+    await waitFor(() => expect((input as HTMLInputElement).value).toBe(''));
+    fireEvent.input(input, { target: { value: '/tmp' } });
     fireEvent.click(page.getByRole('button', { name: '发送文字' }));
-    await page.findByText('/model · ↑ ↓ 选择，回车确认，Esc 取消');
-    expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url, init]) => [
-      url.split('/').at(-1), JSON.parse(String(init?.body)),
-    ])).toEqual([['text', { text: '/' }], ['keys', { keys: ['Esc'] }], ['prompt', { text: '/model Model-B' }]]);
+    await waitFor(() => expect(posts(fetch)).toHaveLength(2));
+    fireEvent.click(page.getByRole('button', { name: '回车' }));
+    await waitFor(() => expect(posts(fetch)).toEqual([
+      ['text', { text: '/' }], ['text', { text: '/tmp' }], ['keys', { keys: ['Enter'] }],
+    ]));
+    expect(page.getByRole('button', { name: '1' })).toBeTruthy();
+    expect(page.queryByText(/↑ ↓ 选择，回车确认/)).toBeNull();
+  });
+
+  it.each(['收起', '终端'] as const)('removes a bare slash from the agent when its panel is left via %s', async (exit) => {
+    const paneId = 'w1:p1';
+    const fetch = slashFetch(paneId);
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId })} live={liveStub()} />);
+    await page.findByText('还没有对话');
+    fireEvent.input(page.getByRole('textbox'), { target: { value: '/' } });
+    fireEvent.click(page.getByRole('button', { name: '发送' }));
+    await page.findByRole('region', { name: '指令结果' });
+    fireEvent.click(page.getByRole('button', { name: exit === '收起' ? '收起指令结果' : '终端' }));
+    await waitFor(() => expect(posts(fetch)).toEqual([['text', { text: '/' }], ['keys', { keys: ['Backspace'] }]]));
+  });
+
+  it('keeps the agent input when a slash menu entry was chosen', async () => {
+    const paneId = 'w1:p1';
+    const fetch = slashFetch(paneId);
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId })} live={liveStub()} />);
+    await page.findByText('还没有对话');
+    fireEvent.input(page.getByRole('textbox'), { target: { value: '/' } });
+    fireEvent.click(page.getByRole('button', { name: '发送' }));
+    const panel = within(await page.findByRole('region', { name: '指令结果' }));
+    const enter = await waitFor(() => {
+      const key = panel.getByRole<HTMLButtonElement>('button', { name: '回车' });
+      expect(key.disabled).toBe(false);
+      return key;
+    });
+    fireEvent.click(enter);
+    await waitFor(() => expect(posts(fetch)).toHaveLength(2));
+    fireEvent.click(page.getByRole('button', { name: '收起指令结果' }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(posts(fetch)).toEqual([['text', { text: '/' }], ['keys', { keys: ['Enter'] }]]);
+  });
+
+  it('shows the approval card when the agent asks during a command', async () => {
+    const paneId = 'w1:p1';
+    const dialog = { title: '需要你确认', detail: 'rm -rf dist', options: [
+      { key: '1', label: 'Yes', labelZh: '允许', role: 'allow' },
+      { key: '3', label: 'No', labelZh: '拒绝', role: 'deny' },
+    ] };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const body = url.endsWith('/chat') ? { mode: 'chat', items: [], before: null, end: 42, transcriptId: 'fixture', agentId: 'agent' }
+        : url.endsWith('/screen?view=visible') ? { paneId, text: 'Compacting…', revision: 1, dialog: null, viewport: true }
+        : url.endsWith('/screen') ? { paneId, text: 'Allow?', revision: 2, dialog }
+        : { ok: true };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    }));
+    const live = liveStub();
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'working' })} live={live} />);
+    await page.findByText('还没有对话');
+    fireEvent.input(page.getByRole('textbox'), { target: { value: '/compact' } });
+    fireEvent.click(page.getByRole('button', { name: '发送' }));
+    await page.findByRole('region', { name: '指令结果' });
+    page.rerender(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'blocked' })} live={live} />);
+    await page.findByRole('button', { name: '允许' });
+    expect(page.queryByRole('region', { name: '指令结果' })).toBeNull();
   });
 
   it('shows the current Codex screen with Esc when a command needs the empty composer', async () => {
