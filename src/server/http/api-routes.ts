@@ -1,4 +1,6 @@
 import { join } from 'node:path';
+import { attachmentLine, MAX_ATTACHMENTS, type UploadStore } from '../uploads/store.js';
+import type { AuditEntry } from '../audit.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { slashCommand } from '../../shared/slash-command.js';
@@ -20,6 +22,7 @@ import { OperationError, OperationReceipts } from './operations.js';
 
 export interface ApiDeps {
   agents: AgentService;
+  uploads: UploadStore;
   herdr: HerdrClient;
   audit: AuditLog;
   config: Config;
@@ -28,6 +31,14 @@ export interface ApiDeps {
 }
 
 type PaneParams = { Params: { paneId: string } };
+
+/** 附件 id 列表：最多 4 个、不重复，每个都是短字符串；其余由上传存储校验签名。 */
+function attachmentIds(v: unknown): string[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || v.length > MAX_ATTACHMENTS || new Set(v).size !== v.length) throw new PolicyError('bad_request');
+  if (!v.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 80)) throw new PolicyError('bad_request');
+  return v as string[];
+}
 
 const REJECT_WAIT_MS = 10_000;
 // 离开 Codex 的 Hooks 界面后等它重绘：慢终端上可能要超过半秒
@@ -79,7 +90,10 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       return new OperationError('internal', 500);
     }
 
-    function write(req: FastifyRequest<PaneParams>, action: string, run: (markTouched: () => void) => Promise<void | 'skipped'>) {
+    function write(
+      req: FastifyRequest<PaneParams>, action: string, run: (markTouched: () => void) => Promise<void | 'skipped'>,
+      extra: Pick<AuditEntry, 'attachments'> = {},
+    ) {
       const id = req.headers['x-herdr-operation'];
       if (id !== undefined && (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id))) throw new PolicyError('bad_request');
       const key = id ? `${req.deviceId}:${id}` : null;
@@ -96,14 +110,14 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
           const err = touched ? toTouchedError(rawErr) : rawErr;
           // 先判断"结果未知"：agent_reject_followup_unknown 也以 agent_reject_ 开头，但不是 partial
           if (err instanceof OperationError && err.code.endsWith('_unknown')) {
-            d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, outcome: 'unknown' });
+            d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, ...extra, outcome: 'unknown' });
           } else if (touched || (err instanceof OperationError && err.code.startsWith('agent_reject_'))) {
-            d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, outcome: 'partial' });
+            d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, ...extra, outcome: 'partial' });
           }
           throw err;
         }
         // 实际没有发给 agent 的请求（例如模型菜单已经打开）记为 skipped，不记 done
-        d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, outcome: result === 'skipped' ? 'skipped' : 'done' });
+        d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, ...extra, outcome: result === 'skipped' ? 'skipped' : 'done' });
         return { ok: true };
       });
     }
@@ -202,13 +216,28 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       return readScreen(d.herdr, raw, req.query.view === 'visible');
     });
 
-    app.post<PaneParams & { Body: { text?: unknown } }>('/api/agents/:paneId/prompt', (req) => write(req, 'prompt', async (markTouched) => {
-      const text = textParam(req.body?.text, 8000, { multiline: true });
-      const expected = req.headers['x-herdr-agent'];
-      const raw = await assertAgentTarget(d.agents, req.params.paneId, expected);
-      if (!(await prepareSlashInput(raw, expected, text, markTouched))) return 'skipped';
-      await dispatch(markTouched, 'agent.prompt', { target: raw.pane_id, text });
-    }));
+    app.post<PaneParams & { Body: { text?: unknown; attachments?: unknown; lang?: unknown } }>('/api/agents/:paneId/prompt', (req) => {
+      const ids = attachmentIds(req.body?.attachments);
+      return write(req, 'prompt', async (markTouched) => {
+        const typed = req.body?.text;
+        // 只有附件时文字可以为空；带附件时不能是 / 开头的指令
+        const text = ids.length && typed === '' ? '' : textParam(typed, 8000, { multiline: true });
+        if (ids.length && text.trimStart().startsWith('/')) throw new PolicyError('bad_request');
+        const expected = req.headers['x-herdr-agent'];
+        const raw = await assertAgentTarget(d.agents, req.params.paneId, expected);
+        const lines: string[] = [];
+        for (const id of ids) {
+          const found = await d.uploads.resolve(id, req.deviceId!);
+          if (!found) throw new OperationError('attachment_expired', 410);
+          lines.push(attachmentLine(req.body?.lang === 'en' ? 'en' : 'zh', found.path));
+        }
+        const full = lines.length ? [text, lines.join('\n')].filter(Boolean).join('\n\n') : text;
+        // 文件名已去掉控制字符；整条消息再按终端输入的规则检查一次
+        textParam(full, 8000 + MAX_ATTACHMENTS * 400, { multiline: true });
+        if (!lines.length && !(await prepareSlashInput(raw, expected, text, markTouched))) return 'skipped';
+        await dispatch(markTouched, 'agent.prompt', { target: raw.pane_id, text: full });
+      }, ids.length ? { attachments: ids.length } : {});
+    });
 
     app.post<PaneParams & { Body: { keys?: unknown; dialog?: { title?: unknown; detail?: unknown } } }>(
       '/api/agents/:paneId/keys',

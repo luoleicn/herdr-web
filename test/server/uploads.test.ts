@@ -15,8 +15,9 @@ describe('upload file names', () => {
     expect(cleanName('../../etc/passwd', 'file')).toBe('_.._etc_passwd');
     expect(cleanName('..', 'file')).toBe('file');
     expect(cleanName('.env', 'file')).toBe('env');
-    expect(cleanName('report‮gpj.exe', 'file')).toBe('reportgpj.exe');
-    expect(cleanName('a​b\u0007c.txt', 'file')).toBe('abc.txt');
+    expect(cleanName('report\u202Egpj.exe', 'file')).toBe('reportgpj.exe');
+    expect(cleanName('a\u200Bb\u0007c.txt', 'file')).toBe('abc.txt');
+    expect(cleanName('x\u009By.txt', 'file')).toBe('xy.txt');
     expect(cleanName('', 'image')).toBe('image.jpg');
     const long = cleanName(`${'名'.repeat(150)}.txt`, 'file');
     expect([...long].length).toBe(100);

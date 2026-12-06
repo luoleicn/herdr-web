@@ -63,7 +63,7 @@ describe('upload route', () => {
     expect(saved).toMatchObject({ name: 'shot.png', size: PNG.length, kind: 'image' });
     expect(r.body).not.toContain(config.paths.uploadDir);
     expect(readdirSync(config.paths.uploadDir)).toHaveLength(1);
-    expect(audit()).toContain('"action":"upload"');
+    expect(audit()).toContain(`"action":"upload","kind":"image","size":${PNG.length},"outcome":"done"`);
     expect(audit()).not.toContain('shot');
   });
 
