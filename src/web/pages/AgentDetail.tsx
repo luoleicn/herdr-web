@@ -333,6 +333,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
           </div>
         ) : loadState === 'ready' ? (
           <ChatView
+            paneId={paneId}
             items={store.items.value}
             before={store.before.value}
             trimmed={store.trimmed.value}

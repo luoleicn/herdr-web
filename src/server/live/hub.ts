@@ -255,12 +255,16 @@ export class LiveHub {
     }
   }
 
-  private statusOf(paneId: string): RawAgent['agent_status'] | null {
+  private agentOf(paneId: string) {
     for (const g of this.last?.groups ?? []) {
       const a = g.agents.find((x) => x.paneId === paneId);
-      if (a) return a.status;
+      if (a) return a;
     }
     return null;
+  }
+
+  private statusOf(paneId: string): RawAgent['agent_status'] | null {
+    return this.agentOf(paneId)?.status ?? null;
   }
 
   private resetChat(client: Client, watch: Watch): void {
@@ -274,7 +278,12 @@ export class LiveHub {
     watch.chatBusy = true;
     try {
       let ref = this.d.agents.cachedTranscript(watch.paneId);
-      if (!watch.chat) ref = (await sharedRead(reads.resolve, watch.paneId, () => this.d.agents.resolve(watch.paneId)))?.transcript;
+      let cwd = this.agentOf(watch.paneId)?.cwd;
+      if (!watch.chat) {
+        const target = await sharedRead(reads.resolve, watch.paneId, () => this.d.agents.resolve(watch.paneId));
+        ref = target?.transcript;
+        cwd = target?.raw.cwd ?? cwd;
+      }
       if (client.watch !== watch) return;
       if ((!ref && this.last?.herdr === 'ok' && !this.statusOf(watch.paneId)) || (ref && !ref.format)) {
         this.resetChat(client, watch);
@@ -294,8 +303,9 @@ export class LiveHub {
       if (info.size === after) return;
       const { checked } = watch;
       if (checked?.size === info.size && checked.mtimeMs === info.mtimeMs) return;
-      const deltaKey = JSON.stringify([current.format, fileKey, info.transcriptId, after]);
-      const delta = await sharedRead(reads.delta, deltaKey, () => readSince(current, FORMATS[current.format], after, info.transcriptId));
+      const images = cwd === undefined ? undefined : { paneId: watch.paneId, cwd, format: current.format };
+      const deltaKey = JSON.stringify([current.format, fileKey, info.transcriptId, after, images]);
+      const delta = await sharedRead(reads.delta, deltaKey, () => readSince(current, FORMATS[current.format], after, info.transcriptId, images));
       if (client.watch !== watch) return;
       if (delta.reset) this.resetChat(client, watch);
       else {

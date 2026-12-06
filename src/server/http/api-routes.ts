@@ -13,6 +13,7 @@ import type { RawAgent } from '../herdr/types.js';
 import { PolicyError, assertAgentPane, assertAgentTarget, textParam, toHerdrKeys } from '../policy.js';
 import { currentDialog, readScreen, readVisible } from '../screen.js';
 import { FORMATS, TranscriptChangedError, readPage } from '../transcripts/paging.js';
+import { openImage } from '../transcripts/image-files.js';
 import { isIdentity, opaqueIdentity } from '../identity.js';
 import { requireSameOrigin, requireSession } from './guard.js';
 import { OperationError, OperationReceipts } from './operations.js';
@@ -32,10 +33,13 @@ const REJECT_WAIT_MS = 10_000;
 // 离开 Codex 的 Hooks 界面后等它重绘：慢终端上可能要超过半秒
 const HOOKS_EXIT_WAIT_MS = 1500;
 const HOOKS_EXIT_POLL_MS = 75;
+const MAX_IMAGE_REQUESTS = 4;
+const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
 
 export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
   return async (app) => {
     const receipts = new OperationReceipts({ file: join(d.config.paths.dataDir, 'receipts.json') });
+    let imageRequests = 0;
     app.addHook('preHandler', requireSession(d));
     app.addHook('preHandler', requireSameOrigin(d.config));
 
@@ -168,8 +172,29 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         if (before !== undefined) throw new TranscriptChangedError();
         return { mode: 'terminal', reason: r.transcript.reason, agentId: r.agentId };
       }
-      const page = await readPage(r.transcript, FORMATS[r.transcript.format], { before, transcriptId });
+      const images = { paneId: r.raw.pane_id, cwd: r.raw.cwd, format: r.transcript.format };
+      const page = await readPage(r.transcript, FORMATS[r.transcript.format], { before, transcriptId, images });
       return { ...page, agentId: r.agentId };
+    });
+
+    app.get<{ Params: { paneId: string; imageId: string }; Querystring: { preview?: string } }>('/api/agents/:paneId/images/:imageId', async (req, reply) => {
+      const { paneId, imageId } = req.params;
+      if (imageRequests >= MAX_IMAGE_REQUESTS) return reply.code(503).send({ error: 'image_busy' });
+      imageRequests++;
+      try {
+        const agent = await d.agents.resolve(paneId);
+        const image = agent?.transcript.format ? await openImage(d.config, agent.raw, agent.transcript, imageId).catch(() => null) : null;
+        if (!image) return reply.code(404).send({ error: 'image_unavailable' });
+        if (req.query.preview === '1' && image.size > MAX_PREVIEW_BYTES) {
+          if ('file' in image) await image.file.close();
+          return reply.code(413).send({ error: 'image_preview_too_large' });
+        }
+
+        reply.header('Content-Length', image.size).type(image.mime);
+        await reply.send('file' in image ? image.file.createReadStream({ start: 0, end: image.size - 1 }) : image.bytes);
+      } finally {
+        imageRequests--;
+      }
     });
 
     app.get<PaneParams & { Querystring: { view?: string } }>('/api/agents/:paneId/screen', async (req) => {

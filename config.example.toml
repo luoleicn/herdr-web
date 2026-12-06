@@ -31,6 +31,8 @@ state_dir = "~/.local/state/herdr-web"
 claude_projects = "~/.claude/projects"
 codex_sessions = "~/.codex/sessions"
 agy_brain = "~/.gemini/antigravity-cli/brain"
+# 项目和原生会话产物目录之外，允许手机读取的额外图片目录。
+# image_roots = ["~/agent-screenshots"]
 
 
 # 手机上新建 agent：默认用登录 shell 检测本机装了哪些（claude、codex、agy）。

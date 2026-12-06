@@ -4,8 +4,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ChatItem } from '../../shared/types';
 import { renderMarkdown } from '../markdown';
 import { ToolRow } from './ToolRow';
+import { ChatImages } from './ChatImages';
 
-const AssistantMessage = memo(({ id, markdown }: { id: string; markdown: string }) => (
+const AssistantMessage = memo(({ id, markdown }: { id?: string; markdown: string }) => (
   <div class="ai" data-item-id={id} dangerouslySetInnerHTML={{ __html: renderMarkdown(markdown) }} />
 ));
 
@@ -58,6 +59,7 @@ function timeLabel(ts: number | null): string {
 }
 
 export function ChatView(props: {
+  paneId: string;
   items: ChatItem[];
   before: number | null;
   footer?: ComponentChildren;
@@ -146,8 +148,13 @@ export function ChatView(props: {
           <Fragment key={it.id}>
             {divider && <div class="div">{divider}</div>}
             {it.kind === 'user' && <div class="me" data-item-id={it.id}>{it.text}</div>}
-            {it.kind === 'assistant' && <AssistantMessage id={it.id} markdown={it.markdown} />}
-            {it.kind === 'tool' && <ToolRow item={it} />}
+            {it.kind === 'assistant' && (
+              it.images?.length ? <div data-item-id={it.id}>
+                {it.markdown && <AssistantMessage markdown={it.markdown} />}
+                <ChatImages images={it.images} paneId={props.paneId} />
+              </div> : <AssistantMessage id={it.id} markdown={it.markdown} />
+            )}
+            {it.kind === 'tool' && <ToolRow item={it} paneId={props.paneId} />}
           </Fragment>
         );
       })}
