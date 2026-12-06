@@ -217,4 +217,32 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .name-field { display: block; margin: 0 14px; width: calc(100% - 28px); }
 .picker { position: fixed; inset: 0; z-index: 20; background: var(--bg); overflow-y: auto;
   padding: calc(env(safe-area-inset-top) + 8px) 0 calc(env(safe-area-inset-bottom) + 150px); }
+.achips { display: flex; gap: 7px; padding: 0 14px; }
+.achip { flex: 1; min-width: 0; background: var(--card); border-radius: 12px; padding: 8px 6px; display: flex; align-items: center; justify-content: center; gap: 6px;
+  font-size: 13px; font-weight: 650; box-shadow: var(--shadow); color: var(--text); white-space: nowrap; }
+.achip.on { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
+.achip .ic { width: 22px; height: 22px; border-radius: 7px; font-size: 12px; }
+.dir-row .chg { font-size: 12.5px; color: var(--accent); font-weight: 650; white-space: nowrap; }
+.dir-row.sess .ic { width: 32px; height: 32px; border-radius: 10px; font-size: 15px; }
+.act { font-size: 11.5px; font-weight: 650; padding: 5px 9px; border-radius: 10px; background: var(--card2); color: var(--accent); white-space: nowrap; flex-shrink: 0; }
+.act.run { background: color-mix(in srgb, var(--green) 14%, transparent); color: var(--green); display: inline-flex; align-items: center; gap: 5px; }
+.act.run::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.first-message { resize: vertical; min-height: 64px; font-size: 14px; }
+.search { margin-top: 8px; }
+.resume-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 12; display: flex; flex-direction: column; gap: 8px; }
+.resume-sheet .ask-h { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; }
+.resume-sheet .ask-h .ic { width: 26px; height: 26px; border-radius: 8px; font-size: 13px; }
+.resume-sheet .kv { font-size: 12.5px; color: var(--muted); line-height: 1.6; word-break: break-all; }
+.resume-sheet .kv b { color: var(--text); font-weight: 600; }
+.resume-sheet .quote { font-size: 12.5px; background: var(--card2); border-radius: 10px; padding: 8px 10px; line-height: 1.5; }
+.resume-sheet .quote .k { color: var(--muted); }
+.resume-sheet .warn-bar { margin: 0; }
+.resume-sheet .link { display: block; margin-top: 4px; color: var(--accent); font-weight: 650; }
+.resume-sheet .where { font-size: 12px; color: var(--muted); }
+.resume-sheet .launch-error { padding: 0; }
+.sheet-actions { display: flex; flex-direction: column; gap: 8px; }
+.launch-notice { margin: 0 14px 8px; padding: 8px 10px 8px 12px; border-radius: 12px; background: color-mix(in srgb, var(--green) 12%, transparent); color: var(--green);
+  font-size: 12.5px; display: flex; align-items: center; gap: 8px; }
+.launch-notice span { flex: 1; }
+.launch-notice button { color: inherit; font-size: 16px; line-height: 1; padding: 0 4px; }
 
