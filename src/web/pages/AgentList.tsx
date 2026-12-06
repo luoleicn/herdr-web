@@ -89,7 +89,7 @@ export function AgentList(props: {
             <span>{g.label}</span>
             <span class="ws-count">
               {g.agents.length}
-              <button class="ws-add" aria-label={`在 ${g.label} 新建 agent`} onClick={() => navigate(newAgentHash(g.workspaceId))}>＋</button>
+              <button class="ws-add" aria-label={`在 ${g.label} 新建 agent`} onClick={() => navigate(newAgentHash(g.workspaceId))}>+</button>
             </span>
           </div>
           {g.agents.length === 0 ? (
