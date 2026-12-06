@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/server/http/app.js';
 import { apiRoutes } from '../../src/server/http/api-routes.js';
@@ -280,6 +280,28 @@ describe('agent api', () => {
     const only = await app.inject({ method: 'POST', url: `${P}/prompt`, headers, payload: { text: '', attachments: [a.id], lang: 'en' } });
     expect(only.json()).toEqual({ ok: true });
     expect(sent('agent.prompt')[1]!.params).toEqual({ target: 'w1:p1', text: `Attachment: ${await path(a.id)}` });
+  });
+
+  it('shows attachments in the user message and serves attached images only while the upload exists', async () => {
+    const session = { agent: 'claude', kind: 'id' as const, value: 'sess-1' };
+    const { app, cookie, config, uploads } = await setup([agent({ pane_id: 'w1:p1', agent_session: session })]);
+    const dev = 'cred-我的手机';
+    const png = Buffer.from(pixelPng, 'base64');
+    const shot = await uploads.save(Readable.from([png]), { name: 'shot.png', kind: 'image', size: png.length, deviceId: dev });
+    const log = await uploads.save(Readable.from([Buffer.from('x')]), { name: 'build.log', kind: 'file', size: 1, deviceId: dev });
+    const shotPath = (await uploads.resolve(shot.id, dev))!.path;
+    const logPath = (await uploads.resolve(log.id, dev))!.path;
+    appendFileSync(join(config.paths.claudeProjects, '-repo-p', 'sess-1.jsonl'), prompt(`看一下\n\n附件：${shotPath}\nAttachment: ${logPath}`) + '\n');
+    const page = (await app.inject({ url: `${P}/chat`, headers: W(cookie) })).json();
+    const user = page.items.at(-1);
+    expect(user).toMatchObject({ kind: 'user', text: '看一下', files: [{ name: 'build.log' }], images: [{ label: 'shot.png', attachment: true }] });
+    expect(JSON.stringify(page)).not.toContain(config.paths.uploadDir);
+    const image = (id: string) => app.inject({ url: `${P}/images/${id}`, headers: W(cookie) });
+    expect((await image(user.images[0].id)).rawPayload.toString('base64')).toBe(pixelPng);
+    const tampered = user.images[0].id.replace(/.$/, (c: string) => (c === '0' ? '1' : '0'));
+    expect((await image(tampered)).statusCode).toBe(404);
+    rmSync(dirname(shotPath), { recursive: true });
+    expect((await image(user.images[0].id)).statusCode).toBe(404);
   });
 
   it('refuses attachments that are unknown, belong to another phone, too many, or sent with a command', async () => {

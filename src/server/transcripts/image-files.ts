@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises';
+import { readdir, realpath } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path';
@@ -6,7 +6,7 @@ import type { TranscriptRef } from '../agents/locate.js';
 import type { Config } from '../config.js';
 import type { RawAgent } from '../herdr/types.js';
 import { insideDirectory, openTranscript } from './file.js';
-import { imageLocator, imageMime, imageSource, MAX_IMAGE_RECORD_BYTES, MAX_INLINE_BYTES } from './images.js';
+import { attachmentLocator, imageLocator, imageMime, imageSource, MAX_IMAGE_RECORD_BYTES, MAX_INLINE_BYTES } from './images.js';
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const MAX_PIXELS = 32 * 1024 * 1024;
@@ -122,14 +122,18 @@ export async function openImage(
   let source;
   try {
     const scope = { paneId: raw.pane_id, cwd: raw.cwd, format: ref.format, transcriptId: transcript.transcriptId };
-    const locator = imageLocator(scope, id);
-    if (!locator) return null;
-    const record = await readRecord(transcript.file, locator.offset, transcript.size);
-    source = imageSource(ref.format, record, locator.index, locator.key);
+    const upload = attachmentLocator(scope, id);
+    if (upload) source = { kind: 'upload' as const, dir: upload };
+    const locator = upload ? null : imageLocator(scope, id);
+    if (locator) {
+      const record = await readRecord(transcript.file, locator.offset, transcript.size);
+      source = imageSource(ref.format, record, locator.index, locator.key);
+    }
   } finally {
     await transcript.file.close();
   }
   if (!source) return null;
+  if (source.kind === 'upload') return openUpload(config.paths.uploadDir, source.dir);
   if (source.kind === 'inline') {
     const bytes = Buffer.from(source.data, 'base64');
     const mime = bytes.length <= MAX_INLINE_BYTES ? mimeWithinBudget(bytes, source.mime) : null;
@@ -140,13 +144,29 @@ export async function openImage(
   if (!path) return null;
   const root = (await allowedRoots(config, raw, ref)).find((allowed) => insideDirectory(allowed, path));
   if (!root) return null;
+  return openImageFile(path, root, imageMime(source.path));
+}
+
+/** 手机发来的附件图片：只从上传目录里网关自己建的随机子目录读，其中只有一个文件。 */
+async function openUpload(uploadRoot: string, dir: string): Promise<Attachment | null> {
+  const root = await realpath(uploadRoot).catch(() => null);
+  if (!root) return null;
+  const folder = join(root, dir);
+  const names = await readdir(folder).catch(() => null);
+  if (names?.length !== 1) return null;
+  const path = await realpath(join(folder, names[0]!)).catch(() => null);
+  if (!path || dirname(path) !== folder) return null;
+  return openImageFile(path, root, imageMime(path));
+}
+
+async function openImageFile(path: string, root: string, expected: string | null): Promise<Attachment | null> {
   const image = await openTranscript({ path, root });
   let keepOpen = false;
   try {
     if (image.size > MAX_FILE_BYTES || image.size < 16) return null;
     const header = Buffer.allocUnsafe(Math.min(HEADER_BYTES, image.size));
     const { bytesRead } = await image.file.read(header, 0, header.length, 0);
-    const mime = mimeWithinBudget(header.subarray(0, bytesRead), imageMime(source.path));
+    const mime = mimeWithinBudget(header.subarray(0, bytesRead), expected);
     if (!mime) return null;
     keepOpen = true;
     return { file: image.file, mime, size: image.size };

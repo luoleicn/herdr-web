@@ -7,7 +7,7 @@ import { agyToolRefs, isAgyPromptRecord, parseAgyRecords } from './agy.js';
 import { claudeToolRefs, isClaudePromptRecord, parseClaudeRecords } from './claude.js';
 import { codexToolRefs, isCodexPromptRecord, parseCodexRecords } from './codex.js';
 import { openTranscript, type TranscriptFile } from './file.js';
-import { imageReader, type ImageScope, type ReadImages } from './images.js';
+import { attachmentView, imageReader, type ImageScope, type ReadImages } from './images.js';
 
 export interface TranscriptFormat {
   parse(records: unknown[], offsets?: number[], includeUnpairedResults?: boolean, readImages?: ReadImages): ChatItem[];
@@ -98,8 +98,18 @@ async function scanBackward(
   return scan;
 }
 
-function parse(fmt: TranscriptFormat, records: RecordLine[], includeUnpairedResults = false, readImages?: ReadImages): ChatItem[] {
-  return fmt.parse(records.map((r) => r.value), records.map((r) => r.offset), includeUnpairedResults, readImages);
+/** 显示对话时附带的读取：回复和工具结果里的图片，以及用户消息里的附件。 */
+type View = { images: ReadImages; attachments: ((item: ChatItem) => ChatItem) | null };
+
+function view(images: ImageContext | undefined, transcriptId: string): View | undefined {
+  if (!images) return undefined;
+  const scope = { ...images, transcriptId };
+  return { images: imageReader(scope), attachments: attachmentView(scope) };
+}
+
+function parse(fmt: TranscriptFormat, records: RecordLine[], includeUnpairedResults = false, v?: View): ChatItem[] {
+  const items = fmt.parse(records.map((r) => r.value), records.map((r) => r.offset), includeUnpairedResults, v?.images);
+  return v?.attachments ? items.map(v.attachments) : items;
 }
 
 /** Tool intervals cover every cut after a call through its last result. */
@@ -189,9 +199,9 @@ function clipMessage(item: ChatItem): ChatItem {
   return item;
 }
 
-function boundedPage(fmt: TranscriptFormat, records: RecordLine[], historical: boolean, forced: boolean, readImages?: ReadImages) {
+function boundedPage(fmt: TranscriptFormat, records: RecordLine[], historical: boolean, forced: boolean, v?: View) {
   function present(start: number, includeUnpairedResults: boolean) {
-    const parsed = parse(fmt, records.slice(start), includeUnpairedResults, readImages);
+    const parsed = parse(fmt, records.slice(start), includeUnpairedResults, v);
     let clipped = false;
     const items = parsed.map((item): ChatItem => {
       const shown = clipMessage(item);
@@ -248,8 +258,7 @@ export async function readPage(
     const forced = cut === undefined && !scan.atStart;
     const start = cut ?? (forced ? pageCut(scan, fmt, minItems, maxBytes, true) : undefined) ?? 0;
     const records = scan.records.slice(start);
-    const readImages = opts.images && imageReader({ ...opts.images, transcriptId });
-    const page = boundedPage(fmt, records, opts.before !== undefined && boundary < size, forced, readImages);
+    const page = boundedPage(fmt, records, opts.before !== undefined && boundary < size, forced, view(opts.images, transcriptId));
     // If the window contains only a fragment of one huge record, advance the older cursor
     // by a full window so the next page can reach records before it.
     const before = records[page.start]?.offset ?? (scan.atStart ? 0 : boundary - scan.bytes);
@@ -294,10 +303,10 @@ export async function readSince(
     if (cut === undefined) return { reset: true };
 
     const records = scan.records.slice(cut);
-    const readImages = images && imageReader({ ...images, transcriptId });
-    const older = parse(fmt, records.filter((r) => r.next <= after), false, readImages);
+    const v = view(images, transcriptId);
+    const older = parse(fmt, records.filter((r) => r.next <= after), false, v);
     const previous = new Map(older.map((item) => [item.id, JSON.stringify(item)]));
-    const items = parse(fmt, records, false, readImages).filter((item) => previous.get(item.id) !== JSON.stringify(item)).map(clipMessage);
+    const items = parse(fmt, records, false, v).filter((item) => previous.get(item.id) !== JSON.stringify(item)).map(clipMessage);
     return fitsResponse(items) ? { reset: false, items, end } : { reset: true };
   } finally {
     await file.close();

@@ -186,7 +186,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         if (before !== undefined) throw new TranscriptChangedError();
         return { mode: 'terminal', reason: r.transcript.reason, agentId: r.agentId };
       }
-      const images = { paneId: r.raw.pane_id, cwd: r.raw.cwd, format: r.transcript.format };
+      const images = { paneId: r.raw.pane_id, cwd: r.raw.cwd, format: r.transcript.format, uploadRoot: d.config.paths.uploadDir };
       const page = await readPage(r.transcript, FORMATS[r.transcript.format], { before, transcriptId, images });
       return { ...page, agentId: r.agentId };
     });
