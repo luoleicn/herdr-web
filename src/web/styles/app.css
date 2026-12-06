@@ -181,3 +181,4 @@ code, pre, .mono { font-family: ui-monospace, Menlo, "SF Mono", monospace; }
 .detail-banner { padding: 0 16px 6px; }
 .detail-banner .conn { font-size: 12.5px; }
 .ask-s.sent { margin: 4px 0 6px; text-align: center; font-size: 13.5px; }
+.msgs .div.newer { position: sticky; bottom: 8px; align-self: center; background: var(--accent); color: var(--accent-fg); border-radius: 14px; padding: 6px 12px; }

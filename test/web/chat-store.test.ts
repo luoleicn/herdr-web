@@ -69,4 +69,20 @@ describe('ChatStore', () => {
     expect(s.items.value).toHaveLength(MAX_CHAT_ITEMS);
     expect(s.cursor()?.after).toBe(400);
   });
+
+  it('flags newer messages that do not fit while reviewing history', () => {
+    const s = new ChatStore();
+    const page = (prefix: string, before: number | null) => ({
+      mode: 'chat' as const, transcriptId: 'transcript', items: Array.from({ length: 40 }, (_, i) => u(`${prefix}-${i}`)), before, end: 900,
+    });
+    s.setInitial(page('latest', 600));
+    s.prependOlder(page('older', 300));
+    s.prependOlder(page('oldest', 100));
+    expect(s.items.value).toHaveLength(MAX_CHAT_ITEMS);
+    expect(s.newer.value).toBe(false);
+    s.upsert([u('reply')], 950);
+    expect(s.newer.value).toBe(true);
+    s.setInitial(page('latest', 600));
+    expect(s.newer.value).toBe(false);
+  });
 });

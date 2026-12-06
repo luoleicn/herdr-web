@@ -1,6 +1,6 @@
 import { Fragment, type ComponentChildren } from 'preact';
 import { memo } from 'preact/compat';
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ChatItem } from '../../shared/types';
 import { renderMarkdown } from '../markdown';
 import { ToolRow } from './ToolRow';
@@ -24,6 +24,8 @@ export function ChatView(props: {
   footer?: ComponentChildren;
   trimmed?: boolean;
   transcriptLimited?: boolean;
+  /** 有新消息因窗口已满没能显示：停在底部时自动重新加载最新一页，否则给出按钮。 */
+  newer?: boolean;
   onReload?(): void;
   onLoadOlder(): Promise<void>;
 }) {
@@ -50,6 +52,10 @@ export function ChatView(props: {
     }
     first.current = false;
   }, [props.items, props.before, props.footer]);
+
+  useEffect(() => {
+    if (props.newer && stick.current) props.onReload?.();
+  }, [props.newer]);
 
   async function loadOlder() {
     const el = box.current;
@@ -98,6 +104,7 @@ export function ChatView(props: {
       })}
       {props.items.length === 0 && <div class="div">{props.transcriptLimited ? '本页没有可显示的消息' : '还没有对话'}</div>}
       {props.footer}
+      {props.newer && <button class="div newer" onClick={props.onReload}>有新消息 · 回到最新</button>}
     </div>
   );
 }
