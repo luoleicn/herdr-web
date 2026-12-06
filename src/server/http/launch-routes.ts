@@ -18,6 +18,7 @@ import { PolicyError, textParam } from '../policy.js';
 import type { ApiDeps } from './api-routes.js';
 import { requireSameOrigin, requireSession } from './guard.js';
 import { OperationError, OperationReceipts } from './operations.js';
+import { errorLog } from '../errlog.js';
 
 const LABEL_MAX = 40;
 const SESSIONS_PER_GROUP = 50;
@@ -57,16 +58,20 @@ export function launchRoutes(d: ApiDeps & { launch: LaunchDeps }): FastifyPlugin
     app.addHook('preHandler', requireSession(d));
     app.addHook('preHandler', requireSameOrigin(d.config));
 
-    app.setErrorHandler((err, _req, reply) => {
+    const log = d.errorLog ?? errorLog;
+    app.setErrorHandler((err, req, reply) => {
       if (err instanceof LaunchError) return reply.code(err.status).send(err.detail ? { error: err.code, detail: err.detail } : { error: err.code });
       if (err instanceof OperationError) return reply.code(err.status).send({ error: err.code });
       if (err instanceof DirError) return reply.code(400).send({ error: err.code });
       if (err instanceof PolicyError) return reply.code(400).send({ error: err.code });
       if (err instanceof HerdrUnavailableError) return reply.code(503).send({ error: 'herdr_unavailable' });
+      const status = (err as { statusCode?: number }).statusCode;
+      if (!(err instanceof HerdrError || err instanceof HerdrShapeError) && status && status >= 400 && status < 500) {
+        return reply.code(status).send({ error: 'bad_request' });
+      }
+      log.report(`${req.method} ${req.routeOptions.url}`, err);
       if (err instanceof HerdrError) return reply.code(502).send({ error: 'herdr_error', code: err.code });
       if (err instanceof HerdrShapeError) return reply.code(502).send({ error: 'herdr_incompatible' });
-      const status = (err as { statusCode?: number }).statusCode;
-      if (status && status >= 400 && status < 500) return reply.code(status).send({ error: 'bad_request' });
       return reply.code(500).send({ error: 'internal' });
     });
 

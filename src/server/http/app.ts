@@ -4,12 +4,14 @@ import fastifyWebsocket from '@fastify/websocket';
 import fastifyCookie from '@fastify/cookie';
 import type { Config } from '../config.js';
 import { applySecurity } from './security.js';
+import { errorLog, type ErrorLog } from '../errlog.js';
 
 export interface BuildAppOptions {
   config: Config;
   staticDir: string;
   plugins?: FastifyPluginAsync[];
   readiness?: () => Promise<boolean>;
+  errorLog?: ErrorLog;
 }
 
 export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> {
@@ -18,6 +20,14 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
   const app = Fastify({ logger: false, trustProxy: false, bodyLimit: 64 * 1024 });
 
   applySecurity(app, config);
+  // 各路由没接住的错误：手机只拿到错误类别，内部消息不外传；意外错误记进日志
+  const log = opts.errorLog ?? errorLog;
+  app.setErrorHandler((err, req, reply) => {
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status && status >= 400 && status < 500) return reply.code(status).send({ error: 'bad_request' });
+    log.report(`${req.method} ${req.routeOptions.url ?? 'unknown route'}`, err);
+    return reply.code(500).send({ error: 'internal' });
+  });
   await app.register(fastifyCookie);
   await app.register(fastifyWebsocket, { options: { maxPayload: 4096, perMessageDeflate: false } });
 

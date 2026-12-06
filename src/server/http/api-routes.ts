@@ -20,6 +20,7 @@ import { openImage } from '../transcripts/image-files.js';
 import { isIdentity, opaqueIdentity } from '../identity.js';
 import { requireSameOrigin, requireSession } from './guard.js';
 import { OperationError, OperationReceipts } from './operations.js';
+import { errorLog, type ErrorLog } from '../errlog.js';
 
 export interface ApiDeps {
   agents: AgentService;
@@ -31,6 +32,7 @@ export interface ApiDeps {
   devices: DeviceStore;
   /** 选择后等画面确认的最长时间（测试可缩短）。 */
   choiceWaitMs?: number;
+  errorLog?: ErrorLog;
 }
 
 type PaneParams = { Params: { paneId: string } };
@@ -62,7 +64,8 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
     app.addHook('preHandler', requireSession(d));
     app.addHook('preHandler', requireSameOrigin(d.config));
 
-    app.setErrorHandler((err, _req, reply) => {
+    const log = d.errorLog ?? errorLog;
+    app.setErrorHandler((err, req, reply) => {
       if (err instanceof PolicyError) {
         return reply.code(err.code === 'not_agent_pane' || err.code === 'agent_changed' ? 409 : 400).send({ error: err.code });
       }
@@ -75,10 +78,12 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         if (err.code === 'pane_not_found' || err.code === 'agent_not_found') {
           return reply.code(409).send({ error: 'not_agent_pane' });
         }
+        log.report(`${req.method} ${req.routeOptions.url}`, err);
         return reply.code(502).send({ error: 'herdr_error', code: err.code });
       }
       const status = (err as { statusCode?: number }).statusCode;
       if (status && status >= 400 && status < 500) return reply.code(status).send({ error: 'bad_request' });
+      log.report(`${req.method} ${req.routeOptions.url}`, err);
       return reply.code(500).send({ error: 'internal' });
     });
 

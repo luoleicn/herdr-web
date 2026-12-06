@@ -16,6 +16,7 @@ import { prompt, reply } from '../helpers/claudeGen.js';
 import { agyLog, agyReply } from '../helpers/agyGen.js';
 import { Readable } from 'node:stream';
 import { UploadStore } from '../../src/server/uploads/store.js';
+import { createErrorLog } from '../../src/server/errlog.js';
 
 let app: FastifyInstance | null = null;
 let fake: FakeHerdr | null = null;
@@ -70,7 +71,7 @@ async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unkno
   app = await buildApp({
     config,
     staticDir: staticDir(),
-    plugins: [apiRoutes({ agents: agentsSvc, herdr, audit: auth.audit, config, sessions: auth.sessions, devices: auth.devices, uploads, choiceWaitMs: 300 })],
+    plugins: [apiRoutes({ agents: agentsSvc, herdr, audit: auth.audit, config, sessions: auth.sessions, devices: auth.devices, uploads, choiceWaitMs: 300, errorLog: createErrorLog({ write: (l) => logged.push(l) }) })],
   });
   const cookie = loginCookie(auth);
   return { app, state, cookie, config, uploads };
@@ -114,6 +115,8 @@ async function writeHeaders(app: FastifyInstance, cookie: string) {
 const audit = (stateDir: string) =>
   readFileSync(join(stateDir, 'audit.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 const sent = (method: string) => fake!.calls.filter((c) => c.method === method);
+const logged: string[] = [];
+afterEach(() => { logged.length = 0; });
 
 describe('agent api', () => {
   it('requires session', async () => {
@@ -775,6 +778,17 @@ describe('agent api', () => {
     const { app, cookie } = await setup([{ ...agent({ pane_id: 'w1:p1' }), agent: null } as unknown as RawAgent]);
     const r = await app.inject({ method: 'POST', url: `${P}/text`, payload: { text: 'ls' }, headers: W(cookie) });
     expect(r.statusCode).toBe(409);
+  });
+
+  it('logs an unexpected herdr failure by route, without pane ids', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1' })], {
+      'pane.read': () => ({ error: { code: 'unexpected_fixture', message: 'fixture' } }),
+    });
+    const r = await app.inject({ url: `${P}/screen`, headers: W(cookie) });
+    expect(r.statusCode).toBe(502);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatch(/^herdr-web: GET \/herdr\/api\/agents\/:paneId\/screen failed: HerdrError unexpected_fixture( at \S+:\d+)?$/);
+    expect(logged[0]).not.toContain('w1:p1');
   });
 
   it('screen falls back to a raw card when the dialog cannot be parsed', async () => {

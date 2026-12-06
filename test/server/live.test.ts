@@ -17,6 +17,7 @@ import { testConfig } from '../helpers/config.js';
 import { authDeps, loginCookie, staticDir } from '../helpers/auth.js';
 import { prompt, reply, toolUse, toolResult, turns } from '../helpers/claudeGen.js';
 import { agyLog, agyReply } from '../helpers/agyGen.js';
+import { createErrorLog, type ErrorLog } from '../../src/server/errlog.js';
 
 let app: FastifyInstance | null = null;
 let fake: FakeHerdr | null = null;
@@ -40,7 +41,7 @@ function claudeAgent(status: RawAgent['agent_status'] = 'idle'): RawAgent {
   return agent({ pane_id: 'w1:p1', agent_status: status, agent_session: { agent: 'claude', kind: 'id', value: 'sess-1' } });
 }
 
-async function setup(agents: RawAgent[], heartbeatMs = 30_000) {
+async function setup(agents: RawAgent[], heartbeatMs = 30_000, errorLog?: ErrorLog) {
   const config = testConfig();
   const projects = mkdtempSync(join(tmpdir(), 'hw-proj-'));
   mkdirSync(join(projects, '-repo-p'));
@@ -66,11 +67,11 @@ async function setup(agents: RawAgent[], heartbeatMs = 30_000) {
     config,
     staticDir: staticDir(),
     plugins: [
-      liveRoutes({ agents: agentsSvc, herdr, config, sessions: auth.sessions, devices: auth.devices, intervals: { agentsMs: 40, watchMs: 30, heartbeatMs } }),
+      liveRoutes({ agents: agentsSvc, herdr, config, sessions: auth.sessions, devices: auth.devices, intervals: { agentsMs: 40, watchMs: 30, heartbeatMs }, errorLog }),
     ],
   });
   await app.ready();
-  return { app, state, cookie: loginCookie(auth), transcript, auth, config };
+  return { app, state, cookie: loginCookie(auth), transcript, auth, config, agentsSvc };
 }
 
 async function connect(cookie: string, origin = 'https://example.com') {
@@ -112,6 +113,22 @@ describe('live hub', () => {
     const { msgs } = await connect(cookie);
     await until(() => msgs.length > 0);
     expect(msgs[0]).toMatchObject({ type: 'agents', snapshot: { herdr: 'ok' } });
+  });
+
+  it('logs an unexpected failure while polling and keeps going', async () => {
+    const lines: string[] = [];
+    const { cookie, agentsSvc } = await setup([agent({ pane_id: 'w1:p1' })], 30_000, createErrorLog({ write: (l) => lines.push(l) }));
+    const list = agentsSvc.list.bind(agentsSvc);
+    let fail = true;
+    agentsSvc.list = async () => {
+      if (fail) throw new TypeError('/home/someone/private');
+      return list();
+    };
+    const { msgs } = await connect(cookie);
+    await until(() => lines.length > 0);
+    expect(lines[0]).toMatch(/^herdr-web: live agents failed: TypeError/);
+    fail = false;
+    await until(() => msgs.length > 0);
   });
 
   it('broadcasts only on change', async () => {
