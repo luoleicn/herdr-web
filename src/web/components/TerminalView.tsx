@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ClientKey, ScreenSnapshot } from '../../shared/types';
 import { agentTargetError } from '../api';
 import { renderAnsi } from '../ansi';
-import { slashCommand } from '../../shared/slash-command';
 import { KeyBar } from './KeyBar';
 
 type TerminalProps = {
@@ -112,7 +111,7 @@ export function TerminalView(props: TerminalProps) {
             value={text}
             onInput={(e) => setText((e.target as HTMLInputElement).value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.isComposing && slashCommand(text)) {
+              if (e.key === 'Enter' && !e.isComposing) {
                 e.preventDefault();
                 void send();
               }

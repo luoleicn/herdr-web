@@ -25,6 +25,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const [command, setCommand] = useState<{ name: string; outcome: 'sent' | 'unknown' | 'needs-input'; model: boolean } | null>(null);
   const [reason, setReason] = useState('');
   const [agentId, setAgentId] = useState<string | null>(null);
+  const agentIdRef = useRef<string | null>(null);
+  agentIdRef.current = agentId;
   const [followupError, setFollowupError] = useState('');
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const viewport = command !== null;
@@ -32,6 +34,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const latestView = useRef({ view, viewport, showScreen, command });
   latestView.current = { view, viewport, showScreen, command };
   const modelMenuSeen = useRef<typeof command>(null);
+  // 单发 "/" 只打开 agent 的指令菜单；没在菜单里确认（回车/Tab）就离开时，要把输入框里的 "/" 删掉
+  const slashChosen = useRef(false);
   const generation = useRef(0);
   const [request, setRequest] = useState(0);
   const previousChatMode = useRef(agent?.chatMode);
@@ -97,6 +101,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   }, [agent?.chatMode]);
 
   useEffect(() => () => {
+    clearBareSlash(latestView.current.command);
     latestView.current.command = null;
     props.live.watch(null, false);
     if (activity.peek()?.paneId === paneId) activity.value = null;
@@ -129,6 +134,11 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
     };
   }, [paneId, showScreen, viewport, blocked, request, command]);
 
+  // agent 弹出确认时让出位置给确认卡片；此时不发任何按键，免得落到确认框上
+  useEffect(() => {
+    if (blocked && command) setCommand(null);
+  }, [blocked, command]);
+
   const scr = matchingScreen(screen.value, paneId, viewport);
   const dialog = blocked && !command ? scr?.dialog ?? null : null;
   const codexModel = command?.model && agent?.kind === 'codex';
@@ -150,27 +160,40 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
     return agentId;
   }
 
+  function clearBareSlash(open: typeof command) {
+    if (open?.name !== '/' || open.outcome !== 'sent' || slashChosen.current || !agentIdRef.current) return;
+    void api.keys(paneId, ['Backspace'], agentIdRef.current).catch(() => undefined);
+  }
+
+  function closeCommand() {
+    clearBareSlash(command);
+    setCommand(null);
+  }
+
   function openView(next: 'chat' | 'terminal') {
     preferChat.current = next === 'chat';
-    setCommand(null);
+    closeCommand();
     setView(next);
   }
 
   async function sendInput(text: string, fromTerminal = false) {
+    // 终端输入框只打字、不按回车（回车键在按键栏里），也不进入指令面板
+    if (fromTerminal) return void (await api.text(paneId, text, target()));
     const name = slashCommand(text);
     const id = target();
-    const send = name === '/' || (fromTerminal && !name) ? api.text : api.prompt;
+    const send = name === '/' ? api.text : api.prompt;
     let outcome: 'sent' | 'unknown' | 'needs-input' = 'sent';
     try {
       await send(paneId, name ? text.trim() : text, id);
     } catch (err) {
       if (!name) throw err;
       if (err instanceof OfflineError || (err instanceof ApiError && err.code === 'agent_outcome_unknown')) outcome = 'unknown';
-      else if (!fromTerminal && err instanceof ApiError && err.code === 'agent_command_needs_input') outcome = 'needs-input';
+      else if (err instanceof ApiError && err.code === 'agent_command_needs_input') outcome = 'needs-input';
       else throw err;
     }
-    if (name && latestView.current.view === (fromTerminal ? 'terminal' : 'chat')) {
+    if (name && latestView.current.view === 'chat') {
       if (matchingScreen(screen.peek(), paneId, true)) screen.value = null;
+      slashChosen.current = false;
       setCommand({ name, outcome, model: text.trim() === '/model' });
     }
   }
@@ -178,6 +201,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const sendKey = async (k: ClientKey) => void (await api.keys(paneId, [k], target()));
   async function sendMenuKey(key: ClientKey) {
     const previous = matchingScreen(screen.peek(), paneId, true);
+    // 先记下来：收起可能在这次按键的请求返回之前发生
+    if (key === 'Enter' || key === 'Tab') slashChosen.current = true;
     await sendKey(key);
     const active = () => latestView.current.command === command;
     if (!active()) return;
@@ -269,7 +294,6 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         <TerminalView
           snapshot={scr}
           note={reason}
-          command={command?.name}
           onKey={sendKey}
           onText={(text) => sendInput(text, true)}
         />
@@ -282,7 +306,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
             notice={commandNotice}
             wrap={Boolean(modelMenu)}
             onKey={sendMenuKey}
-            onClose={() => setCommand(null)}
+            onClose={closeCommand}
           />
         ) : dialog ? (
           <ConfirmSheet
