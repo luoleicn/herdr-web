@@ -134,4 +134,22 @@ describe('check-leaks.sh', () => {
     const tip = commit(dir, `Update notes\n\nClaude-Session: ${sessionId}`);
     expect(checkPush(dir, tip, newBranch).status).toBe(1);
   });
+
+  it('applies the private patterns to new objects in a push, but not to history the remote already has', () => {
+    const dir = repo('synthetic-host\.example\n');
+    // 远端已有的旧历史里出现过敏感词（例如清理前的历史）：不应阻止推送新的提交
+    stage(dir, 'notes.md', 'old synthetic-host.example\n');
+    const published = commit(dir, 'Old notes');
+    execFileSync('git', ['update-ref', 'refs/remotes/origin/main', published], { cwd: dir });
+    stage(dir, 'notes.md', 'clean\n');
+    const clean = commit(dir, 'Clean notes');
+    const newBranch = '0'.repeat(clean.length);
+    expect(checkPush(dir, clean, newBranch).status).toBe(0);
+
+    stage(dir, 'notes.md', 'new synthetic-host.example\n');
+    const leaking = commit(dir, 'Leak');
+    const result = checkPush(dir, leaking, newBranch);
+    expect(result.status).toBe(1);
+    expect(result.stdout + result.stderr).not.toContain('synthetic-host');
+  });
 });
