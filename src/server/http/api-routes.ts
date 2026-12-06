@@ -1,12 +1,16 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
+import { slashCommand } from '../../shared/slash-command.js';
 import type { Config } from '../config.js';
 import type { AuditLog } from '../audit.js';
 import type { AgentService } from '../agents/service.js';
+import { codexScreen } from '../agents/codex-screen.js';
 import type { DeviceStore } from '../auth/devices.js';
 import type { SessionStore } from '../auth/sessions.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
+import type { RawAgent } from '../herdr/types.js';
 import { PolicyError, assertAgentPane, assertAgentTarget, textParam, toHerdrKeys } from '../policy.js';
-import { currentDialog, readScreen } from '../screen.js';
+import { currentDialog, readScreen, readVisible } from '../screen.js';
 import { FORMATS, TranscriptChangedError, readPage } from '../transcripts/paging.js';
 import { isIdentity, opaqueIdentity } from '../identity.js';
 import { requireSameOrigin, requireSession } from './guard.js';
@@ -83,6 +87,32 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       }
     }
 
+    async function prepareSlashInput(raw: RawAgent, expected: unknown, text: string): Promise<boolean> {
+      if (raw.agent !== 'codex' || !slashCommand(text)) return true;
+      const paneId = raw.pane_id;
+      const read = async () => codexScreen(await readVisible(d.herdr, paneId));
+      if (raw.agent_status === 'blocked') throw new OperationError('agent_blocked', 409);
+      let view = await read();
+      if (text.trim() === '/model') {
+        // Esc is a documented back action on these two Hooks screens. Never submit Enter there.
+        for (const hooksView of ['hook-detail', 'hooks'] as const) {
+          if (view !== hooksView) continue;
+          const current = await assertAgentTarget(d.agents, paneId, expected);
+          if (current.agent_status === 'working' || current.agent_status === 'blocked') break;
+          await dispatch('agent.send_keys', { target: paneId, keys: ['esc'] });
+          for (let attempt = 0; attempt < 4; attempt++) {
+            await delay(75);
+            view = await read();
+            if (view !== hooksView && view !== 'other') break;
+          }
+        }
+        if (view === 'model') return false;
+      }
+      if (view !== 'input') throw new OperationError('agent_command_needs_input', 409);
+      await assertAgentTarget(d.agents, paneId, expected);
+      return true;
+    }
+
     async function checkDialog(paneId: string, seen: { title?: unknown; detail?: unknown } | undefined) {
       if (seen === undefined) return;
       const now = await currentDialog(d.herdr, paneId);
@@ -115,8 +145,9 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
 
     app.post<PaneParams & { Body: { text?: unknown } }>('/api/agents/:paneId/prompt', (req) => write(req, 'prompt', async () => {
       const text = textParam(req.body?.text, 8000, { multiline: true });
-      const raw = await assertAgentTarget(d.agents, req.params.paneId, req.headers['x-herdr-agent']);
-      await dispatch('agent.prompt', { target: raw.pane_id, text });
+      const expected = req.headers['x-herdr-agent'];
+      const raw = await assertAgentTarget(d.agents, req.params.paneId, expected);
+      if (await prepareSlashInput(raw, expected, text)) await dispatch('agent.prompt', { target: raw.pane_id, text });
     }));
 
     app.post<PaneParams & { Body: { keys?: unknown; dialog?: { title?: unknown; detail?: unknown } } }>(
@@ -132,7 +163,9 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
 
     app.post<PaneParams & { Body: { text?: unknown } }>('/api/agents/:paneId/text', (req) => write(req, 'text', async () => {
       const text = textParam(req.body?.text, 4000, { multiline: false });
-      const raw = await assertAgentTarget(d.agents, req.params.paneId, req.headers['x-herdr-agent']);
+      const expected = req.headers['x-herdr-agent'];
+      const raw = await assertAgentTarget(d.agents, req.params.paneId, expected);
+      if (text === '/') await prepareSlashInput(raw, expected, text);
       await dispatch('pane.send_text', { pane_id: raw.pane_id, text });
     }));
 

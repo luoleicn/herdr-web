@@ -2,13 +2,15 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ClientKey, ScreenSnapshot } from '../../shared/types';
 import { agentTargetError } from '../api';
 import { renderAnsi } from '../ansi';
-import { slashCommand } from '../slash-command';
+import { slashCommand } from '../../shared/slash-command';
 import { KeyBar } from './KeyBar';
 
 type TerminalProps = {
   snapshot: ScreenSnapshot | null;
   note?: string;
   command?: string;
+  notice?: string;
+  wrap?: boolean;
   onKey(k: ClientKey): Promise<void>;
 } & ({ onText(t: string): Promise<void>; onClose?: never } | { onClose(): void; onText?: never });
 
@@ -55,12 +57,14 @@ export function TerminalView(props: TerminalProps) {
   const display = (
     <div class="term-box" ref={boxRef}>
       {props.note && <div class="div">{props.note}</div>}
-      {props.snapshot ? <div class={`term${props.snapshot.viewport ? ' viewport' : ''}`} ref={screenRef} /> : <div class="div">加载中…</div>}
+      {props.snapshot
+        ? <div class={`term${props.wrap ? ' command-wrap' : props.snapshot.viewport ? ' viewport' : ''}`} ref={screenRef} />
+        : !props.notice && <div class="div">加载中…</div>}
     </div>
   );
   const controls = (
     <>
-      <KeyBar menu={Boolean(props.command)} onKey={(key) => void sendKey(key)} />
+      <KeyBar menu={Boolean(props.command)} escapeOnly={Boolean(props.notice)} onKey={(key) => void sendKey(key)} />
       {error && <div class="comp-error" role="alert">{error}</div>}
     </>
   );
@@ -72,6 +76,7 @@ export function TerminalView(props: TerminalProps) {
           <h2>{props.command}</h2>
           <button type="button" aria-label="收起指令结果" onClick={props.onClose}>收起</button>
         </div>
+        {props.notice && <div class="comp-error command-notice" role="alert">{props.notice}</div>}
         {display}
         {controls}
       </section>

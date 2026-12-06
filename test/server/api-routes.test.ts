@@ -110,6 +110,41 @@ describe('agent api', () => {
     expect(record).not.toHaveProperty('detail');
   });
 
+  it('reaches the Codex model picker from Hooks without submitting Enter in either Hooks view', async () => {
+    const views = [
+      'PreToolUse hooks\nTurn hooks on or off. Your changes are saved automatically.\nesc back',
+      'Hooks\nLifecycle hooks from config and enabled plugins.\n› PreToolUse\nenter details · esc close',
+      '────────\n› Ask Codex to do anything\n────────\n  fixture medium · /repo/p',
+      'Select Model and Effort\n› 1. Fixture A\nenter select · esc back',
+    ];
+    let view = 0;
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent: 'codex' })], {
+      'pane.read': () => ({ read: { text: views[view], revision: view, truncated: false } }),
+      'agent.send_keys': () => { view++; return { type: 'agent_send_keys' }; },
+      'agent.prompt': () => { view++; return { type: 'agent_prompt' }; },
+    });
+    const headers = await writeHeaders(app, cookie);
+    const sendModel = () => app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '/model' }, headers });
+    expect((await sendModel()).statusCode).toBe(200);
+    expect((await sendModel()).statusCode).toBe(200);
+    expect(sent('agent.send_keys').map((call) => call.params.keys)).toEqual([['esc'], ['esc']]);
+    expect(sent('agent.prompt').map((call) => call.params.text)).toEqual(['/model']);
+  });
+
+  it.each([
+    'Confirm this action\n› 1. Yes\nesc cancel',
+    '────────\n› Existing draft\n────────\nfixture medium',
+  ])('leaves Codex input alone when the empty prompt is unavailable', async (text) => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent: 'codex' })], {
+      'pane.read': () => ({ read: { text, revision: 1, truncated: false } }),
+    });
+    const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '/model' }, headers: await writeHeaders(app, cookie) });
+    expect(r.statusCode).toBe(409);
+    expect(r.json()).toEqual({ error: 'agent_command_needs_input' });
+    expect(sent('agent.prompt')).toHaveLength(0);
+    expect(sent('agent.send_keys')).toHaveLength(0);
+  });
+
   it('reuses one receipt for concurrent retries and rejects a changed request', async () => {
     const { app, cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
     const headers = { ...await writeHeaders(app, cookie), 'x-herdr-operation': 'aabbccdd-10aa-40bb-8c00-aabbccddeeff' };
