@@ -236,9 +236,11 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
     setView(next);
   }
 
-  async function sendInput(text: string, fromTerminal = false) {
+  async function sendInput(text: string, fromTerminal = false, attachments?: string[]) {
     // 终端输入框只打字、不按回车（回车键在按键栏里），也不进入指令面板
     if (fromTerminal) return void (await api.text(paneId, text, target()));
+    // 带附件的消息不会是指令：输入框已拦下 / 开头的文字
+    if (attachments?.length) return void (await api.prompt(paneId, text, target(), attachments));
     const name = slashCommand(text);
     const id = target();
     const send = name === '/' ? api.text : api.prompt;
@@ -420,7 +422,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
             placeholder={t('messageAgent', { name })}
             working={working}
             disabled={loadState === 'loading'}
-            onSend={sendInput}
+            onSend={(text, attachments) => sendInput(text, false, attachments)}
+            onUpload={api.upload}
             onInterrupt={async () => sendKey('Esc')}
             onReconfirm={reconfirm}
             initialText={draft ?? undefined}

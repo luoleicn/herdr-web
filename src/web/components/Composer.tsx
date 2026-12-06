@@ -1,27 +1,59 @@
 import { t } from '../locale';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { agentTargetError, ApiError, isStaleAgentError } from '../api';
+import { agentTargetError, ApiError, AuthError, isStaleAgentError, type UploadOptions, type Uploaded } from '../api';
 import { slashCommand } from '../../shared/slash-command';
+import { AttachmentTooLarge, MAX_ATTACHMENTS, prepareAttachment, type PreparedAttachment } from '../attachments';
+
+// 网关同时只收两个上传，多出来的在手机上排队
+const PARALLEL_UPLOADS = 2;
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError && e.code === 'agent_blocked') return t('agentBlocked');
   if (e instanceof ApiError && e.code === 'not_agent_pane') return t('agentGone');
   if (e instanceof ApiError && e.code === 'herdr_unavailable') return t('herdrNotSent');
   if (e instanceof ApiError && e.code === 'agent_not_ready') return t('agentNotReady');
+  if (e instanceof ApiError && e.code === 'attachment_expired') return t('attachmentGone');
   return agentTargetError(e) ?? t('sendFailed');
 }
+
+function uploadErrorText(e: unknown, name: string): string {
+  if (e instanceof ApiError && e.code === 'too_large') return t('attachmentTooLarge', { name });
+  if (e instanceof ApiError && e.code === 'not_image') return t('attachmentNotImage', { name });
+  return t('uploadFailed', { name });
+}
+
+function sizeText(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+interface Pending extends PreparedAttachment {
+  key: string;
+  preview: string | null;
+  progress: number;
+  status: 'queued' | 'uploading' | 'done' | 'failed';
+  id?: string;
+  controller?: AbortController;
+}
+
+let nextKey = 0;
 
 export function Composer(props: {
   placeholder: string;
   working: boolean;
   disabled?: boolean;
-  onSend(text: string): Promise<void>;
+  /** 有附件时第二个参数是附件 id；只有附件时文字可以为空。 */
+  onSend(text: string, attachments?: string[]): Promise<void>;
   onInterrupt(): Promise<void>;
   onReconfirm?(): void;
   /** 打开时输入框里的内容（例如启动时没发出去的第一条消息）。 */
   initialText?: string;
   /** 用过 initialText 后调用一次，调用方据此清掉它，输入框重新挂载时不会再出现。 */
   onInitialTextUsed?(): void;
+  /** 有它才显示加号：把文件交给网关保存，返回附件 id。 */
+  onUpload?(blob: Blob, opts: UploadOptions): Promise<Uploaded>;
+  /** 上传前处理文件（压缩图片、检查大小）；测试可以替换。 */
+  prepareFile?(file: File): Promise<PreparedAttachment>;
 }) {
   const [text, setText] = useState(props.initialText ?? '');
   useEffect(() => {
@@ -30,8 +62,98 @@ export function Composer(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
+  const [items, setItems] = useState<Pending[]>([]);
+  // 上传回调里要读最新的列表，状态之外再放一份
+  const itemsRef = useRef<Pending[]>([]);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const slash = text.trimStart().startsWith('/');
+  const uploading = items.some((item) => item.status !== 'done');
+
+  useEffect(() => () => {
+    for (const item of itemsRef.current) release(item);
+  }, []);
+
+  function release(item: Pending) {
+    item.controller?.abort();
+    if (item.preview) URL.revokeObjectURL(item.preview);
+  }
+
+  function update(next: Pending[]) {
+    itemsRef.current = next;
+    setItems(next);
+  }
+
+  function patch(key: string, change: Partial<Pending>) {
+    if (!itemsRef.current.some((item) => item.key === key)) return;
+    update(itemsRef.current.map((item) => (item.key === key ? { ...item, ...change } : item)));
+  }
+
+  function pump() {
+    let active = itemsRef.current.filter((item) => item.status === 'uploading').length;
+    for (const item of itemsRef.current) {
+      if (active >= PARALLEL_UPLOADS) break;
+      if (item.status !== 'queued') continue;
+      active++;
+      start(item);
+    }
+  }
+
+  function start(item: Pending) {
+    const controller = new AbortController();
+    patch(item.key, { status: 'uploading', progress: 0, controller });
+    props.onUpload!(item.blob, {
+      name: item.name, kind: item.kind, signal: controller.signal,
+      onProgress: (fraction) => patch(item.key, { progress: fraction }),
+    }).then(
+      (saved) => patch(item.key, { status: 'done', progress: 1, id: saved.id, controller: undefined }),
+      (err) => {
+        if (controller.signal.aborted) return;
+        patch(item.key, { status: 'failed', controller: undefined });
+        if (!(err instanceof AuthError)) setError(uploadErrorText(err, item.name));
+      },
+    ).finally(pump);
+  }
+
+  async function addFiles(files: File[]) {
+    if (!props.onUpload || !files.length) return;
+    setError('');
+    for (const file of files) {
+      if (itemsRef.current.length >= MAX_ATTACHMENTS) {
+        setError(t('tooManyAttachments', { max: MAX_ATTACHMENTS }));
+        break;
+      }
+      let prepared: PreparedAttachment;
+      try {
+        prepared = await (props.prepareFile ?? prepareAttachment)(file);
+      } catch (err) {
+        setError(err instanceof AttachmentTooLarge ? t('attachmentTooLarge', { name: err.fileName }) : t('uploadFailed', { name: file.name }));
+        continue;
+      }
+      // 处理图片要花时间，期间可能又加了别的附件
+      if (itemsRef.current.length >= MAX_ATTACHMENTS) {
+        setError(t('tooManyAttachments', { max: MAX_ATTACHMENTS }));
+        break;
+      }
+      const preview = prepared.kind === 'image' && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(prepared.blob) : null;
+      update([...itemsRef.current, { ...prepared, key: `a${nextKey++}`, preview, progress: 0, status: 'queued' }]);
+      pump();
+    }
+  }
+
+  function remove(key: string) {
+    const item = itemsRef.current.find((i) => i.key === key);
+    if (!item) return;
+    release(item);
+    update(itemsRef.current.filter((i) => i.key !== key));
+    pump();
+  }
+
+  function retry(key: string) {
+    setError('');
+    patch(key, { status: 'queued', progress: 0 });
+    pump();
+  }
 
   function grow() {
     const el = ref.current;
@@ -41,14 +163,22 @@ export function Composer(props: {
   }
 
   async function send() {
-    const t = text.trim();
-    if (!t || busy || props.disabled) return;
+    const typed = text.trim();
+    const attached = itemsRef.current;
+    if ((!typed && !attached.length) || busy || props.disabled || uploading) return;
+    if (attached.length && typed.startsWith('/')) {
+      setError(t('commandNoAttachments'));
+      return;
+    }
     setBusy(true);
     setError('');
     setStale(false);
     try {
-      await props.onSend(t);
+      if (attached.length) await props.onSend(typed, attached.map((item) => item.id!));
+      else await props.onSend(typed);
       setText('');
+      for (const item of attached) release(item);
+      update([]);
       if (ref.current) ref.current.style.height = 'auto';
     } catch (e) {
       setError(errorText(e));
@@ -81,7 +211,55 @@ export function Composer(props: {
           )}
         </div>
       ) : null}
+      {items.length > 0 && (
+        <div key="comp-attachments" class="attach-bar">
+          {items.map((item) => (
+            <div key={item.key} class={`attach-item ${item.status}${item.preview ? ' image' : ''}`}>
+              {item.preview
+                ? <img class="attach-thumb" src={item.preview} alt={item.name} />
+                : <span class="attach-icon" aria-hidden="true">📄</span>}
+              {!item.preview && <span class="attach-name">{item.name}</span>}
+              {item.status === 'uploading' && <span class="attach-meta">{`${Math.round(item.progress * 100)}%`}</span>}
+              {item.status === 'queued' && <span class="attach-meta">{t('attachmentQueued')}</span>}
+              {item.status === 'done' && !item.preview && <span class="attach-meta">{sizeText(item.blob.size)}</span>}
+              {item.status === 'failed' && (
+                <button type="button" class="attach-retry" aria-label={t('retryUpload', { name: item.name })} onClick={() => retry(item.key)}>
+                  {t('retryShort')}
+                </button>
+              )}
+              <button type="button" class="attach-remove" aria-label={t('removeAttachment', { name: item.name })} onClick={() => remove(item.key)}>×</button>
+            </div>
+          ))}
+        </div>
+      )}
       <div key="comp-input" class="comp">
+        {props.onUpload && (
+          <>
+            <button
+              type="button"
+              class="attach-btn"
+              aria-label={t('addAttachment')}
+              disabled={props.disabled || items.length >= MAX_ATTACHMENTS}
+              onClick={() => fileInput.current?.click()}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </button>
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                const input = e.currentTarget;
+                const files = Array.from(input.files ?? []);
+                input.value = '';
+                void addFiles(files);
+              }}
+            />
+          </>
+        )}
         {props.working && (
           <button class="stop" disabled={props.disabled} onClick={() => void interrupt()}>
             ■ {t('stop')}
@@ -99,6 +277,12 @@ export function Composer(props: {
             setText((e.target as HTMLTextAreaElement).value);
             grow();
           }}
+          onPaste={(e) => {
+            const files = Array.from(e.clipboardData?.files ?? []);
+            if (!files.length || !props.onUpload) return;
+            e.preventDefault();
+            void addFiles(files);
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (!e.shiftKey && slashCommand(text)))) {
               e.preventDefault();
@@ -106,7 +290,12 @@ export function Composer(props: {
             }
           }}
         />
-        <button class="send" aria-label={t('send')} disabled={busy || props.disabled || !text.trim()} onClick={() => void send()}>
+        <button
+          class="send"
+          aria-label={t('send')}
+          disabled={busy || props.disabled || uploading || (!text.trim() && !items.length)}
+          onClick={() => void send()}
+        >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
             <path d="M12 19V5M5 12l7-7 7 7" />
           </svg>

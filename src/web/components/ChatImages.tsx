@@ -17,6 +17,16 @@ function ImagePreview({ image, paneId }: { image: ChatImage; paneId: string }) {
     else element.setAttribute('open', '');
   }, [open]);
 
+  // 发出去的附件被清理后不再有原图可看
+  if (image.attachment && previewFailed) {
+    return (
+      <figure class="chat-image">
+        <span class="image-unavailable">{t('attachmentExpired')}</span>
+        <figcaption>{label}</figcaption>
+      </figure>
+    );
+  }
+
   return (
     <figure class="chat-image">
       <button type="button" class="image-trigger" aria-label={t('openNamedImage', { name: label })} onClick={() => {
