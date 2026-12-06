@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 
 const GESTURE_SLOP = 4;
-const REFRESH_DISTANCE = 80;
+const REFRESH_DISTANCE = 110;
 
 type Status = 'idle' | 'pulling' | 'armed' | 'refreshing';
 
