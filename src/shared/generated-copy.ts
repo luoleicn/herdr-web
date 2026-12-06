@@ -7,7 +7,7 @@ export const CHAT_EXCERPT_SUFFIX = '…（这条消息已截断）';
 
 export const TRANSCRIPT_REASONS = {
   claudeMissing: '找不到这个 Claude 会话的对话记录',
-  codexNoConversation: '还没有对话，发出第一条消息后显示',
+  noConversation: '还没有对话，发出第一条消息后显示',
   codexNoId: '无法确认这个 Codex 的对话：在它的窗格里运行一次 /title，加入 thread-id',
   codexUnconfirmed: '无法从近期记录中唯一确定这个 Codex 的对话',
   codexBusy: 'Codex 状态库正忙，等待确认当前对话',

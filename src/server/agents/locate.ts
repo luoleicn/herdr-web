@@ -4,9 +4,9 @@ import { join, relative, sep } from 'node:path';
 import type { Config } from '../config.js';
 import type { HerdrClient } from '../herdr/client.js';
 import type { PaneReadResult, RawAgent } from '../herdr/types.js';
-import { findClaudeTranscript } from '../transcripts/claude.js';
+import { CLAUDE_SESSION_ID, findClaudeTranscript } from '../transcripts/claude.js';
 import { codexTitleThreadId, findCodexThread, matchCodexScreen } from '../transcripts/codex.js';
-import { resolveTranscriptFile } from '../transcripts/file.js';
+import { insideDirectory, resolveTranscriptFile } from '../transcripts/file.js';
 
 /** threadId：Codex 对话的线程 ID，只留在工作站。 */
 export type TranscriptRef = { format: 'claude' | 'codex' | 'agy'; path: string; root: string; threadId?: string } | { format: null; reason: string };
@@ -50,8 +50,12 @@ export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Pro
     const s = agent.agent_session;
     if (!s || typeof s.value !== 'string') return { format: null, reason: REASONS.claudeMissing };
     const root = await realpath(ctx.config.paths.claudeProjects).catch(() => null);
-    const path = root && (s.kind === 'path' ? await resolveTranscriptFile(s.value, root) : await findClaudeTranscript(s.value, root));
-    return root && path ? { format: 'claude', path, root } : { format: null, reason: REASONS.claudeMissing };
+    if (!root) return { format: null, reason: REASONS.claudeMissing };
+    const path = s.kind === 'path' ? await resolveTranscriptFile(s.value, root) : await findClaudeTranscript(s.value, root);
+    if (path) return { format: 'claude', path, root };
+    // Claude 启动时就上报了会话，但要等第一条消息才写出对话记录
+    const pending = s.kind === 'id' ? CLAUDE_SESSION_ID.test(s.value) : insideDirectory(root, s.value);
+    return { format: null, reason: pending ? REASONS.noConversation : REASONS.claudeMissing };
   }
 
   if (agent.agent === 'codex') {
@@ -62,7 +66,7 @@ export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Pro
     if (titleId) {
       const r = await findCodexThread(titleId, agent.cwd, root);
       if (r.status === 'found') return { format: 'codex', path: r.path, root, threadId: r.id };
-      if (r.status === 'pending') return { format: null, reason: REASONS.codexNoConversation };
+      if (r.status === 'pending') return { format: null, reason: REASONS.noConversation };
       return { format: null, reason: r.status === 'busy' ? REASONS.codexBusy : REASONS.codexUnconfirmed };
     }
     const screen = await codexScreen(ctx.herdr, agent.pane_id);
