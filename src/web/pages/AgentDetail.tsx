@@ -15,6 +15,7 @@ import { ConfirmSheet } from '../components/ConfirmSheet';
 import { TerminalView } from '../components/TerminalView';
 import { WorkingBubble } from '../components/WorkingBubble';
 import { takeHandoff } from '../launch-handoff';
+import { TRANSCRIPT_REASONS } from '../../shared/generated-copy';
 
 function matchingScreen(snap: ScreenSnapshot | null, paneId: string, viewport: boolean) {
   return snap?.paneId === paneId && (snap.viewport === true) === viewport ? snap : null;
@@ -92,9 +93,12 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
           props.live.watch(paneId, current.showScreen, () => store.cursor(), current.viewport);
         } else {
           setReason(r.reason);
-          // 指令面板开着时先不切，等面板收起再切到终端
-          if (!latestView.current.viewport) setView('terminal');
-          else terminalPending.current = true;
+          // 新 Codex 还没有对话：留在对话页，可以直接发第一条消息，记录写出后自动加载
+          if (r.reason !== TRANSCRIPT_REASONS.codexNoConversation) {
+            // 指令面板开着时先不切，等面板收起再切到终端
+            if (!latestView.current.viewport) setView('terminal');
+            else terminalPending.current = true;
+          }
         }
         setLoadState('ready');
       })
