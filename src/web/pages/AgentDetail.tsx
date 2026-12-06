@@ -5,7 +5,7 @@ import { kindName, statusLabel } from '../agents-view';
 import { ChatStore } from '../chat-store';
 import type { LiveHandle } from '../live';
 import { navigate } from '../router';
-import { codexModelMenu, slashCommand } from '../../shared/slash-command';
+import { codexInputVisible, codexModelMenu, slashCommand } from '../../shared/slash-command';
 import { activity, liveState, onChat, screen, snapshot } from '../state';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { ChatView } from '../components/ChatView';
@@ -29,8 +29,9 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const viewport = command !== null;
   const showScreen = view === 'terminal' || viewport;
-  const latestView = useRef({ view, viewport, showScreen });
-  latestView.current = { view, viewport, showScreen };
+  const latestView = useRef({ view, viewport, showScreen, command });
+  latestView.current = { view, viewport, showScreen, command };
+  const modelMenuSeen = useRef<typeof command>(null);
   const generation = useRef(0);
   const [request, setRequest] = useState(0);
   const previousChatMode = useRef(agent?.chatMode);
@@ -96,6 +97,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   }, [agent?.chatMode]);
 
   useEffect(() => () => {
+    latestView.current.command = null;
     props.live.watch(null, false);
     if (activity.peek()?.paneId === paneId) activity.value = null;
   }, [paneId, props.live]);
@@ -107,19 +109,21 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
 
   // 打开指令结果、终端或确认卡片时，先主动拉一次画面。
   const blocked = agent?.status === 'blocked';
+  async function refreshScreen(viewport: boolean, active: () => boolean) {
+    const before = screen.peek();
+    const snap = await api.screen(paneId, viewport);
+    if (!active() || !matchingScreen(snap, paneId, viewport)) return;
+    const current = matchingScreen(screen.peek(), paneId, viewport);
+    if (current && current !== before && current.revision >= snap.revision) return current;
+    screen.value = snap;
+    return snap;
+  }
+
   useEffect(() => {
     if (screen.peek()?.paneId !== paneId) screen.value = null;
     if (!showScreen && !blocked) return;
     let cancelled = false;
-    const before = screen.peek();
-    api
-      .screen(paneId, viewport)
-      .then((snap) => {
-        if (cancelled || !matchingScreen(snap, paneId, viewport)) return;
-        const current = matchingScreen(screen.peek(), paneId, viewport);
-        if (!current || current === before || current.revision < snap.revision) screen.value = snap;
-      })
-      .catch(() => undefined);
+    void refreshScreen(viewport, () => !cancelled).catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -127,10 +131,20 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
 
   const scr = matchingScreen(screen.value, paneId, viewport);
   const dialog = blocked && !command ? scr?.dialog ?? null : null;
-  const modelMenu = command?.model && scr ? codexModelMenu(scr.text) : null;
+  const codexModel = command?.model && agent?.kind === 'codex';
+  const modelMenu = codexModel && scr ? codexModelMenu(scr.text) : null;
   const commandNotice = command?.outcome === 'needs-input'
-    ? '请按 Esc 返回 Codex 输入框，收起后重发指令'
-    : command?.model && !modelMenu ? '等待 Codex 显示模型菜单' : '';
+    ? '请按 Esc 返回 Codex 输入框，再重发指令'
+    : codexModel && !modelMenu ? '等待 Codex 显示模型菜单' : '';
+
+  useEffect(() => {
+    if (!command || !codexModel || !scr) return;
+    if (modelMenu) modelMenuSeen.current = command;
+    else if ((modelMenuSeen.current === command || command.outcome === 'needs-input') && codexInputVisible(scr.text)) {
+      setCommand((open) => open === command ? null : open);
+    }
+  }, [command, codexModel, modelMenu, scr]);
+
   function target(): string {
     if (!agentId) throw new ApiError(409, 'agent_unverified');
     return agentId;
@@ -157,11 +171,27 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
     }
     if (name && latestView.current.view === (fromTerminal ? 'terminal' : 'chat')) {
       if (matchingScreen(screen.peek(), paneId, true)) screen.value = null;
-      setCommand({ name, outcome, model: agent?.kind === 'codex' && text.trim() === '/model' });
+      setCommand({ name, outcome, model: text.trim() === '/model' });
     }
   }
 
   const sendKey = async (k: ClientKey) => void (await api.keys(paneId, [k], target()));
+  async function sendMenuKey(key: ClientKey) {
+    const previous = matchingScreen(screen.peek(), paneId, true);
+    await sendKey(key);
+    const active = () => latestView.current.command === command;
+    if (!active()) return;
+    const current = matchingScreen(screen.peek(), paneId, true);
+    if (current && current.text !== previous?.text) return;
+    try {
+      const refreshed = await refreshScreen(true, active);
+      if ((key === 'Esc' || key === 'Enter') && refreshed?.text === previous?.text && active()) {
+        return '按键已发送，等待画面更新';
+      }
+    } catch {
+      if (active()) return '按键已发送，暂时读不到新画面';
+    }
+  }
   const herdrState = snapshot.value?.herdr ?? null;
   const showBanner = live === 'paused' || live === 'offline' || (herdrState !== null && herdrState !== 'ok');
 
@@ -251,7 +281,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
             command={commandNotice ? 'Codex 当前界面' : command.name}
             notice={commandNotice}
             wrap={Boolean(modelMenu)}
-            onKey={sendKey}
+            onKey={sendMenuKey}
             onClose={() => setCommand(null)}
           />
         ) : dialog ? (

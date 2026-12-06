@@ -11,7 +11,7 @@ type TerminalProps = {
   command?: string;
   notice?: string;
   wrap?: boolean;
-  onKey(k: ClientKey): Promise<void>;
+  onKey(k: ClientKey): Promise<void | string>;
 } & ({ onText(t: string): Promise<void>; onClose?: never } | { onClose(): void; onText?: never });
 
 export function TerminalView(props: TerminalProps) {
@@ -20,11 +20,15 @@ export function TerminalView(props: TerminalProps) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const sendingKey = useRef(false);
+  const [keyPending, setKeyPending] = useState(false);
+  const [feedback, setFeedback] = useState('');
 
   useLayoutEffect(() => {
     const el = screenRef.current;
     const box = boxRef.current;
     if (!el || !box || !props.snapshot) return;
+    setFeedback('');
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
     renderAnsi(props.snapshot.text, el);
     if (atBottom || box.scrollTop === 0) box.scrollTop = box.scrollHeight;
@@ -46,11 +50,18 @@ export function TerminalView(props: TerminalProps) {
   }
 
   async function sendKey(key: ClientKey) {
+    if (sendingKey.current) return;
+    sendingKey.current = true;
+    setKeyPending(true);
     setError('');
+    setFeedback('');
     try {
-      await props.onKey(key);
+      setFeedback(await props.onKey(key) ?? '');
     } catch (err) {
       setError(agentTargetError(err) ?? '按键发送失败，请重试');
+    } finally {
+      sendingKey.current = false;
+      setKeyPending(false);
     }
   }
 
@@ -64,8 +75,10 @@ export function TerminalView(props: TerminalProps) {
   );
   const controls = (
     <>
-      <KeyBar menu={Boolean(props.command)} escapeOnly={Boolean(props.notice)} onKey={(key) => void sendKey(key)} />
+      <KeyBar menu={Boolean(props.command)} escapeOnly={Boolean(props.notice)}
+        disabled={keyPending || Boolean(props.onClose && !props.snapshot)} onKey={(key) => void sendKey(key)} />
       {error && <div class="comp-error" role="alert">{error}</div>}
+      {props.onClose && (keyPending || feedback) && <div class="term-hint" role="status">{keyPending ? '正在更新画面…' : feedback}</div>}
     </>
   );
 

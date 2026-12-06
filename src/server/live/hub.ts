@@ -1,7 +1,8 @@
 // 实时推送：有手机连着时才轮询 herdr；只推变化。
+import { createHash } from 'node:crypto';
 import type { FastifyPluginAsync } from 'fastify';
 import type WebSocket from 'ws';
-import type { AgentsSnapshot, ServerMsg } from '../../shared/types.js';
+import type { AgentsSnapshot, ScreenSnapshot, ServerMsg } from '../../shared/types.js';
 import type { Config } from '../config.js';
 import type { AgentService } from '../agents/service.js';
 import type { TranscriptRef } from '../agents/locate.js';
@@ -51,7 +52,7 @@ interface WatchReads {
   file: Map<string, ReturnType<typeof transcriptState>>;
   delta: Map<string, ReturnType<typeof readSince>>;
   activity: Map<string, ReturnType<typeof readActivity>>;
-  screen: Map<string, ReturnType<typeof readScreen>>;
+  screen: Map<string, Promise<{ snapshot: ScreenSnapshot; key: string }>>;
 }
 
 interface Watch {
@@ -324,12 +325,16 @@ export class LiveHub {
     }
     if (status && (w.terminal || status === 'blocked')) {
       const raw = { pane_id: w.paneId, agent_status: status } as RawAgent;
-      const snap = await sharedRead(reads.screen, `${w.paneId}|${status}|${w.viewport}`,
-        () => readScreen(this.d.herdr, raw, w.viewport)).catch(() => null);
-      const key = snap ? `${snap.revision}|${status}|${snap.dialog ? JSON.stringify(snap.dialog) : ''}` : null;
-      if (snap && c.watch === w && key !== w.screenKey) {
-        w.screenKey = key;
-        this.send(c, { type: 'screen', snapshot: snap });
+      const frame = await sharedRead(reads.screen, `${w.paneId}|${status}|${w.viewport}`, async () => {
+        const snapshot = await readScreen(this.d.herdr, raw, w.viewport);
+        // Herdr can redraw a menu without changing the pane revision.
+        const digest = createHash('sha256').update(snapshot.text).digest('base64url');
+        const key = `${snapshot.revision}|${status}|${digest}|${JSON.stringify(snapshot.dialog)}`;
+        return { snapshot, key };
+      }).catch(() => null);
+      if (frame && c.watch === w && frame.key !== w.screenKey) {
+        w.screenKey = frame.key;
+        this.send(c, { type: 'screen', snapshot: frame.snapshot });
       }
     }
   }

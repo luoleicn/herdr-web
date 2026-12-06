@@ -83,15 +83,25 @@ describe('AgentDetail', () => {
     expect((await findByRole('alert')).textContent).toBe('会话已切换，请返回列表重新打开');
   });
 
-  it('keeps chat mounted while showing the slash command menu and forwarding selection keys', async () => {
+  it.each(['Esc', 'Enter'] as const)('keeps chat mounted and closes the picker when %s returns to the Codex input', async (finish) => {
     const paneId = 'w1:p1';
     const menu = { paneId, text: '之前的终端输出\n\u001b[1mSelect Model\u001b[0m\n› Model A\n  Model B\nenter select · esc back',
       revision: 1, dialog: null, viewport: true as const };
-    const fetch = vi.fn(async (url: string, _init?: RequestInit) => {
+    const models = menu.text.replace('› Model A\n  Model B', '  Model A\n› Model B');
+    const reasoning = '\u001b[1mSelect Reasoning Level for Model B\u001b[0m\n› 1. Medium\nenter default · s session · esc back';
+    const composer = '────────\n\u001b[1m›\u001b[0m \u001b[2mAsk Codex to do anything\u001b[0m\n────────\nfixture medium';
+    let frame = menu.text;
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/keys')) {
+        const [key] = JSON.parse(String(init?.body)).keys;
+        if (key === 'Down') frame = models;
+        if (key === 'Enter') frame = frame === reasoning ? composer : reasoning;
+        if (key === 'Esc') frame = frame === reasoning ? models : composer;
+      }
       const body = url.endsWith('/chat')
         ? { mode: 'chat', items: [{ kind: 'assistant', id: 'reply', ts: null, markdown: '合成对话' }],
           before: null, end: 42, transcriptId: 'transcript', agentId: 'agent' }
-        : url.endsWith('/screen?view=visible') ? menu : { ok: true };
+        : url.endsWith('/screen?view=visible') ? { ...menu, text: frame } : { ok: true };
       return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
     });
     vi.stubGlobal('fetch', fetch);
@@ -113,17 +123,29 @@ describe('AgentDetail', () => {
     expect(new Headers(sent('/prompt')[0]?.headers).get('x-herdr-agent')).toBe('agent');
     expect(live.watch.mock.calls.at(-1)).toEqual([paneId, true, expect.any(Function), true]);
 
-    fireEvent.click(panel.getByRole('button', { name: '↓' }));
-    handleServerMsg({ type: 'screen', snapshot: { ...menu, revision: 2, text: menu.text.replace('› Model A\n  Model B', '  Model A\n› Model B') } });
+    const press = async (label: string) => {
+      const button = await waitFor(() => {
+        const key = panel.getByRole<HTMLButtonElement>('button', { name: label });
+        expect(key.disabled).toBe(false);
+        return key;
+      });
+      fireEvent.click(button);
+    };
+    await press('↓');
     await panel.findByText(/› Model B/);
-    fireEvent.click(panel.getByRole('button', { name: '回车' }));
-    expect(sent('/keys').map((init) => JSON.parse(String(init?.body)))).toEqual([{ keys: ['Down'] }, { keys: ['Enter'] }]);
-    handleServerMsg({ type: 'screen', snapshot: { ...menu, revision: 3,
-      text: '\u001b[1mSelect Reasoning Level for Model B\u001b[0m\n› 1. Medium\nenter default · s session · esc back' } });
+    await press('回车');
     await panel.findByText('Select Reasoning Level for Model B');
-    expect(panel.getByRole('button', { name: '回车' })).toBeTruthy();
-    fireEvent.click(panel.getByRole('button', { name: '收起指令结果' }));
-    expect(page.queryByRole('region', { name: '指令结果' })).toBeNull();
+    if (finish === 'Esc') {
+      await press('Esc');
+      await panel.findByText('Select Model');
+      await press('Esc');
+    } else {
+      await press('回车');
+    }
+    await waitFor(() => expect(page.queryByRole('region', { name: '指令结果' })).toBeNull());
+    expect(sent('/keys').map((init) => JSON.parse(String(init?.body)).keys)).toEqual(
+      finish === 'Esc' ? [['Down'], ['Enter'], ['Esc'], ['Esc']] : [['Down'], ['Enter'], ['Enter']],
+    );
     expect(page.getByText('合成对话')).toBe(reply);
     await waitFor(() => expect(live.watch.mock.calls.at(-1)).toEqual([paneId, false, expect.any(Function), false]));
 
