@@ -245,7 +245,7 @@ export function resetCodexStateWarning(): void {
 }
 
 /** Codex 的线程状态库（state_<版本>.sqlite）；Codex 升级迁移后可能同时留着旧版本，取版本号最大的。 */
-async function codexStateDb(root: string): Promise<string | null> {
+export async function codexStateDb(root: string): Promise<string | null> {
   const home = dirname(root);
   const names = await readdir(home).catch(() => [] as string[]);
   let best: { file: string; version: number } | null = null;
