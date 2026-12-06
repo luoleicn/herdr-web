@@ -67,6 +67,49 @@ describe('ConfirmSheet', () => {
     expect(container.querySelectorAll('.btns .btn')).toHaveLength(3);
   });
 
+  const question: Dialog = {
+    title: 'Which database should the app use?',
+    detail: '',
+    options: [
+      { key: '1', label: 'Postgres', labelZh: null, role: 'other' },
+      { key: '2', label: 'Type something.', labelZh: '自己输入回答', role: 'input' },
+    ],
+  };
+
+  it('the typed-answer option opens the text box instead of choosing', async () => {
+    const chosen: string[] = [];
+    const { container, getByText } = render(
+      <ConfirmSheet dialog={question} agentKind="claude" onChoose={async (k) => void chosen.push(k)} onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+    );
+    fireEvent.click(getByText('自己输入回答'));
+    const input = container.querySelector('textarea')!;
+    expect(document.activeElement).toBe(input);
+    expect(input.getAttribute('placeholder')).toBe('输入你的回答…');
+    expect(chosen).toEqual([]);
+  });
+
+  it('a choice that did not take keeps the options and offers the terminal', async () => {
+    const { ApiError } = await import('../../src/web/api.js');
+    let opened = 0;
+    const { container, getByText, findByText } = render(
+      <ConfirmSheet dialog={question} agentKind="claude" onChoose={async () => { throw new ApiError(409, 'dialog_choice_incomplete'); }} onRejectWithMessage={noop} onOpenTerminal={() => opened++} />,
+    );
+    fireEvent.click(getByText('Postgres'));
+    await findByText('没有选上：这道题可能要多选或输入文字，请到终端里继续');
+    expect(container.querySelectorAll('.btns .btn')).toHaveLength(2);
+    fireEvent.click(getByText('去终端视图处理'));
+    expect(opened).toBe(1);
+  });
+
+  it('shows the options again when a sent choice is not confirmed in time', async () => {
+    const { container, getByText, findByText } = render(
+      <ConfirmSheet dialog={claudeDialog} agentKind="claude" sentTimeoutMs={50} onChoose={noop} onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+    );
+    fireEvent.click(getByText('允许'));
+    await findByText('已发送，等待 agent 继续…');
+    await waitFor(() => expect(container.querySelectorAll('.btns .btn')).toHaveLength(3));
+  });
+
   it('sheet codex placeholder and reject message', async () => {
     const sent: string[] = [];
     const { container } = render(

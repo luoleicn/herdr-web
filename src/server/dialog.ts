@@ -29,6 +29,7 @@ function classify(label: string): Pick<DialogOption, 'role' | 'labelZh'> {
   }
   if (/^Yes\b/i.test(label)) return { role: 'allow', labelZh: '允许' };
   if (/^No\b/i.test(label)) return { role: 'deny', labelZh: '拒绝' };
+  if (/^Type something\.?$/i.test(label)) return { role: 'input', labelZh: '自己输入回答' };
   return { role: 'other', labelZh: null };
 }
 

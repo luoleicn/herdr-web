@@ -72,6 +72,15 @@ describe('parseDialog', () => {
     expect(mentioned.dialog).toEqual(parseDialog(screen('claude-bash.txt')));
   });
 
+  it('marks the typed-answer option of a Claude question', () => {
+    const d = parseDialog(' Which database should the app use?\n ❯ 1. Postgres\n   2. SQLite\n   3. Type something.\n')!;
+    expect(d.options.map((o) => [o.key, o.role, o.labelZh])).toEqual([
+      ['1', 'other', null],
+      ['2', 'other', null],
+      ['3', 'input', '自己输入回答'],
+    ]);
+  });
+
   it('options without a question fall back to the default title', () => {
     const d = parseDialog('  1. Yes\n  2. No\n')!;
     expect(d.title).toBe('需要你确认');
