@@ -99,6 +99,21 @@ describe('AgentDetail', () => {
     await page.findByText('first fixture message');
   });
 
+  it('stays in the chat view with the input box while a new Codex has no conversation yet', async () => {
+    const paneId = 'w1:p1';
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const body = url.endsWith('/chat')
+        ? { mode: 'terminal', reason: '还没有对话，发出第一条消息后显示', agentId: 'pane-agent' }
+        : { paneId, text: 'terminal output', revision: 1, dialog: null };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    }));
+    const page = render(<AgentDetail paneId={paneId} live={liveStub()} agent={summary({ paneId, chatMode: 'terminal' })} />);
+    await page.findByText('还没有对话，发出第一条消息后显示');
+    expect(page.getByRole('button', { name: '对话' }).getAttribute('aria-pressed')).toBe('true');
+    expect(page.getByRole('textbox')).toBeTruthy();
+    expect(page.queryByText('terminal output')).toBeNull();
+  });
+
   it('shows pause state and resumes on tap', async () => {
     stubFetch();
     const live = liveStub();
