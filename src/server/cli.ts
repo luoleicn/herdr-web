@@ -8,6 +8,7 @@ import { defaultConfigPath, loadConfig, type Config } from './config.js';
 import { renderNginxLocations, renderServerSetup, renderUnits, readOfflineHtml } from './deploy/render.js';
 import { HerdrClient } from './herdr/client.js';
 import { checkCodexTitles } from './herdr/codex-title.js';
+import { captureDialog } from './dialog-capture.js';
 import { AuditLog } from './audit.js';
 import { DeviceStore } from './auth/devices.js';
 import { EnrollCodes } from './auth/enroll.js';
@@ -40,6 +41,8 @@ const USAGE = `用法: herdr-web <命令>
   install-services            安装并启动 systemd 用户服务（网关 + 隧道）
   status                      检查 herdr / 网关 / 隧道 / 公网访问
   codex-title-status  检查 Codex 窗格的标题里是否带线程 ID
+  capture-dialog <窗格> [--out <目录>]
+                              把窗格当前的确认框存下来做契约测试（默认存到 private/dialog-captures）
   enroll                      生成手机绑定码（10 分钟有效）
   devices                     列出已绑定的设备
   revoke <名称或id>           吊销设备并让它的所有会话失效
@@ -216,6 +219,16 @@ async function cmdCodexTitleStatus(args: string[], io: CliIO): Promise<number> {
   }
 }
 
+async function cmdCaptureDialog(args: string[], io: CliIO): Promise<number> {
+  const [paneId, flag, out, ...rest] = args;
+  if (!paneId || paneId.startsWith('-') || (flag !== undefined && (flag !== '--out' || !out)) || rest.length) {
+    io.stderr(USAGE);
+    return 2;
+  }
+  const herdr = new HerdrClient({ socketPath: loadConfig().herdr.socket, timeoutMs: 3000 });
+  return captureDialog(herdr, paneId, resolve(out ?? join(root, 'private', 'dialog-captures')), (line) => io.stdout(line));
+}
+
 function cmdEnroll(io: CliIO): number {
   const c = loadConfig();
   const code = new EnrollCodes(join(c.paths.dataDir, 'enroll.json')).issue(Date.now());
@@ -281,6 +294,8 @@ export async function runCli(argv: string[], io: CliIO, deps: Partial<CliDeps> =
         return await cmdStatus(io, deps);
       case 'codex-title-status':
         return await cmdCodexTitleStatus(args, io);
+      case 'capture-dialog':
+        return await cmdCaptureDialog(args, io);
       case 'serve':
         return await cmdServe(io);
       case 'enroll':

@@ -32,6 +32,13 @@ afterEach(() => {
 });
 
 describe('cli', () => {
+  it.each([[['capture-dialog']], [['capture-dialog', 'w1:p1', '--out']], [['capture-dialog', 'w1:p1', 'extra']]])(
+    'capture-dialog needs one pane and an optional --out directory (%j)', async (argv) => {
+      const io = memIO();
+      expect(await runCli(argv, io)).toBe(2);
+      expect(io.err).toContain('capture-dialog');
+    });
+
   it('unknown command exits 2', async () => {
     const io = memIO();
     expect(await runCli(['frobnicate'], io)).toBe(2);

@@ -261,6 +261,8 @@ Keep deployment details in a local, untracked configuration file. The default pa
 
 Run `npm test` and `npm run typecheck`. Run `bash scripts/install-hooks.sh` once to enable the Git hooks. The staged-content and commit-message checks also read the local patterns in `private/leak-patterns.txt`. Before a push, the hooks check outgoing Git objects against built-in rules. A match reports only the source type.
 
+The approval cards come from parsing the terminal screen. After Claude Code or Codex updates, run `node dist/server/cli.js capture-dialog <PANE>` while a prompt is open. The command saves the screen and its parse to `private/dialog-captures/`. Those files contain real conversation text and stay out of the repository. Then run `npx vitest run test/server/dialog-captures.test.ts` to check them. See `docs/superpowers/specs/2026-12-07-herdr-web-dialog-contract.md` for the workflow and design.
+
 ## License and trademarks
 
 [MIT](LICENSE). herdr-web is not affiliated with or endorsed by the herdr project.
