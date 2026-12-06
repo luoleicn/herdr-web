@@ -6,6 +6,7 @@ import { AgentCard } from '../components/AgentCard';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { FilterChips } from '../components/FilterChips';
 import { ThemePicker } from '../components/ThemePicker';
+import { NEW_WORKSPACE_HASH, navigate, newAgentHash } from '../router';
 import { usePullToRefresh } from '../use-pull-to-refresh';
 
 const reloadPage = () => window.location.reload();
@@ -45,6 +46,11 @@ export function AgentList(props: {
           />
         </div>
         <div class="lh-actions">
+          <button class="lh-action plus" aria-label="新建工作区" onClick={() => navigate(NEW_WORKSPACE_HASH)}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
           <ThemePicker />
           <button class="lh-action" aria-label="账户" onClick={() => setMenu(!menu)}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -81,7 +87,10 @@ export function AgentList(props: {
         <section key={g.workspaceId}>
           <div class="ws">
             <span>{g.label}</span>
-            <span>{g.agents.length}</span>
+            <span class="ws-count">
+              {g.agents.length}
+              <button class="ws-add" aria-label={`在 ${g.label} 新建 agent`} onClick={() => navigate(newAgentHash(g.workspaceId))}>＋</button>
+            </span>
           </div>
           {g.agents.length === 0 ? (
             <div class="ws-empty">没有 agent</div>

@@ -6,6 +6,8 @@ import { Enroll } from './pages/Enroll';
 import { AgentList } from './pages/AgentList';
 import { AgentDetail } from './pages/AgentDetail';
 import { ensureLive, liveState, snapshot, stopLive } from './state';
+import { NewAgent } from './pages/NewAgent';
+import { NewWorkspace } from './pages/NewWorkspace';
 
 type MeState = { status: 'loading' } | { status: 'offline' } | { status: 'ready'; me: Me };
 const LOGOUT_PENDING = 'herdr-web:logout-pending';
@@ -128,6 +130,10 @@ export function App() {
   if (route.name === 'agent') {
     const agent = snapshot.value?.groups.flatMap((g) => g.agents).find((a) => a.paneId === route.paneId) ?? null;
     return <AgentDetail key={route.paneId} paneId={route.paneId} agent={agent} live={live} />;
+  }
+  if (route.name === 'new-workspace') return <NewWorkspace />;
+  if (route.name === 'new-agent') {
+    return <NewAgent key={`${route.workspaceId}:${route.rootPaneId ?? ''}`} workspaceId={route.workspaceId} rootPaneId={route.rootPaneId} />;
   }
   return (
     <AgentList
