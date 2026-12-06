@@ -91,4 +91,11 @@ describe('config', () => {
     expect(c.rpId).toBe('example.com');
     expect(c.server.tlsListen).toBe('8443');
   });
+
+  it('reads launch.agents and rejects unknown kinds', () => {
+    expect(testConfig().launch.agents).toBeNull();
+    expect(testConfig((t) => `${t}\n[launch]\nagents = ["codex", "agy"]\n`).launch.agents).toEqual(['codex', 'agy']);
+    expect(() => testConfig((t) => `${t}\n[launch]\nagents = ["gemini"]\n`)).toThrow('launch.agents');
+    expect(() => testConfig((t) => `${t}\n[launch]\nagents = "claude"\n`)).toThrow('launch.agents');
+  });
 });

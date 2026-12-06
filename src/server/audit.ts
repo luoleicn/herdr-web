@@ -5,7 +5,10 @@ export interface AuditEntry {
   deviceId: string | null;
   action: string;
   paneId?: string;
-  outcome?: 'done' | 'skipped' | 'partial' | 'unknown';
+  workspaceId?: string;
+  kind?: string;
+  resume?: boolean;
+  outcome?: 'done' | 'skipped' | 'partial' | 'unknown' | 'failed';
 }
 
 /** 审计日志：JSONL，每行带 ts；目录 0700、文件 0600。 */
@@ -18,7 +21,8 @@ export class AuditLog {
     try {
       mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
       const line = JSON.stringify({
-        ts: new Date().toISOString(), deviceId: e.deviceId, action: e.action, paneId: e.paneId, outcome: e.outcome,
+        ts: new Date().toISOString(), deviceId: e.deviceId, action: e.action, paneId: e.paneId,
+        workspaceId: e.workspaceId, kind: e.kind, resume: e.resume, outcome: e.outcome,
       }) + '\n';
       if ((statSync(this.file, { throwIfNoEntry: false })?.size ?? 0) + Buffer.byteLength(line) > this.maxBytes) {
         renameSync(this.file, `${this.file}.1`);

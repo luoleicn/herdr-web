@@ -2,6 +2,10 @@
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
 
+/** 手机上能新建的 agent。 */
+export type LaunchKind = 'claude' | 'codex' | 'agy';
+export const LAUNCH_KINDS: readonly LaunchKind[] = ['claude', 'codex', 'agy'];
+
 export interface AgentSummary {
   paneId: string;
   workspaceId: string;

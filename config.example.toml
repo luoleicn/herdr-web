@@ -32,3 +32,8 @@ claude_projects = "~/.claude/projects"
 codex_sessions = "~/.codex/sessions"
 agy_brain = "~/.gemini/antigravity-cli/brain"
 
+
+# 手机上新建 agent：默认用登录 shell 检测本机装了哪些（claude、codex、agy）。
+# 检测不可靠时可以写死列表，写了就不再检测。
+# [launch]
+# agents = ["claude", "codex", "agy"]
