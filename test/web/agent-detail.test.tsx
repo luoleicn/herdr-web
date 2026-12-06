@@ -5,6 +5,7 @@ import { AgentDetail } from '../../src/web/pages/AgentDetail.js';
 import { activity, handleServerMsg, liveState, screen } from '../../src/web/state.js';
 import type { LiveHandle } from '../../src/web/live.js';
 import { summary } from './fixtures.js';
+import { setHandoff } from '../../src/web/launch-handoff.js';
 
 afterEach(() => {
   cleanup();
@@ -492,4 +493,15 @@ describe('AgentDetail', () => {
     expect(page.getByText('已发送，等待 agent 继续…')).toBeTruthy();
     expect(page.queryByRole('button', { name: '允许' })).toBeNull();
   });
+
+  it('shows the launch notice and fills the composer from the handoff', async () => {
+    stubFetch();
+    setHandoff('w1:p1', { notice: '已在电脑上「p」工作区新开标签页', draft: '合成草稿' });
+    const page = render(<AgentDetail paneId="w1:p1" live={liveStub()} agent={summary({ paneId: 'w1:p1' })} />);
+    expect(await page.findByText('已在电脑上「p」工作区新开标签页')).toBeTruthy();
+    expect(((await page.findByRole('textbox')) as HTMLTextAreaElement).value).toBe('合成草稿');
+    fireEvent.click(page.getByLabelText('关闭提示'));
+    expect(page.queryByText('已在电脑上「p」工作区新开标签页')).toBeNull();
+  });
 });
+

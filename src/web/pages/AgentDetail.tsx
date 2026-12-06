@@ -13,12 +13,16 @@ import { Composer } from '../components/Composer';
 import { ConfirmSheet } from '../components/ConfirmSheet';
 import { TerminalView } from '../components/TerminalView';
 import { WorkingBubble } from '../components/WorkingBubble';
+import { takeHandoff } from '../launch-handoff';
 
 function matchingScreen(snap: ScreenSnapshot | null, paneId: string, viewport: boolean) {
   return snap?.paneId === paneId && (snap.viewport === true) === viewport ? snap : null;
 }
 
 export function AgentDetail(props: { paneId: string; agent: AgentSummary | null; live: LiveHandle }) {
+  // 刚从「新建 agent」过来：顶部提示一次，没发出去的第一条消息放进输入框
+  const [handoff] = useState(() => takeHandoff(props.paneId));
+  const [notice, setNotice] = useState(handoff?.notice ?? null);
   const { paneId, agent } = props;
   const store = useMemo(() => new ChatStore(), [paneId]);
   const [view, setView] = useState<'chat' | 'terminal'>('chat');
@@ -290,6 +294,12 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         </div>
         {agent && <span class={`pill ${agent.status}`}>{statusLabel(agent.status)}</span>}
       </div>
+      {notice && (
+        <div class="launch-notice" role="status">
+          <span>{notice}</span>
+          <button type="button" aria-label="关闭提示" onClick={() => setNotice(null)}>×</button>
+        </div>
+      )}
       {showBanner && (
         <div class="detail-banner">
           <ConnectionBanner live={live} herdr={herdrState} displayName="" onResume={() => props.live.resume()} />
@@ -405,6 +415,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
             onSend={sendInput}
             onInterrupt={async () => sendKey('Esc')}
             onReconfirm={reconfirm}
+            initialText={handoff?.draft ?? undefined}
           />
         ))}
     </div>
