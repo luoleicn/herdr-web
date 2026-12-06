@@ -218,6 +218,29 @@ describe('agent api', () => {
     }
   });
 
+  it('audits an unconfirmed follow-up after Esc as unknown', async () => {
+    let finish!: () => void;
+    const response = new Promise<{ type: string }>((resolve) => { finish = () => resolve({ type: 'agent_prompt' }); });
+    const { app, cookie, config } = await setup([agent({ pane_id: 'w1:p1' })], { 'agent.prompt': () => response }, 500);
+    try {
+      const r = await app.inject({ method: 'POST', url: `${P}/reject`, payload: { text: '换个做法' }, headers: await writeHeaders(app, cookie) });
+      expect(r.json()).toEqual({ error: 'agent_reject_followup_unknown' });
+      expect(audit(config.paths.stateDir).at(-1)).toMatchObject({ action: 'reject', paneId: 'w1:p1', outcome: 'unknown' });
+    } finally {
+      finish();
+    }
+  });
+
+  it.each(['keys', 'reject'])('checks that the pane belongs to an agent before reading its dialog (%s)', async (route) => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const r = await app.inject({
+      method: 'POST', url: `/herdr/api/agents/w1%3Ap9/${route}`, headers: W(cookie),
+      payload: route === 'keys' ? { keys: ['1'], dialog: { title: 'x', detail: 'y' } } : { text: 'x', dialog: { title: 'x', detail: 'y' } },
+    });
+    expect(r.json()).toEqual({ error: 'not_agent_pane' });
+    expect(sent('pane.read')).toHaveLength(0);
+  });
+
   it('rejects non-agent pane', async () => {
     const { app, cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
     const r = await app.inject({ method: 'POST', url: '/herdr/api/agents/w1%3Ap9/text', payload: { text: 'ls' }, headers: W(cookie) });
