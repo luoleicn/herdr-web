@@ -95,6 +95,6 @@ describe('KeyBar', () => {
     const keys: string[] = [];
     const { container } = render(<KeyBar onKey={(k) => keys.push(k)} />);
     for (const b of container.querySelectorAll('button')) fireEvent.click(b);
-    expect(keys).toEqual(['Esc', 'Up', 'Down', 'Enter', '1', '2', '3', 'CtrlC']);
+    expect(keys).toEqual(['Esc', 'Up', 'Down', 'Backspace', 'Enter', 'CtrlC']);
   });
 });

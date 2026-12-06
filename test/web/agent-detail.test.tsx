@@ -318,7 +318,14 @@ describe('AgentDetail', () => {
     await waitFor(() => expect(posts(fetch)).toEqual([
       ['text', { text: '/' }], ['text', { text: '/tmp' }], ['keys', { keys: ['Enter'] }],
     ]));
-    expect(page.getByRole('button', { name: '1' })).toBeTruthy();
+    const backspace = page.getByRole<HTMLButtonElement>('button', { name: '退格' });
+    expect(backspace.textContent).toBe('⌫');
+    await waitFor(() => expect(backspace.disabled).toBe(false));
+    fireEvent.click(backspace);
+    await waitFor(() => expect(posts(fetch).at(-1)).toEqual(['keys', { keys: ['Backspace'] }]));
+    const request = fetch.mock.calls.findLast(([, init]) => init?.method === 'POST');
+    expect(new Headers(request?.[1]?.headers).get('x-herdr-agent')).toBe('agent');
+    expect(page.queryByRole('button', { name: /^[123]$/ })).toBeNull();
     expect(page.queryByText(/↑ ↓ 选择，回车确认/)).toBeNull();
   });
 
