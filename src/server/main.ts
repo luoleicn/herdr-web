@@ -16,6 +16,10 @@ import { AgentService } from './agents/service.js';
 import { SeenStore } from './agents/seen.js';
 import { HerdrClient } from './herdr/client.js';
 import { loadIdentityKey, setIdentityKey } from './identity.js';
+import { launchRoutes } from './http/launch-routes.js';
+import { AgentDetector } from './launch/agents.js';
+import { Launcher } from './launch/launcher.js';
+import { SessionCatalog } from './launch/sessions.js';
 
 const root = resolve(import.meta.dirname, '../..');
 
@@ -41,6 +45,11 @@ export function buildDeps(config: Config) {
     loginLimiter: new TokenBucket({ capacity: 60, refillPerMs: 60 / 60_000 }),
     audit: new AuditLog(join(config.paths.stateDir, 'audit.log')),
     verifier: simpleWebAuthnVerifier(),
+    launch: {
+      detector: new AgentDetector({ override: config.launch.agents }),
+      catalog: new SessionCatalog({ config }),
+      launcher: new Launcher({ herdr }),
+    },
   };
 }
 
@@ -48,8 +57,10 @@ export async function startServer(config: Config): Promise<FastifyInstance> {
   const deps = buildDeps(config);
   const app = await buildApp({
     config, staticDir: resolveStaticDir(), readiness: () => deps.agents.readiness(),
-    plugins: [authRoutes(deps), apiRoutes(deps), liveRoutes(deps)],
+    plugins: [authRoutes(deps), apiRoutes(deps), launchRoutes(deps), liveRoutes(deps)],
   });
   await app.listen({ host: config.gateway.host, port: config.gateway.port });
+  // 后台检测本机装了哪些 agent，第一次打开新建页时不用等登录 shell
+  deps.launch.detector.warm();
   return app;
 }

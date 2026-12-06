@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import type { CreatedWorkspace, LaunchKind, StartResult } from '../../shared/types.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
+import { OperationError } from '../http/operations.js';
 import {
   HerdrShapeError, normalizeAgents, normalizeCreated, normalizePanes, type RawPane, type WorkspaceListResult,
 } from '../herdr/types.js';
@@ -9,9 +10,10 @@ import {
 const AGENT_START_TIMEOUT_MS = 40_000;
 const REPLY_MS = 5_000;
 
-export class LaunchError extends Error {
-  constructor(readonly code: string, readonly status: number, readonly detail?: string) {
-    super(detail ? `${code}: ${detail}` : code);
+/** 新建失败。继承 OperationError，防重复记录会保存它，同一个操作重试时原样返回，不会再启动一次。 */
+export class LaunchError extends OperationError {
+  constructor(code: string, status: number, readonly detail?: string) {
+    super(code, status);
   }
 }
 
