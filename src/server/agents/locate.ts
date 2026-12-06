@@ -1,4 +1,4 @@
-import { TRANSCRIPT_REASONS as REASONS } from '../../shared/generated-copy.js';
+import type { TranscriptReason } from '../../shared/types.js';
 import { readFile, realpath } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import type { Config } from '../config.js';
@@ -9,9 +9,14 @@ import { codexTitleThreadId, findCodexThread, matchCodexScreen } from '../transc
 import { insideDirectory, resolveTranscriptFile } from '../transcripts/file.js';
 
 /** threadId：Codex 对话的线程 ID，只留在工作站。 */
-export type TranscriptRef = { format: 'claude' | 'codex' | 'agy'; path: string; root: string; threadId?: string } | { format: null; reason: string };
+export type TranscriptRef = { format: 'claude' | 'codex' | 'agy'; path: string; root: string; threadId?: string } | { format: null; reason: TranscriptReason };
 
-export { REASONS };
+/** 这些情况多半很快就会好（记录还没写出、状态库正忙）：缓存只留一小会儿，好了马上能看到对话。 */
+const PENDING_REASONS: ReadonlySet<TranscriptReason> = new Set(['noConversation', 'codexBusy', 'agyMissing']);
+
+export function isPendingReason(reason: TranscriptReason): boolean {
+  return PENDING_REASONS.has(reason);
+}
 
 const CLK_TCK = 100;
 
@@ -48,52 +53,52 @@ const AGY_LOG_PATH = join('.system_generated', 'logs', 'transcript.jsonl');
 export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Promise<TranscriptRef> {
   if (agent.agent === 'claude') {
     const s = agent.agent_session;
-    if (!s || typeof s.value !== 'string') return { format: null, reason: REASONS.claudeMissing };
+    if (!s || typeof s.value !== 'string') return { format: null, reason: 'claudeMissing' };
     const root = await realpath(ctx.config.paths.claudeProjects).catch(() => null);
-    if (!root) return { format: null, reason: REASONS.claudeMissing };
+    if (!root) return { format: null, reason: 'claudeMissing' };
     const path = s.kind === 'path' ? await resolveTranscriptFile(s.value, root) : await findClaudeTranscript(s.value, root);
     if (path) return { format: 'claude', path, root };
     // Claude 启动时就上报了会话，但要等第一条消息才写出对话记录
     const pending = s.kind === 'id' ? CLAUDE_SESSION_ID.test(s.value) : insideDirectory(root, s.value);
-    return { format: null, reason: pending ? REASONS.noConversation : REASONS.claudeMissing };
+    return { format: null, reason: pending ? 'noConversation' : 'claudeMissing' };
   }
 
   if (agent.agent === 'codex') {
     const root = await realpath(ctx.config.paths.codexSessions).catch(() => null);
-    if (!root) return { format: null, reason: REASONS.codexMissing };
+    if (!root) return { format: null, reason: 'codexMissing' };
     // 共享后台里跑的 Hook 会把会话报到别的窗格，Codex 只认窗格自己标题里的线程 ID
     const titleId = codexTitleThreadId(agent.terminal_title_stripped);
     if (titleId) {
       const r = await findCodexThread(titleId, agent.cwd, root);
       if (r.status === 'found') return { format: 'codex', path: r.path, root, threadId: r.id };
-      if (r.status === 'pending') return { format: null, reason: REASONS.noConversation };
-      return { format: null, reason: r.status === 'busy' ? REASONS.codexBusy : REASONS.codexUnconfirmed };
+      if (r.status === 'pending') return { format: null, reason: 'noConversation' };
+      return { format: null, reason: r.status === 'busy' ? 'codexBusy' : 'codexUnconfirmed' };
     }
     const screen = await codexScreen(ctx.herdr, agent.pane_id);
     if (screen !== null) {
       const m = await matchCodexScreen(screen, agent.cwd, root);
       if (m.status === 'found') return { format: 'codex', path: m.path, root, threadId: m.id };
-      if (m.status === 'busy') return { format: null, reason: REASONS.codexBusy };
+      if (m.status === 'busy') return { format: null, reason: 'codexBusy' };
     }
-    return { format: null, reason: REASONS.codexNoId };
+    return { format: null, reason: 'codexNoId' };
   }
 
   if (agent.agent === 'agy') {
     const session = agent.agent_session;
     if (session?.agent !== 'agy' || typeof session.value !== 'string' || !session.value) {
-      return { format: null, reason: REASONS.agyUnreported };
+      return { format: null, reason: 'agyUnreported' };
     }
-    if (session.kind !== 'id' && session.kind !== 'path') return { format: null, reason: REASONS.agyMissing };
+    if (session.kind !== 'id' && session.kind !== 'path') return { format: null, reason: 'agyMissing' };
     const brain = await realpath(ctx.config.paths.agyBrain).catch(() => null);
-    if (!brain) return { format: null, reason: REASONS.agyMissing };
+    if (!brain) return { format: null, reason: 'agyMissing' };
     const id = session.kind === 'id' ? session.value : relative(brain, session.value).split(sep)[0];
-    if (!id || !AGY_SESSION_ID.test(id)) return { format: null, reason: REASONS.agyMissing };
+    if (!id || !AGY_SESSION_ID.test(id)) return { format: null, reason: 'agyMissing' };
     const root = join(brain, id);
     const expected = join(root, AGY_LOG_PATH);
-    if (session.kind === 'path' && session.value !== expected) return { format: null, reason: REASONS.agyMissing };
+    if (session.kind === 'path' && session.value !== expected) return { format: null, reason: 'agyMissing' };
     const path = await resolveTranscriptFile(expected, root);
-    return path === expected ? { format: 'agy', path, root } : { format: null, reason: REASONS.agyMissing };
+    return path === expected ? { format: 'agy', path, root } : { format: null, reason: 'agyMissing' };
   }
 
-  return { format: null, reason: REASONS.unsupported };
+  return { format: null, reason: 'unsupported' };
 }

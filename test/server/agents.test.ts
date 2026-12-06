@@ -190,20 +190,20 @@ describe('AgentService', () => {
     expect(a!.chatMode).toBe('chat');
     expect(b!.chatMode).toBe('terminal');
     const r = await svc.resolve('w1:p2');
-    expect(r?.transcript).toEqual({ format: null, reason: '还没有对话，发出第一条消息后显示' });
+    expect(r?.transcript).toEqual({ format: null, reason: 'noConversation' });
     expect(await svc.resolve('w1:p9')).toBeNull();
   });
 
   it('a Claude that has not reported a session has no transcript', async () => {
     const { svc } = await setup({ agents: [agent({ pane_id: 'w1:p1' })] });
-    expect((await svc.resolve('w1:p1'))?.transcript).toEqual({ format: null, reason: '找不到这个 Claude 会话的对话记录' });
+    expect((await svc.resolve('w1:p1'))?.transcript).toEqual({ format: null, reason: 'claudeMissing' });
   });
 
   it('a reported Claude transcript path outside the projects directory is missing, not pending', async () => {
     const { svc } = await setup({
       agents: [agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind: 'path', value: '/elsewhere/sess-new.jsonl' } })],
     });
-    expect((await svc.resolve('w1:p1'))?.transcript).toEqual({ format: null, reason: '找不到这个 Claude 会话的对话记录' });
+    expect((await svc.resolve('w1:p1'))?.transcript).toEqual({ format: null, reason: 'claudeMissing' });
   });
 
   it('a new Claude switches to chat soon after its first message is written', async () => {

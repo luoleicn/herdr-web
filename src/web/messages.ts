@@ -1,5 +1,5 @@
 // UI copy. Agent output, user content, paths and commands are passed through unchanged.
-import { CHAT_EXCERPT_SUFFIX, DEFAULT_DIALOG_TITLE, TOOL_IMAGE_LABEL, TRANSCRIPT_REASONS, UNTITLED_SESSION, UNTITLED_SESSION_EN } from '../shared/generated-copy';
+import { CHAT_EXCERPT_SUFFIX, DEFAULT_DIALOG_TITLE, TOOL_IMAGE_LABEL, UNTITLED_SESSION, UNTITLED_SESSION_EN } from '../shared/generated-copy';
 
 export const messages = {
   settings: ['设置', 'Settings'],
@@ -209,13 +209,13 @@ export const messages = {
   toolImage: [TOOL_IMAGE_LABEL, 'Tool image'],
   toolResult: ['工具结果', 'Tool result'],
   excerpt: [CHAT_EXCERPT_SUFFIX, '… (Message truncated)'],
-  claudeMissing: [TRANSCRIPT_REASONS.claudeMissing, 'The Claude transcript for this session could not be found.'],
-  noConversation: [TRANSCRIPT_REASONS.noConversation, 'No conversation yet. It appears after the first message.'],
-  codexNoId: [TRANSCRIPT_REASONS.codexNoId, 'This Codex conversation could not be confirmed. Run /title once in its pane and add thread-id.'],
-  codexUnconfirmed: [TRANSCRIPT_REASONS.codexUnconfirmed, 'The Codex transcript could not be verified against recent sessions.'],
-  codexBusy: [TRANSCRIPT_REASONS.codexBusy, 'Codex data is busy. Waiting to verify the current session.'],
-  codexMissing: [TRANSCRIPT_REASONS.codexMissing, 'The Codex transcript could not be found.'],
-  agyUnreported: [TRANSCRIPT_REASONS.agyUnreported, 'Waiting for Herdr to report the Antigravity CLI session. Send a message in the terminal.'],
-  agyMissing: [TRANSCRIPT_REASONS.agyMissing, 'The Antigravity CLI transcript for this session could not be found.'],
-  unsupported: [TRANSCRIPT_REASONS.unsupported, 'This agent currently supports Terminal view only.'],
+  claudeMissing: ['找不到这个 Claude 会话的对话记录', 'The Claude transcript for this session could not be found.'],
+  noConversation: ['还没有对话，发出第一条消息后显示', 'No conversation yet. It appears after the first message.'],
+  codexNoId: ['无法确认这个 Codex 的对话：在它的窗格里运行一次 /title，加入 thread-id', 'This Codex conversation could not be confirmed. Run /title once in its pane and add thread-id.'],
+  codexUnconfirmed: ['无法从近期记录中唯一确定这个 Codex 的对话', 'The Codex transcript could not be verified against recent sessions.'],
+  codexBusy: ['Codex 状态库正忙，等待确认当前对话', 'Codex data is busy. Waiting to verify the current session.'],
+  codexMissing: ['找不到 Codex 对话记录', 'The Codex transcript could not be found.'],
+  agyUnreported: ['等待 Herdr 上报 Antigravity CLI 会话，请在终端发出一条消息', 'Waiting for Herdr to report the Antigravity CLI session. Send a message in the terminal.'],
+  agyMissing: ['找不到当前 Antigravity CLI 会话记录', 'The Antigravity CLI transcript for this session could not be found.'],
+  unsupported: ['这种 agent 暂时只支持终端视图', 'This agent currently supports Terminal view only.'],
 } as const;

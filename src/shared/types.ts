@@ -142,9 +142,16 @@ export interface Activity {
   tokens: string | null;
 }
 
+/** 显示不了对话的原因。只传代码，说明文字由手机按当前语言显示。 */
+export const TRANSCRIPT_REASONS = [
+  'claudeMissing', 'noConversation', 'codexNoId', 'codexUnconfirmed', 'codexBusy', 'codexMissing',
+  'agyUnreported', 'agyMissing', 'unsupported',
+] as const;
+export type TranscriptReason = (typeof TRANSCRIPT_REASONS)[number];
+
 export interface TerminalOnly {
   mode: 'terminal';
-  reason: string;
+  reason: TranscriptReason;
 }
 
 export type AgentPage = (ChatPage | TerminalOnly) & { agentId: string | null };
