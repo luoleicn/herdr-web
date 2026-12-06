@@ -28,6 +28,39 @@ export interface CreatedWorkspace {
   rootPaneId: string;
 }
 
+export interface LaunchOptions {
+  home: string;
+  agents: Array<{ kind: LaunchKind; label: string; resumable: boolean }>;
+  recentDirs: Array<DirInfo & { lastUsedAt: number }>;
+  workspaces: Array<{ workspaceId: string; label: string; mainDir: string | null }>;
+}
+
+export interface WorkspaceLaunchInfo {
+  workspaceId: string;
+  label: string;
+  defaultDir: DirInfo;
+  usedDirs: DirInfo[];
+}
+
+/** 「接着做」列表的一项。token 是网关给的不透明标识，不是真实会话 ID。 */
+export interface SessionItem {
+  token: string;
+  agent: 'claude' | 'codex';
+  title: string;
+  cwd: string;
+  cwdName: string;
+  lastActiveAt: number;
+  runningPaneId: string | null;
+  maybeRunningPaneId: string | null;
+}
+
+export interface SessionList {
+  here: SessionItem[];
+  other: SessionItem[];
+}
+
+export type StartResponse = StartResult | { state: 'running'; paneId: string };
+
 export interface DirListing extends DirInfo {
   parent: string | null;
   entries: Array<{ name: string; path: string; isGitRepo: boolean }>;
