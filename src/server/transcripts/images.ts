@@ -1,3 +1,4 @@
+import { TOOL_IMAGE_LABEL } from '../../shared/generated-copy.js';
 import { basename, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { marked } from 'marked';
@@ -85,7 +86,7 @@ function collect(format: Format, value: unknown): Candidate[] {
     const type = url?.[1]?.toLowerCase() ?? mime;
     if (type !== undefined && type !== 'image/png' && type !== 'image/jpeg' && type !== 'image/webp') return;
     if (!data || data.length > MAX_ENCODED_BYTES || !/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length % 4 === 1) return;
-    add(part, '工具图片', { kind: 'inline', data, mime: type });
+    add(part, TOOL_IMAGE_LABEL, { kind: 'inline', data, mime: type });
   }
 
   function markdown(part: number, value: unknown, toolOutput = false) {
@@ -175,11 +176,11 @@ export function imageReader(scope: ImageScope): ReadImages {
     if (!images) {
       images = collect(scope.format, record).map(({ source, label, part }, index) => {
         const locator = `${offset}.${index}.${sourceKey(source)}`;
-        return { id: `${locator}.${signature(scope, locator)}`, label, part };
+        return { id: `${locator}.${signature(scope, locator)}`, label, part, toolImage: source.kind === 'inline' ? true : undefined };
       });
       collected.set(record, images);
     }
-    return images.filter((image) => image.part === part).map(({ id, label }) => ({ id, label }));
+    return images.filter((image) => image.part === part).map(({ id, label, toolImage }) => ({ id, label, toolImage }));
   };
 }
 

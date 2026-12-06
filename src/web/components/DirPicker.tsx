@@ -1,3 +1,4 @@
+import { t, type MessageKey } from '../locale';
 import { useEffect, useState } from 'preact/hooks';
 import type { DirInfo, DirListing, DirWarning } from '../../shared/types';
 import { api, launchErrorText } from '../api';
@@ -9,15 +10,15 @@ export function displayPath(path: string, home: string): string {
   return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 
-const WARNING_TEXT: Record<Exclude<DirWarning, null>, string> = {
-  home: '这是家目录，范围很大，建议选具体项目',
-  root: '这是根目录，范围很大，建议选具体项目',
-  not_project: '这里不在 git 项目里，agent 默认能改动整个目录',
+const WARNING_TEXT: Record<Exclude<DirWarning, null>, MessageKey> = {
+  home: 'homeFolderWarning',
+  root: 'rootFolderWarning',
+  not_project: 'nonProjectWarning',
 };
 
 /** 选到范围很大的目录时的提醒，只提醒不拦。 */
 export function DirWarningBar(props: { warning: DirWarning }) {
-  return props.warning ? <div class="warn-bar">⚠ {WARNING_TEXT[props.warning]}</div> : null;
+  return props.warning ? <div class="warn-bar">⚠ {t(WARNING_TEXT[props.warning])}</div> : null;
 }
 
 export type Taken = Map<string, { workspaceId: string; label: string }>;
@@ -50,7 +51,7 @@ export function DirRows(props: {
               <span class="t">{d.name}{d.isGitRepo && <span class="git">git</span>}</span>
               <span class="p">{displayPath(d.path, props.home)}</span>
             </span>
-            {taken ? <span class="taken">已有工作区</span> : on ? <span class="check">✓</span> : null}
+            {taken ? <span class="taken">{t('existingWorkspace')}</span> : on ? <span class="check">✓</span> : null}
           </button>
         );
       })}
@@ -103,7 +104,7 @@ export function DirPicker(props: {
   return (
     <div class="picker" role="dialog" aria-label={props.title}>
       <div class="dh">
-        <button class="back" aria-label="返回" onClick={back}>
+        <button class="back" aria-label={t('back')} onClick={back}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 18l-6-6 6-6" /></svg>
         </button>
         <div class="mid"><div class="t">{props.title}</div></div>
@@ -113,17 +114,17 @@ export function DirPicker(props: {
         <>
           {used.length > 0 && (
             <>
-              <div class="sect">这个工作区用过的</div>
+              <div class="sect">{t('workspaceFolders')}</div>
               <DirRows dirs={used} home={props.home} value={props.value} taken={props.taken} onPick={props.onPick} onTaken={props.onTaken} />
             </>
           )}
           {props.recentDirs.length > 0 && (
             <>
-              <div class="sect">最近用过</div>
+              <div class="sect">{t('recent')}</div>
               <DirRows dirs={props.recentDirs} home={props.home} value={props.value} taken={props.taken} onPick={props.onPick} onTaken={props.onTaken} />
             </>
           )}
-          <button type="button" class="more-link" onClick={browse}>浏览其他目录 ›</button>
+          <button type="button" class="more-link" onClick={browse}>{t('browseFolders')}</button>
         </>
       ) : (
         <>
@@ -134,7 +135,7 @@ export function DirPicker(props: {
               {listing.parent && (
                 <button type="button" class="dir-row" onClick={() => void open(listing.parent!)}>
                   <Folder />
-                  <span class="mid"><span class="t">上一级</span></span>
+                  <span class="mid"><span class="t">{t('parentFolder')}</span></span>
                 </button>
               )}
               {listing.entries.map((e) => (
@@ -146,12 +147,12 @@ export function DirPicker(props: {
               ))}
             </div>
           )}
-          {listing?.truncated && <div class="note">只显示前 200 个</div>}
+          {listing?.truncated && <div class="note">{t('folderLimit')}</div>}
           {listing && (
             <div class="launch-foot">
               <DirWarningBar warning={listing.warning} />
               <button class="btn pri" onClick={() => props.onPick({ path: listing.path, name: listing.name, isGitRepo: listing.isGitRepo, warning: listing.warning })}>
-                选择 {displayPath(listing.path, props.home)}
+                {t('selectPath', { path: displayPath(listing.path, props.home) })}
               </button>
             </div>
           )}

@@ -1,7 +1,8 @@
+import { t } from '../locale';
 import { useEffect, useState } from 'preact/hooks';
 import type { SessionItem } from '../../shared/types';
 import { api, launchErrorText } from '../api';
-import { kindName, relativeTimeZh } from '../agents-view';
+import { kindName, relativeTime } from '../agents-view';
 import { AgentIcon } from './AgentIcon';
 import { displayPath } from './DirPicker';
 
@@ -38,32 +39,32 @@ export function ResumeSheet(props: {
   return (
     <>
       <div class="menu-backdrop" onClick={props.onClose} />
-      <div class="sheet resume-sheet" role="dialog" aria-label="恢复这个会话？">
+      <div class="sheet resume-sheet" role="dialog" aria-label={t('resumeQuestion')}>
         <div class="grab" />
         <div class="ask-h">
           <AgentIcon kind={item.agent} />
-          恢复这个会话？
+          {t('resumeQuestion')}
         </div>
         <div class="kv">
-          {kindName(item.agent)} · <b>{displayPath(item.cwd, props.home)}</b> · {relativeTimeZh(item.lastActiveAt, Date.now())}
+          {kindName(item.agent)} · <b>{displayPath(item.cwd, props.home)}</b> · {relativeTime(item.lastActiveAt, Date.now())}
         </div>
         {last !== '' && (
           <div class="quote">
-            <span class="k">最后一条：</span>
+            <span class="k">{t('lastMessage')}</span>
             {last ?? '…'}
           </div>
         )}
         {item.maybeRunningPaneId && (
           <div class="warn-bar">
-            ⚠ 这个目录里有一个无法确认会话的窗格，可能就是它
-            <button type="button" class="link" onClick={() => props.onOpenPane(item.maybeRunningPaneId!)}>打开那个窗格</button>
+            {t('possiblyRunning')}
+            <button type="button" class="link" onClick={() => props.onOpenPane(item.maybeRunningPaneId!)}>{t('openPane')}</button>
           </div>
         )}
-        <div class="where">▸ 在「{props.workspaceLabel}」工作区新开标签页，不抢电脑上的焦点</div>
+        <div class="where">{t('resumeHint', { workspace: props.workspaceLabel })}</div>
         {error && <div class="launch-error">{error}</div>}
         <div class="sheet-actions">
-          <button class="btn pri" disabled={busy} onClick={() => void confirm()}>{busy ? '正在启动…' : '恢复并打开'}</button>
-          <button class="btn sec" onClick={props.onClose}>取消</button>
+          <button class="btn pri" disabled={busy} onClick={() => void confirm()}>{busy ? t('starting') : t('resumeAndOpen')}</button>
+          <button class="btn sec" onClick={props.onClose}>{t('cancel')}</button>
         </div>
       </div>
     </>

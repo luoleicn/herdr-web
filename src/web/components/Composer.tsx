@@ -1,13 +1,14 @@
+import { t } from '../locale';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { agentTargetError, ApiError, isStaleAgentError } from '../api';
 import { slashCommand } from '../../shared/slash-command';
 
 function errorText(e: unknown): string {
-  if (e instanceof ApiError && e.code === 'agent_blocked') return 'agent 在等你确认，先处理上面的确认卡片';
-  if (e instanceof ApiError && e.code === 'not_agent_pane') return '这个 agent 已经不在了';
-  if (e instanceof ApiError && e.code === 'herdr_unavailable') return 'herdr 没有运行，未发送';
-  if (e instanceof ApiError && e.code === 'agent_not_ready') return 'agent 还没准备好，稍后再试';
-  return agentTargetError(e) ?? '发送失败，请重试';
+  if (e instanceof ApiError && e.code === 'agent_blocked') return t('agentBlocked');
+  if (e instanceof ApiError && e.code === 'not_agent_pane') return t('agentGone');
+  if (e instanceof ApiError && e.code === 'herdr_unavailable') return t('herdrNotSent');
+  if (e instanceof ApiError && e.code === 'agent_not_ready') return t('agentNotReady');
+  return agentTargetError(e) ?? t('sendFailed');
 }
 
 export function Composer(props: {
@@ -75,7 +76,7 @@ export function Composer(props: {
           <span>{error}</span>
           {stale && props.onReconfirm && (
             <button type="button" class="reconfirm-btn" onClick={() => { setError(''); setStale(false); props.onReconfirm!(); }}>
-              重新确认会话
+              {t('reconfirm')}
             </button>
           )}
         </div>
@@ -83,7 +84,7 @@ export function Composer(props: {
       <div key="comp-input" class="comp">
         {props.working && (
           <button class="stop" disabled={props.disabled} onClick={() => void interrupt()}>
-            ■ 中断
+            ■ {t('stop')}
           </button>
         )}
         <textarea
@@ -105,7 +106,7 @@ export function Composer(props: {
             }
           }}
         />
-        <button class="send" aria-label="发送" disabled={busy || props.disabled || !text.trim()} onClick={() => void send()}>
+        <button class="send" aria-label={t('send')} disabled={busy || props.disabled || !text.trim()} onClick={() => void send()}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
             <path d="M12 19V5M5 12l7-7 7 7" />
           </svg>

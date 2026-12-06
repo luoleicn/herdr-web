@@ -1,3 +1,4 @@
+import { t } from '../locale';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ClientKey, ScreenSnapshot } from '../../shared/types';
 import { agentTargetError, isStaleAgentError } from '../api';
@@ -37,16 +38,16 @@ export function TerminalView(props: TerminalProps) {
   }, [props.snapshot?.text]);
 
   async function send() {
-    const t = text;
-    if (!t || sending || props.disabled || !props.onText) return;
+    const input = text;
+    if (!input || sending || props.disabled || !props.onText) return;
     setSending(true);
     setError('');
     setStale(false);
     try {
-      await props.onText(t);
+      await props.onText(input);
       setText('');
     } catch (err) {
-      setError(agentTargetError(err) ?? '发送失败，请重试');
+      setError(agentTargetError(err) ?? t('sendFailed'));
       setStale(isStaleAgentError(err));
     } finally {
       setSending(false);
@@ -63,7 +64,7 @@ export function TerminalView(props: TerminalProps) {
     try {
       setFeedback(await props.onKey(key) ?? '');
     } catch (err) {
-      setError(agentTargetError(err) ?? '按键发送失败，请重试');
+      setError(agentTargetError(err) ?? t('keyFailed'));
       setStale(isStaleAgentError(err));
     } finally {
       sendingKey.current = false;
@@ -76,7 +77,7 @@ export function TerminalView(props: TerminalProps) {
       {props.note && <div class="div">{props.note}</div>}
       {props.snapshot
         ? <div class={`term${props.wrap ? ' command-wrap' : props.snapshot.viewport ? ' viewport' : ''}`} ref={screenRef} />
-        : !props.notice && <div class="div">加载中…</div>}
+        : !props.notice && <div class="div">{t('loading')}</div>}
     </div>
   );
   const controls = (
@@ -88,21 +89,21 @@ export function TerminalView(props: TerminalProps) {
           <span>{error}</span>
           {stale && props.onReconfirm && (
             <button type="button" class="reconfirm-btn" onClick={() => { setError(''); setStale(false); props.onReconfirm!(); }}>
-              重新确认会话
+              {t('reconfirm')}
             </button>
           )}
         </div>
       ) : null}
-      {props.onClose && (keyPending || feedback) && <div class="term-hint" role="status">{keyPending ? '正在更新画面…' : feedback}</div>}
+      {props.onClose && (keyPending || feedback) && <div class="term-hint" role="status">{keyPending ? t('updatingScreen') : feedback}</div>}
     </>
   );
 
   if (props.onClose) {
     return (
-      <section class="command-panel" aria-label="指令结果">
+      <section class="command-panel" aria-label={t('commandResult')}>
         <div class="command-head">
           <h2>{props.command}</h2>
-          <button type="button" aria-label="收起指令结果" onClick={props.onClose}>收起</button>
+          <button type="button" aria-label={t('closeCommand')} onClick={props.onClose}>{t('collapse')}</button>
         </div>
         {props.notice && <div class="comp-error command-notice" role="alert">{props.notice}</div>}
         {display}
@@ -115,12 +116,12 @@ export function TerminalView(props: TerminalProps) {
     <>
       {display}
       <div class="comp-wrap">
-        {props.command && <div class="term-hint">{props.command} · ↑ ↓ 选择，回车确认，Esc 取消</div>}
+        {props.command && <div class="term-hint">{props.command} · {t('commandKeys')}</div>}
         {controls}
         <div class="comp">
           <input
             class="field-in mono"
-            placeholder="输入文字（回车键在上面）"
+            placeholder={t('terminalInput')}
             autoCapitalize="off"
             autoCorrect="off"
             spellcheck={false}
@@ -133,7 +134,7 @@ export function TerminalView(props: TerminalProps) {
               }
             }}
           />
-          <button class="send" aria-label="发送文字" disabled={sending || props.disabled || !text} onClick={() => void send()}>
+          <button class="send" aria-label={t('sendText')} disabled={sending || props.disabled || !text} onClick={() => void send()}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
               <path d="M12 19V5M5 12l7-7 7 7" />
             </svg>

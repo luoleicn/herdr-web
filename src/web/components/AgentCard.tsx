@@ -1,5 +1,5 @@
 import type { AgentSummary } from '../../shared/types';
-import { relativeTimeZh, statusLabel } from '../agents-view';
+import { relativeTime, statusLabel } from '../agents-view';
 import { agentHash, navigate } from '../router';
 import { AgentIcon } from './AgentIcon';
 
@@ -12,7 +12,7 @@ export function AgentCard(props: { agent: AgentSummary; now: number }) {
       <div class="mid">
         <div class="tr">
           <div class="t">{a.title}</div>
-          <span class="time">{relativeTimeZh(a.lastActivityAt, props.now)}</span>
+          <span class="time">{relativeTime(a.lastActivityAt, props.now)}</span>
         </div>
         <div class="p">
           <span class={`st ${a.status}`}>{statusLabel(a.status)}</span>

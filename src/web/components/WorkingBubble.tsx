@@ -1,10 +1,11 @@
+import { t } from '../locale';
 import type { Activity } from '../../shared/types';
 
 export function formatElapsed(sec: number): string {
   const minutes = Math.floor(sec / 60);
-  if (minutes === 0) return `${sec}秒`;
-  if (minutes < 60) return `${minutes}分${sec % 60}秒`;
-  return `${Math.floor(minutes / 60)}时${minutes % 60}分`;
+  if (minutes === 0) return t('seconds', { seconds: sec });
+  if (minutes < 60) return t('minutesSeconds', { minutes, seconds: sec % 60 });
+  return t('hoursMinutes', { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
 }
 
 export function WorkingBubble({ activity }: { activity: Activity | null }) {
@@ -14,7 +15,7 @@ export function WorkingBubble({ activity }: { activity: Activity | null }) {
   return (
     <div class="working-bubble">
       <span class="working-dots" aria-hidden="true"><span /><span /><span /></span>
-      <span>{details.length ? ['正在输出', ...details].join(' · ') : '正在输出…'}</span>
+      <span>{details.length ? [t('working'), ...details].join(' · ') : t('workingPending')}</span>
     </div>
   );
 }

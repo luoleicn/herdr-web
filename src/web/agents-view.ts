@@ -1,3 +1,4 @@
+import { t, type MessageKey } from './locale';
 import type { AgentStatus, AgentSummary, WorkspaceGroup } from '../shared/types';
 
 export type Filter = 'all' | 'blocked' | 'working' | 'done';
@@ -24,25 +25,25 @@ export function counts(groups: WorkspaceGroup[]): Record<Filter, number> {
   };
 }
 
-export function relativeTimeZh(ts: number | null, now: number): string {
+export function relativeTime(ts: number | null, now: number): string {
   if (ts === null) return '';
   const s = Math.max(0, Math.floor((now - ts) / 1000));
-  if (s < 60) return '刚刚';
-  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`;
-  if (s < 86400) return `${Math.floor(s / 3600)} 小时前`;
-  return `${Math.floor(s / 86400)} 天前`;
+  if (s < 60) return t('justNow');
+  if (s < 3600) return t('minutesAgo', { count: Math.floor(s / 60) });
+  if (s < 86400) return t('hoursAgo', { count: Math.floor(s / 3600) });
+  return t(s < 172800 ? 'dayAgo' : 'daysAgo', { count: Math.floor(s / 86400) });
 }
 
-const LABELS: Record<AgentStatus, string> = {
-  idle: '空闲',
-  working: '进行中',
-  blocked: '等你确认',
-  done: '完成',
-  unknown: '未知',
+const LABELS: Record<AgentStatus, MessageKey> = {
+  idle: 'idle',
+  working: 'running',
+  blocked: 'needsInput',
+  done: 'done',
+  unknown: 'unknown',
 };
 
 export function statusLabel(s: AgentStatus): string {
-  return LABELS[s];
+  return t(LABELS[s]);
 }
 
 export function kindName(kind: string): string {

@@ -1,3 +1,4 @@
+import { t } from '../locale';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ChatImage } from '../../shared/types';
 
@@ -6,6 +7,7 @@ function ImagePreview({ image, paneId }: { image: ChatImage; paneId: string }) {
   const [originalFailed, setOriginalFailed] = useState(false);
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  const label = image.toolImage ? t('toolImage') : image.label;
   const url = `/herdr/api/agents/${encodeURIComponent(paneId)}/images/${encodeURIComponent(image.id)}`;
 
   useLayoutEffect(() => {
@@ -17,23 +19,23 @@ function ImagePreview({ image, paneId }: { image: ChatImage; paneId: string }) {
 
   return (
     <figure class="chat-image">
-      <button type="button" class="image-trigger" aria-label={`打开原图：${image.label}`} onClick={() => {
+      <button type="button" class="image-trigger" aria-label={t('openNamedImage', { name: label })} onClick={() => {
         setOriginalFailed(false);
         setOpen(true);
       }}>
-        {previewFailed ? <span class="image-unavailable">打开原图</span> : (
-          <img class="image-preview" src={`${url}?preview=1`} alt={image.label} loading="lazy" decoding="async" onError={() => setPreviewFailed(true)} />
+        {previewFailed ? <span class="image-unavailable">{t('openFullImage')}</span> : (
+          <img class="image-preview" src={`${url}?preview=1`} alt={label} loading="lazy" decoding="async" onError={() => setPreviewFailed(true)} />
         )}
       </button>
-      <figcaption>{image.label}</figcaption>
+      <figcaption>{label}</figcaption>
       {open && (
-        <dialog ref={dialog} class="image-dialog" aria-label={image.label} onClose={() => setOpen(false)}>
+        <dialog ref={dialog} class="image-dialog" aria-label={label} onClose={() => setOpen(false)}>
           <div class="image-dialog-head">
-            <span>{image.label}</span>
-            <button class="btn sec" type="button" onClick={() => { dialog.current?.close?.(); setOpen(false); }}>关闭</button>
+            <span>{label}</span>
+            <button class="btn sec" type="button" onClick={() => { dialog.current?.close?.(); setOpen(false); }}>{t('close')}</button>
           </div>
-          {originalFailed ? <div class="image-unavailable" role="status">图片暂不可用</div> : (
-            <img class="image-original" src={url} alt={image.label} onError={() => setOriginalFailed(true)} />
+          {originalFailed ? <div class="image-unavailable" role="status">{t('imageUnavailable')}</div> : (
+            <img class="image-original" src={url} alt={label} onError={() => setOriginalFailed(true)} />
           )}
         </dialog>
       )}

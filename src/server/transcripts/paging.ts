@@ -1,4 +1,5 @@
 // 对话记录按文件字节位置倒序扫描，只解析完整的 JSONL 行。
+import { CHAT_EXCERPT_SUFFIX } from '../../shared/generated-copy.js';
 import type { FileHandle } from 'node:fs/promises';
 import type { ChatItem, ChatPage } from '../../shared/types.js';
 import type { TranscriptRef } from '../agents/locate.js';
@@ -175,15 +176,15 @@ function fitsResponse(items: ChatItem[]): boolean {
 
 function excerpt(text: string): string {
   const head = text.slice(0, EXCERPT_CHARS).replace(/[\uD800-\uDBFF]$/, '');
-  return `${head}\n\n…（这条消息已截断）`;
+  return `${head}\n\n${CHAT_EXCERPT_SUFFIX}`;
 }
 
 function clipMessage(item: ChatItem): ChatItem {
   if (item.kind === 'user' && item.text.length > EXCERPT_CHARS && Buffer.byteLength(JSON.stringify(item)) > ITEM_BUDGET_BYTES) {
-    return { ...item, text: excerpt(item.text) };
+    return { ...item, text: excerpt(item.text), excerpt: true };
   }
   if (item.kind === 'assistant' && item.markdown.length > EXCERPT_CHARS && Buffer.byteLength(JSON.stringify(item)) > ITEM_BUDGET_BYTES) {
-    return { ...item, markdown: excerpt(item.markdown) };
+    return { ...item, markdown: excerpt(item.markdown), excerpt: true };
   }
   return item;
 }

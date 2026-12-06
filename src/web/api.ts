@@ -1,3 +1,4 @@
+import { t, type MessageKey } from './locale';
 import type {
   AgentsSnapshot,
   AgentPage,
@@ -49,14 +50,14 @@ export function isStaleAgentError(e: unknown): boolean {
 }
 
 export function agentTargetError(e: unknown): string | null {
-  if (e instanceof OfflineError || (e instanceof ApiError && e.code === 'agent_outcome_unknown')) return '操作结果未确认，请先查看终端';
-  if (e instanceof ApiError && e.code === 'agent_reject_partial') return '已拒绝，补充消息未发送';
-  if (e instanceof ApiError && e.code === 'agent_reject_followup_unknown') return '已拒绝，补充消息的发送结果未确认';
-  if (e instanceof ApiError && e.code === 'operation_busy') return '该 agent 上一个操作仍在处理';
-  if (e instanceof ApiError && e.code === 'operation_capacity') return '操作过于频繁，请稍候再试';
-  if (e instanceof ApiError && e.code === 'agent_changed') return '会话已变化，请重新确认当前会话';
-  if (e instanceof ApiError && e.code === 'agent_unverified') return '暂时无法确认当前 agent，请重新确认当前会话';
-  if (e instanceof ApiError && e.code === 'agent_command_needs_input') return '请按 Esc 返回 Codex 输入框，再重发指令';
+  if (e instanceof OfflineError || (e instanceof ApiError && e.code === 'agent_outcome_unknown')) return t('outcomeUnknown');
+  if (e instanceof ApiError && e.code === 'agent_reject_partial') return t('rejectPartial');
+  if (e instanceof ApiError && e.code === 'agent_reject_followup_unknown') return t('rejectUnknown');
+  if (e instanceof ApiError && e.code === 'operation_busy') return t('operationBusy');
+  if (e instanceof ApiError && e.code === 'operation_capacity') return t('operationCapacity');
+  if (e instanceof ApiError && e.code === 'agent_changed') return t('agentChanged');
+  if (e instanceof ApiError && e.code === 'agent_unverified') return t('agentUnverified');
+  if (e instanceof ApiError && e.code === 'agent_command_needs_input') return t('codexExit');
   return null;
 }
 
@@ -115,36 +116,40 @@ const launchPost = async <T>(path: string, body: unknown): Promise<T> => {
   }
 };
 
-const LAUNCH_ERRORS: Record<string, string> = {
-  workspace_not_found: '这个工作区已经关闭',
-  agent_unavailable: '电脑上没有检测到这个 agent',
-  session_not_found: '找不到这个会话，可能已被删除',
-  session_dir_missing: '这个会话的目录已经不存在，无法恢复',
-  dir_not_found: '目录不存在',
-  not_a_directory: '这不是一个目录',
-  bad_path: '目录路径不正确',
-  launch_outcome_unknown: '启动结果未确认，请回首页看看是否已经建好',
-  agent_outcome_unknown: '启动结果未确认，请回首页看看是否已经建好',
-  operation_busy: '这个工作区正在新建，请稍候',
-  operation_capacity: '操作过于频繁，请稍候再试',
-  herdr_unavailable: 'herdr 没有响应，请稍后再试',
-  bad_request: '填写的内容有误',
+const LAUNCH_ERRORS: Record<string, MessageKey> = {
+  workspace_not_found: 'workspaceClosed',
+  agent_unavailable: 'agentUnavailable',
+  session_not_found: 'sessionMissing',
+  session_dir_missing: 'sessionFolderMissing',
+  dir_not_found: 'folderMissing',
+  not_a_directory: 'notFolder',
+  bad_path: 'invalidPath',
+  launch_outcome_unknown: 'launchUnknown',
+  agent_outcome_unknown: 'launchUnknown',
+  operation_busy: 'workspaceBusy',
+  operation_capacity: 'operationCapacity',
+  herdr_unavailable: 'herdrNoResponse',
+  bad_request: 'badRequest',
 };
 
-const LAUNCH_DETAILS: Record<string, string> = {
-  timeout: 'agent 没有在规定时间内就绪',
-  exited: 'agent 启动后马上退出了',
-  not_ready: 'agent 没有准备好接收输入',
+const LAUNCH_DETAILS: Record<string, MessageKey> = {
+  timeout: 'launchTimeout',
+  exited: 'launchExited',
+  not_ready: 'launchNotReady',
 };
 
 /** 新建工作区和 agent 时的错误说明。 */
 export function launchErrorText(e: unknown): string {
-  if (e instanceof OfflineError) return '电脑离线，请稍后再试';
+  if (e instanceof OfflineError) return t('offlineLater');
   if (e instanceof ApiError) {
-    if (e.code === 'launch_failed') return e.detail ? `启动失败：${LAUNCH_DETAILS[e.detail] ?? e.detail}` : '启动失败';
-    if (LAUNCH_ERRORS[e.code]) return LAUNCH_ERRORS[e.code]!;
+    if (e.code === 'launch_failed') {
+      if (!e.detail) return t('launchFailed');
+      const detail = Object.hasOwn(LAUNCH_DETAILS, e.detail) ? t(LAUNCH_DETAILS[e.detail]!) : e.detail;
+      return t('launchFailedDetail', { detail });
+    }
+    if (Object.hasOwn(LAUNCH_ERRORS, e.code)) return t(LAUNCH_ERRORS[e.code]!);
   }
-  return '出错了，请重试';
+  return t('genericError');
 }
 
 const pane = (id: string) => `/agents/${encodeURIComponent(id)}`;

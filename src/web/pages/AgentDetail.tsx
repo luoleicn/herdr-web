@@ -1,3 +1,4 @@
+import { t, terminalReasonText } from '../locale';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { AgentSummary, ClientKey, ScreenSnapshot } from '../../shared/types';
 import { agentTargetError, api, ApiError, isStaleAgentError, OfflineError } from '../api';
@@ -197,8 +198,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const codexModel = command?.model && agent?.kind === 'codex';
   const modelMenu = codexModel && scr ? codexModelMenu(scr.text) : null;
   const commandNotice = command?.outcome === 'needs-input'
-    ? '请按 Esc 返回 Codex 输入框，再重发指令'
-    : codexModel && !modelMenu ? '等待 Codex 显示模型菜单' : '';
+    ? t('codexExit')
+    : codexModel && !modelMenu ? t('waitModel') : '';
 
   useEffect(() => {
     if (!command || agent?.kind !== 'codex' || !scr) return;
@@ -266,10 +267,10 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
     try {
       const refreshed = await refreshScreen(true, active);
       if ((key === 'Esc' || key === 'Enter') && refreshed?.text === previous?.text && active()) {
-        return '按键已发送，等待画面更新';
+        return t('keySent');
       }
     } catch {
-      if (active()) return '按键已发送，暂时读不到新画面';
+      if (active()) return t('keySentNoScreen');
     }
   }
   const herdrState = snapshot.value?.herdr ?? null;
@@ -285,21 +286,21 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   return (
     <div class="detail">
       <div class="dh">
-        <button class="back" aria-label="返回" onClick={() => navigate('#/')}>
+        <button class="back" aria-label={t('back')} onClick={() => navigate('#/')}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
             <path d="M15 18l-6-6 6-6" />
           </svg>
         </button>
         <div class="mid">
           <div class="t">{agent?.title ?? paneId}</div>
-          <div class="p">{agent ? `${name} · ${agent.cwdName}` : '这个 agent 已经不在了'}</div>
+          <div class="p">{agent ? `${name} · ${agent.cwdName}` : t('agentGone')}</div>
         </div>
         {agent && <span class={`pill ${agent.status}`}>{statusLabel(agent.status)}</span>}
       </div>
       {notice && (
         <div class="launch-notice" role="status">
           <span>{notice}</span>
-          <button type="button" aria-label="关闭提示" onClick={() => setNotice(null)}>×</button>
+          <button type="button" aria-label={t('closeNotice')} onClick={() => setNotice(null)}>×</button>
         </div>
       )}
       {showBanner && (
@@ -312,24 +313,24 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
           <span>{followupError}</span>
           {followupStale && (
             <button type="button" class="reconfirm-btn" onClick={reconfirm}>
-              重新确认会话
+              {t('reconfirm')}
             </button>
           )}
         </div>
       )}
-      {command?.outcome === 'unknown' && <div class="comp-error" role="alert">指令发送结果未确认，请查看下方画面</div>}
+      {command?.outcome === 'unknown' && <div class="comp-error" role="alert">{t('commandUnknown')}</div>}
       <div class="seg">
         <button class={view === 'chat' ? 'on' : ''} aria-pressed={view === 'chat'} onClick={() => openView('chat')}>
-          对话
+          {t('chat')}
         </button>
         <button class={view === 'terminal' ? 'on' : ''} aria-pressed={view === 'terminal'} onClick={() => openView('terminal')}>
-          终端
+          {t('terminal')}
         </button>
       </div>
       {view === 'chat' ? (
         reason ? (
           <div class="msgs">
-            <div class="div">{reason}</div>
+            <div class="div">{terminalReasonText(reason)}</div>
           </div>
         ) : loadState === 'ready' ? (
           <ChatView
@@ -359,15 +360,15 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         ) : (
           <div class="msgs">
             {loadState === 'failed'
-              ? <button class="div" onClick={reload}>加载失败，点此重试</button>
-              : <div class="div">加载中…</div>}
+              ? <button class="div" onClick={reload}>{t('loadRetry')}</button>
+              : <div class="div">{t('loading')}</div>}
           </div>
         )
       ) : (
         <TerminalView
           key="terminal-main"
           snapshot={scr}
-          note={reason}
+          note={terminalReasonText(reason)}
           disabled={loadState === 'loading'}
           onKey={sendKey}
           onText={(text) => sendInput(text, true)}
@@ -379,7 +380,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
           <TerminalView
             key="command-panel"
             snapshot={modelMenu && scr ? { ...scr, text: modelMenu } : scr}
-            command={commandNotice ? 'Codex 当前界面' : command.name}
+            command={commandNotice ? t('codexScreen') : command.name}
             notice={commandNotice}
             wrap={Boolean(modelMenu)}
             disabled={loadState === 'loading'}
@@ -401,7 +402,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
               try {
                 await api.reject(paneId, text, target(), { title: dialog.title, detail: dialog.detail });
               } catch (err) {
-                setFollowupError(agentTargetError(err) ?? '换一种做法失败，请检查终端');
+                setFollowupError(agentTargetError(err) ?? t('followupFailed'));
                 setFollowupStale(isStaleAgentError(err));
                 throw err;
               }
@@ -412,7 +413,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         ) : (
           <Composer
             key="composer"
-            placeholder={`给 ${name} 发消息…`}
+            placeholder={t('messageAgent', { name })}
             working={working}
             disabled={loadState === 'loading'}
             onSend={sendInput}

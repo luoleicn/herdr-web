@@ -1,3 +1,4 @@
+import { TRANSCRIPT_REASONS as REASONS } from '../../shared/generated-copy.js';
 import { readFile, realpath } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import type { Config } from '../config.js';
@@ -9,17 +10,7 @@ import { resolveTranscriptFile } from '../transcripts/file.js';
 
 export type TranscriptRef = { format: 'claude' | 'codex' | 'agy'; path: string; root: string } | { format: null; reason: string };
 
-export const REASONS = {
-  claudeMissing: '找不到这个 Claude 会话的对话记录',
-  codexAmbiguous: '同一目录下有多个 Codex，无法确定对话记录',
-  codexUnconfirmed: '无法从近期记录中唯一确定这个 Codex 的对话',
-  codexConflict: '窗格的会话上报与当前标题指向不同对话，等待同步',
-  codexBusy: 'Codex 状态库正忙，等待确认当前对话',
-  codexMissing: '找不到 Codex 对话记录',
-  agyUnreported: '等待 Herdr 上报 Antigravity CLI 会话，请在终端发出一条消息',
-  agyMissing: '找不到当前 Antigravity CLI 会话记录',
-  unsupported: '这种 agent 暂时只支持终端视图',
-} as const;
+export { REASONS };
 
 const CLK_TCK = 100;
 

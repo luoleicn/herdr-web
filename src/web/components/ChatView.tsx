@@ -1,3 +1,5 @@
+import { CHAT_EXCERPT_SUFFIX } from '../../shared/generated-copy';
+import { language, t } from '../locale';
 import { Fragment, type ComponentChildren } from 'preact';
 import { memo } from 'preact/compat';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
@@ -49,13 +51,25 @@ function captureAnchor(box: HTMLElement, before: number): ScrollAnchor {
   };
 }
 
+const monthName = new Intl.DateTimeFormat('en', { month: 'short' });
+
 function timeLabel(ts: number | null): string {
   if (ts === null) return '';
   const d = new Date(ts);
   const p = (n: number) => String(n).padStart(2, '0');
   const today = new Date();
   const sameDay = d.toDateString() === today.toDateString();
-  return `${sameDay ? '今天' : `${d.getMonth() + 1}月${d.getDate()}日`} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  const day = sameDay ? t('today') : t('monthDay', {
+    month: language.value === 'en' ? monthName.format(d) : d.getMonth() + 1,
+    day: d.getDate(),
+  });
+  return `${day} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function messageExcerpt(text: string, excerpt: true | undefined): string {
+  return excerpt && text.endsWith(CHAT_EXCERPT_SUFFIX)
+    ? text.slice(0, -CHAT_EXCERPT_SUFFIX.length) + t('excerpt')
+    : text;
 }
 
 export function ChatView(props: {
@@ -117,7 +131,7 @@ export function ChatView(props: {
       await props.onLoadOlder();
     } catch {
       anchor.current = null;
-      setLoadError('加载历史失败，点上方按钮重试');
+      setLoadError(t('loadHistoryFailed'));
     } finally {
       pending.current = false;
       setLoading(false);
@@ -136,10 +150,10 @@ export function ChatView(props: {
   let lastDivider = '';
   return (
     <div class="msgs" ref={box} onScroll={onScroll}>
-      {props.before !== null && <button class="div" disabled={loading} onClick={() => void loadOlder()}>{loading ? '加载中…' : '加载更早的内容'}</button>}
+      {props.before !== null && <button class="div" disabled={loading} onClick={() => void loadOlder()}>{loading ? t('loading') : t('loadEarlier')}</button>}
       {loadError && <div class="div" role="alert">{loadError}</div>}
-      {props.transcriptLimited && <div class="div">部分较长的记录已截断、分开显示或跳过</div>}
-      {props.trimmed && <button class="div" onClick={props.onReload}>当前仅显示部分对话 · 重新加载最新一页</button>}
+      {props.transcriptLimited && <div class="div">{t('transcriptLimited')}</div>}
+      {props.trimmed && <button class="div" onClick={props.onReload}>{t('chatTrimmed')}</button>}
       {props.items.map((it) => {
         const label = it.kind === 'user' ? timeLabel(it.ts) : '';
         const divider = label && label !== lastDivider ? label : '';
@@ -147,20 +161,20 @@ export function ChatView(props: {
         return (
           <Fragment key={it.id}>
             {divider && <div class="div">{divider}</div>}
-            {it.kind === 'user' && <div class="me" data-item-id={it.id}>{it.text}</div>}
+            {it.kind === 'user' && <div class="me" data-item-id={it.id}>{messageExcerpt(it.text, it.excerpt)}</div>}
             {it.kind === 'assistant' && (
               it.images?.length ? <div data-item-id={it.id}>
-                {it.markdown && <AssistantMessage markdown={it.markdown} />}
+                {it.markdown && <AssistantMessage markdown={messageExcerpt(it.markdown, it.excerpt)} />}
                 <ChatImages images={it.images} paneId={props.paneId} />
-              </div> : <AssistantMessage id={it.id} markdown={it.markdown} />
+              </div> : <AssistantMessage id={it.id} markdown={messageExcerpt(it.markdown, it.excerpt)} />
             )}
             {it.kind === 'tool' && <ToolRow item={it} paneId={props.paneId} />}
           </Fragment>
         );
       })}
-      {props.items.length === 0 && <div class="div">{props.transcriptLimited ? '本页没有可显示的消息' : '还没有对话'}</div>}
+      {props.items.length === 0 && <div class="div">{props.transcriptLimited ? t('emptyPage') : t('emptyChat')}</div>}
       {props.footer}
-      {props.newer && <button class="div newer" onClick={props.onReload}>有新消息 · 回到最新</button>}
+      {props.newer && <button class="div newer" onClick={props.onReload}>{t('jumpLatest')}</button>}
     </div>
   );
 }

@@ -1,7 +1,16 @@
+import { language, t } from '../locale';
+import { DEFAULT_DIALOG_TITLE } from '../../shared/generated-copy';
 import { useState } from 'preact/hooks';
 import type { Dialog, DialogOption } from '../../shared/types';
 import { kindName } from '../agents-view';
 import { agentTargetError, ApiError, isStaleAgentError } from '../api';
+
+function optionLabel(option: DialogOption): string {
+  if (language.value === 'zh') return option.labelZh ?? option.label;
+  if (option.role === 'allow' && /^yes[.!]?$/i.test(option.label)) return t('allow');
+  if (option.role === 'deny' && /^no[.!]?$/i.test(option.label)) return t('deny');
+  return option.label;
+}
 
 const ROLE_CLASS: Record<DialogOption['role'], string> = {
   allow: 'btn pri',
@@ -34,9 +43,9 @@ export function ConfirmSheet(props: {
       after?.();
     } catch (e) {
       setStale(isStaleAgentError(e));
-      if (e instanceof ApiError && e.code === 'dialog_changed') setError('确认内容已经变了，请看清新的内容再选');
-      else if (e instanceof ApiError && e.code === 'agent_not_ready') setError('agent 还没准备好，稍后再试');
-      else setError(agentTargetError(e) ?? '操作失败，请重试');
+      if (e instanceof ApiError && e.code === 'dialog_changed') setError(t('approvalChanged'));
+      else if (e instanceof ApiError && e.code === 'agent_not_ready') setError(t('agentNotReady'));
+      else setError(agentTargetError(e) ?? t('actionFailed'));
     } finally {
       setBusy(false);
     }
@@ -46,7 +55,7 @@ export function ConfirmSheet(props: {
     return (
       <div class="sheet">
         <div class="grab" />
-        <div class="ask-s sent">已发送，等待 agent 继续…</div>
+        <div class="ask-s sent">{t('approvalSent')}</div>
       </div>
     );
   }
@@ -55,9 +64,9 @@ export function ConfirmSheet(props: {
     <div class="sheet">
       <div class="grab" />
       <div class="ask-h">
-        <span class="dot-a">!</span>需要你确认
+        <span class="dot-a">!</span>{t('reviewRequired')}
       </div>
-      {d.title !== '需要你确认' && <div class="ask-s">{d.title}</div>}
+      {d.title !== DEFAULT_DIALOG_TITLE && <div class="ask-s">{d.title}</div>}
       {d.detail && <pre class="cmd">{d.detail}</pre>}
       {d.options.length > 0 ? (
         <div class="btns">
@@ -68,13 +77,13 @@ export function ConfirmSheet(props: {
               title={o.label}
               onClick={() => void run(() => props.onChoose(o.key), () => setSent(true))}
             >
-              {o.labelZh ?? o.label}
+              {optionLabel(o)}
             </button>
           ))}
         </div>
       ) : (
         <button class="btn sec" onClick={props.onOpenTerminal}>
-          去终端视图处理
+          {t('openTerminal')}
         </button>
       )}
       {error ? (
@@ -82,7 +91,7 @@ export function ConfirmSheet(props: {
           <span>{error}</span>
           {stale && props.onReconfirm && (
             <button type="button" class="reconfirm-btn" onClick={() => { setError(''); setStale(false); props.onReconfirm!(); }}>
-              重新确认会话
+              {t('reconfirm')}
             </button>
           )}
         </div>
@@ -92,13 +101,13 @@ export function ConfirmSheet(props: {
           <textarea
             class="field-in"
             rows={1}
-            placeholder={`或者告诉 ${kindName(props.agentKind || 'agent')} 换个做法…`}
+            placeholder={t('askAlternative', { name: kindName(props.agentKind || 'agent') })}
             value={text}
             onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
           />
           <button
             class="send"
-            aria-label="发送"
+            aria-label={t('send')}
             disabled={busy || !text.trim()}
             onClick={() =>
               void run(async () => {

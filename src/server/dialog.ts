@@ -1,4 +1,5 @@
 // 从终端画面文字里识别 agent 的确认/提问对话框。
+import { DEFAULT_DIALOG_TITLE } from '../shared/generated-copy.js';
 import type { Dialog, DialogOption } from '../shared/types.js';
 
 const OPTION_RE = /^(?:[❯›>]\s*)?(\d)\.\s+(.+?)\s*$/;
@@ -6,7 +7,7 @@ const BOX_EDGES = /^[\s│┃|╭╮╰╯─━]+|[\s│┃|╭╮╰╯─━]
 const KEY_HINT = /\s*\((?:esc|enter|tab|shift\+tab|ctrl\+\w+|[a-z])\)$/i;
 const MAX_GAP = 6;
 const MAX_DETAIL_LINES = 6;
-export const DEFAULT_TITLE = '需要你确认';
+export const DEFAULT_TITLE = DEFAULT_DIALOG_TITLE;
 
 function normalize(line: string): string {
   return line.replace(/\r$/, '').replace(BOX_EDGES, '');
