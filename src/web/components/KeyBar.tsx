@@ -5,10 +5,8 @@ const KEYS: Array<[ClientKey, string]> = [
   ['Esc', 'Esc'],
   ['Up', '↑'],
   ['Down', '↓'],
+  ['Backspace', '⌫'],
   ['Enter', 'Enter'],
-  ['1', '1'],
-  ['2', '2'],
-  ['3', '3'],
   ['CtrlC', 'Ctrl-C'],
 ];
 
@@ -31,7 +29,8 @@ export function KeyBar(props: {
   return (
     <div class="keys">
       {keys.map(([k, label]) => (
-        <button key={k} type="button" class="key" disabled={props.disabled || (props.escapeOnlyEnabled && k !== 'Esc')}
+        <button key={k} type="button" class="key" aria-label={k === 'Backspace' ? t('backspace') : undefined}
+          disabled={props.disabled || (props.escapeOnlyEnabled && k !== 'Esc')}
           onClick={() => props.onKey(k)}>
           {k === 'Enter' ? t('enter') : label}
         </button>

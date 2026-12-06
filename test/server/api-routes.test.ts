@@ -466,9 +466,9 @@ describe('agent api', () => {
     const bad = await app.inject({ method: 'POST', url: `${P}/keys`, payload: { keys: ['F12'] }, headers: W(cookie) });
     expect(bad.statusCode).toBe(400);
     expect(bad.json()).toEqual({ error: 'bad_key' });
-    const ok = await app.inject({ method: 'POST', url: `${P}/keys`, payload: { keys: ['ShiftTab', '1'] }, headers: await writeHeaders(app, cookie) });
+    const ok = await app.inject({ method: 'POST', url: `${P}/keys`, payload: { keys: ['ShiftTab', '1', 'Backspace'] }, headers: await writeHeaders(app, cookie) });
     expect(ok.json()).toEqual({ ok: true });
-    expect(sent('agent.send_keys')[0]!.params).toEqual({ target: 'w1:p1', keys: ['shift+tab', '1'] });
+    expect(sent('agent.send_keys')[0]!.params).toEqual({ target: 'w1:p1', keys: ['shift+tab', '1', 'backspace'] });
   });
 
   it('blocked prompt', async () => {

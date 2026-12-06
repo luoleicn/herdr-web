@@ -138,6 +138,7 @@ export const messages = {
   toolOutput: ['输出', 'Output'],
   toolNoOutput: ['（无输出）', '(No output)'],
   enter: ['回车', 'Enter'],
+  backspace: ['退格', 'Backspace'],
   keyFailed: ['按键发送失败，请重试', 'Couldn\'t send key. Try again.'],
   updatingScreen: ['正在更新画面…', 'Updating screen…'],
   commandResult: ['指令结果', 'Command result'],
