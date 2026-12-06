@@ -27,6 +27,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 - **Messages and interrupts.** Continue a conversation or interrupt a running agent.
 - **New workspaces and agents.** Start a new task, or continue a recent Claude or Codex session.
 - **Images.** View screenshots and generated images from agent replies and tool results.
+- **Images and files from your phone.** Send a screenshot, photo, or log to an agent.
 - **Chinese or English interface, with themes.**
 
 ## How it works and security
@@ -223,6 +224,18 @@ The new agent opens in a new tab of that workspace on your workstation without t
 
 The gateway detects installed agents through the workstation user's login shell and caches the result for 10 minutes. If detection is unreliable, list them in `config.toml`; see the [configuration reference](#configuration-reference).
 
+### Send images and files
+
+The ＋ at the far left of the chat input opens your phone's picker (photo library, camera, or files), and you can pick several at once. Pasting an image into the input also attaches it. Uploads start right away, with progress on each thumbnail; tap Retry if one fails or × to remove it. You can send once every upload finishes, with or without text.
+
+- Images are resized on the phone to at most 2048 pixels on the long edge and converted to JPEG, including iPhone HEIC photos, so they're usually a few hundred KB. Images the phone can't decode are sent as files.
+- Each image can be up to 8 MiB and each file up to 20 MiB, with at most 4 attachments per message. Commands that start with `/` can't include attachments.
+- Files are stored in a temporary directory on the workstation. The message ends with one `Attachment: <path>` line per file (`附件：<路径>` in the Chinese interface), and the agent reads the file from that path. In the chat, these lines appear as thumbnails or file names.
+- Attachments are kept for 3 days, up to 500 MiB in total, oldest first, and are cleared when the workstation restarts. After cleanup, the chat shows "Attachment expired".
+- Claude Code asks for permission the first time it reads a file outside the project. The request appears on your phone as a confirmation card.
+
+If you upgrade an existing VPS deployment, run `server-setup --print` on the workstation to review the script, then `--apply`, to add the upload path to the server's nginx configuration. Only that path accepts request bodies up to 21 MiB, and nginx forwards them as they arrive without writing them to the server's disk. Deployments without a VPS don't need this step.
+
 ## Maintenance
 
 - **Devices.** `devices` lists paired devices. `revoke <NAME>` removes a device and immediately invalidates its sessions.
@@ -241,6 +254,7 @@ Keep deployment details in a local, untracked configuration file. The default pa
 | `[server]` | `tls_listen` | The address and port nginx binds to for a dedicated site. |
 | `[paths]` | `claude_projects`, `codex_sessions`, `agy_brain` | Where each agent stores its transcripts. |
 | `[paths]` | `image_roots` | Extra image directories the phone may read. |
+| `[paths]` | `upload_dir` | Where attachments from the phone are stored. Defaults to the system temporary directory. If the service manager gives the gateway a private `/tmp`, choose a directory the agents can also read. |
 | `[launch]` | `agents` | A fixed list of agents the phone can start, such as `["claude", "codex"]`. Setting it turns off detection. |
 
 ## Development
