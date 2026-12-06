@@ -1,8 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { parseCodexRecords, isCodexPromptRecord, findCodexRollout, findCodexNative, codexToolRefs } from '../../src/server/transcripts/codex.js';
+import { parseCodexRecords, isCodexPromptRecord, findCodexRollout, findCodexNative, codexToolRefs, findCodexByTitle, resetCodexStateWarning } from '../../src/server/transcripts/codex.js';
 
 const records = readFileSync(resolve(import.meta.dirname, '../fixtures/codex/rollout-basic.jsonl'), 'utf8')
   .trim()
@@ -114,5 +114,67 @@ describe('codex transcript', () => {
     await expect(
       findCodexRollout({ cwd: '/w/p', processStartMs: s.now + 10_000, codexPanesInCwd: 1, now: s.now }, s.root),
     ).resolves.toEqual({ status: 'none' });
+  });
+
+  it('refuses to guess after an older thread of this directory was resumed and written to', async () => {
+    const s = sessions();
+    const resumed = rollout(dayDir(s.root, s.now), 'rollout-resumed.jsonl', { cwd: '/w/p', thread_source: 'user' }, s.now - 5000);
+    utimesSync(resumed, (s.now - 500) / 1000, (s.now - 500) / 1000);
+    expect(await findCodexRollout({ cwd: '/w/p', processStartMs: s.now - 2000, codexPanesInCwd: 1, now: s.now }, s.root))
+      .toEqual({ status: 'ambiguous' });
+  });
+
+  it('notices a resumed thread that was created on an earlier day', async () => {
+    const s = sessions();
+    const old = s.now - 5 * DAY;
+    const resumed = rollout(dayDir(s.root, old), 'rollout-older.jsonl', { cwd: '/w/p', thread_source: 'user' }, old);
+    utimesSync(resumed, (s.now - 500) / 1000, (s.now - 500) / 1000);
+    expect(await findCodexRollout({ cwd: '/w/p', processStartMs: s.now - 2000, codexPanesInCwd: 1, now: s.now }, s.root))
+      .toEqual({ status: 'ambiguous' });
+  });
+
+  it('still finds the new thread when older threads of this directory were not touched since launch', async () => {
+    const s = sessions();
+    const old = s.now - 5 * DAY;
+    rollout(dayDir(s.root, old), 'rollout-older.jsonl', { cwd: '/w/p', thread_source: 'user' }, old);
+    expect(await findCodexRollout({ cwd: '/w/p', processStartMs: s.now - 2000, codexPanesInCwd: 1, now: s.now }, s.root))
+      .toEqual({ status: 'found', path: s.a });
+  });
+
+  it('reads thread titles from the newest Codex state database, with or without its index', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const home = mkdtempSync(join(tmpdir(), 'hw-state-'));
+    const root = join(home, 'sessions');
+    mkdirSync(root);
+    const write = (id: string) => {
+      const f = join(root, `rollout-${id}.jsonl`);
+      writeFileSync(f, JSON.stringify({ type: 'session_meta', payload: { id, cwd: '/w/p', thread_source: 'user' } }) + '\n');
+      return f;
+    };
+    const stale = write('stale');
+    const fresh = write('fresh');
+    for (const [db, id, path, index] of [['state_5.sqlite', 'stale', stale, true], ['state_6.sqlite', 'fresh', fresh, false]] as const) {
+      const d = new DatabaseSync(join(home, db));
+      d.exec('CREATE TABLE threads (id, cwd, name, rollout_path, archived, thread_source, recency_at_ms)');
+      if (index) d.exec('CREATE INDEX idx_threads_archived_cwd_recency_at_ms ON threads(archived, cwd, recency_at_ms DESC, id DESC)');
+      d.prepare("INSERT INTO threads VALUES (?, '/w/p', 'Task', ?, 0, 'user', 1)").run(id, path);
+      d.close();
+    }
+    expect(await findCodexByTitle('Task', '/w/p', root)).toEqual({ status: 'found', path: fresh });
+  });
+
+  it('warns once when the Codex state database cannot be read', async () => {
+    const root = join(mkdtempSync(join(tmpdir(), 'hw-nostate-')), 'sessions');
+    mkdirSync(root);
+    writeFileSync(join(root, '..', 'state_7.sqlite'), 'not a database');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      resetCodexStateWarning();
+      expect(await findCodexByTitle('Task', '/w/p', root)).toEqual({ status: 'none' });
+      expect(await findCodexByTitle('Task', '/w/p', root)).toEqual({ status: 'none' });
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

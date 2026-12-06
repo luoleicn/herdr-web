@@ -1,5 +1,5 @@
 // Codex 对话记录（~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl）解析与会话定位。
-import { opendir, lstat } from 'node:fs/promises';
+import { opendir, lstat, readdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { ChatItem } from '../../shared/types.js';
 import { toolSummary } from './claude.js';
@@ -237,24 +237,50 @@ export async function findCodexNative(id: string, root: string, now = Date.now()
   return null;
 }
 
+let stateWarned = false;
+
+/** 测试用：允许再次打印"读不到 Codex 状态库"的警告。 */
+export function resetCodexStateWarning(): void {
+  stateWarned = false;
+}
+
+/** Codex 的线程状态库（state_<版本>.sqlite）；Codex 升级迁移后可能同时留着旧版本，取版本号最大的。 */
+async function codexStateDb(root: string): Promise<string | null> {
+  const home = dirname(root);
+  const names = await readdir(home).catch(() => [] as string[]);
+  let best: { file: string; version: number } | null = null;
+  for (const name of names) {
+    const m = /^state_(\d+)\.sqlite$/.exec(name);
+    if (m && (!best || Number(m[1]) > best.version)) best = { file: join(home, name), version: Number(m[1]) };
+  }
+  return best?.file ?? null;
+}
+
 /** Match a complete title within the active threads of this cwd. Read metadata only. */
 export async function findCodexByTitle(name: string, cwd: string, root: string): Promise<CodexLocate> {
   if (name.endsWith('...') || name.endsWith('…')) return { status: 'ambiguous' };
+  const file = await codexStateDb(root);
+  // 旧版 Codex 没有状态库：退回到按进程启动时间匹配，不算故障
+  if (!file) return { status: 'none' };
   let candidates: Record<string, unknown>[];
   try {
     const { DatabaseSync } = await import('node:sqlite');
-    const db = new DatabaseSync(join(dirname(root), 'state_5.sqlite'), { readOnly: true });
+    const db = new DatabaseSync(file, { readOnly: true });
     try {
-      // Restrict both queries to an indexed cwd range in the same read snapshot.
+      // 两个查询在同一个读快照里；不指定索引名，Codex 改了索引也照常工作（查询本身有 LIMIT）
       db.exec('BEGIN');
-      const scope = 'FROM threads INDEXED BY idx_threads_archived_cwd_recency_at_ms WHERE archived = 0 AND cwd = ?';
+      const scope = 'FROM threads WHERE archived = 0 AND cwd = ?';
       if (db.prepare(`SELECT 1 ${scope} LIMIT 1 OFFSET 1024`).get(cwd)) return { status: 'ambiguous' };
       candidates = db.prepare(`SELECT id, rollout_path ${scope} AND name = ? AND thread_source = 'user' LIMIT 2`).all(cwd, name);
     } finally {
       db.close();
     }
-  } catch {
-    // Older Codex / Node installations can still use the existing unique-rollout lookup.
+  } catch (err) {
+    // 表结构变了或库损坏：按标题匹配（以及它提供的冲突检查）失效，记一次日志便于发现
+    if (!stateWarned) {
+      stateWarned = true;
+      console.warn(`herdr-web: 读不到 Codex 状态库，按标题匹配对话已停用：${(err as Error).message}`);
+    }
     return { status: 'none' };
   }
   const [row] = candidates;
@@ -265,6 +291,23 @@ export async function findCodexByTitle(name: string, cwd: string, root: string):
     ? { status: 'found', path } : { status: 'ambiguous' };
 }
 
+type Touched = { path: string; mtimeMs: number; created: number };
+
+/** 本进程启动后被写过、属于这个目录的用户对话。每批目录各有自己的条目上限。 */
+async function* touchedSince(dirs: string[], q: { cwd: string; processStartMs: number }, root: string, budget: { headers: number }) {
+  for await (const path of rolloutFiles(dirs)) {
+    const info = await lstat(path).catch(() => null);
+    if (!info?.isFile() || info.mtimeMs < q.processStartMs) continue;
+    const canonical = await resolveTranscriptFile(path, root);
+    if (!canonical) continue;
+    if (++budget.headers > MAX_HEADERS) throw new SearchLimitError();
+    const meta = await metadata(canonical, root);
+    if (meta?.thread_source !== 'user' || meta.cwd !== q.cwd || typeof meta.timestamp !== 'string') continue;
+    const created = Date.parse(meta.timestamp);
+    if (Number.isFinite(created)) yield { path: canonical, mtimeMs: info.mtimeMs, created } satisfies Touched;
+  }
+}
+
 /** Without a native identity, accept only a unique conversation created by this process window. */
 export async function findCodexRollout(
   q: { cwd: string; processStartMs: number; codexPanesInCwd: number; now?: number },
@@ -273,25 +316,30 @@ export async function findCodexRollout(
   if (q.codexPanesInCwd > 1) return { status: 'ambiguous' };
   const now = q.now ?? Date.now();
   if (now - q.processStartMs >= SEARCH_DAYS * DAY_MS) return { status: 'ambiguous' };
-  let candidate: string | null = null;
-  let headers = 0;
+  let candidate: Touched | null = null;
+  // 本进程启动前创建、启动后又被写入的同目录对话：多半是 /resume 回去的旧对话
+  let resumedMtime = -Infinity;
+  const budget = { headers: 0 };
   try {
-    for await (const path of rolloutFiles(dayDirs(sessionsDir, q.processStartMs, now))) {
-      const info = await lstat(path).catch(() => null);
-      if (!info?.isFile() || info.mtimeMs < q.processStartMs) continue;
-      const canonical = await resolveTranscriptFile(path, sessionsDir);
-      if (!canonical) continue;
-      if (++headers > MAX_HEADERS) return { status: 'ambiguous' };
-      const meta = await metadata(canonical, sessionsDir);
-      if (meta?.thread_source !== 'user' || meta.cwd !== q.cwd || typeof meta.timestamp !== 'string') continue;
-      const created = Date.parse(meta.timestamp);
-      if (!Number.isFinite(created) || created < q.processStartMs || created > now) continue;
+    for await (const t of touchedSince(dayDirs(sessionsDir, q.processStartMs, now), q, sessionsDir, budget)) {
+      if (t.created > now) continue;
+      if (t.created < q.processStartMs) {
+        resumedMtime = Math.max(resumedMtime, t.mtimeMs);
+        continue;
+      }
       if (candidate !== null) return { status: 'ambiguous' };
-      candidate = canonical;
+      candidate = t;
     }
+    if (!candidate) return { status: 'none' };
+    // 旧对话按创建日期存放：/resume 回去的可能在更早的日期目录里，回看搜索窗口内的这些天
+    const launchDay = new Date(q.processStartMs).setHours(0, 0, 0, 0);
+    const earlier = dayDirs(sessionsDir, now - (SEARCH_DAYS - 1) * DAY_MS, launchDay - 1);
+    for await (const t of touchedSince(earlier, q, sessionsDir, budget)) resumedMtime = Math.max(resumedMtime, t.mtimeMs);
   } catch (err) {
     if (err instanceof SearchLimitError) return { status: 'ambiguous' };
     throw err;
   }
-  return candidate ? { status: 'found', path: candidate } : { status: 'none' };
+  // 旧对话比候选写得更晚：当前显示的可能是 /resume 回去的那个，不猜
+  if (resumedMtime > candidate.mtimeMs) return { status: 'ambiguous' };
+  return { status: 'found', path: candidate.path };
 }
