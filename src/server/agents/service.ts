@@ -5,7 +5,7 @@ import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/cl
 import { HerdrShapeError, normalizeAgents, type ProcessInfoResult, type RawAgent, type SnapshotResult, type WorkspaceListResult } from '../herdr/types.js';
 import { FORMATS, lastAssistantLine } from '../transcripts/paging.js';
 import { transcriptState } from '../transcripts/file.js';
-import { codexThreadName } from '../transcripts/codex.js';
+import { codexTitleThreadId, stripCodexThreadId } from '../transcripts/codex.js';
 import { parseDialog } from '../dialog.js';
 import { readVisible } from '../screen.js';
 import { locateTranscript, procStartMs, REASONS, type TranscriptRef } from './locate.js';
@@ -53,7 +53,7 @@ function paneNumber(paneId: string): number {
 export class AgentService {
   private protocolOk: boolean | null = null;
   private protocolCheckedAt = 0;
-  private readonly refs = new Map<string, { key: string; ref: TranscriptRef; at: number; ownerKey?: string }>();
+  private readonly refs = new Map<string, { key: string; ref: TranscriptRef; at: number }>();
   private readonly previews = new Map<string, { key: string; text: string }>();
   private readonly changes = new Map<string, { seq: number; at: number | null }>();
   private readonly completions = new Map<string, { seq: number; terminalId?: string }>();
@@ -114,7 +114,7 @@ export class AgentService {
       }
       const summaries: AgentSummary[] = [];
       for (let i = 0; i < agents.length; i += SUMMARY_CONCURRENCY) {
-        const batch = await Promise.allSettled(agents.slice(i, i + SUMMARY_CONCURRENCY).map((a) => this.summarize(a, agents)));
+        const batch = await Promise.allSettled(agents.slice(i, i + SUMMARY_CONCURRENCY).map((a) => this.summarize(a)));
         for (const item of batch) {
           if (item.status === 'rejected') throw item.reason;
           summaries.push(item.value);
@@ -147,12 +147,8 @@ export class AgentService {
 
   async identity(raw: RawAgent): Promise<string | null> {
     const owner = await this.processOwner(raw);
-    // Codex 的标识要和打开页面时（resolve）用同一套对话记录解析：同样的全部 agent 列表、同样的进程信息
-    let ref: TranscriptRef | undefined;
-    if (raw.agent === 'codex') {
-      const all = normalizeAgents(await this.d.herdr.request<unknown>('agent.list', {}));
-      ref = await this.ref(raw, all, owner);
-    }
+    // Codex 的标识要和打开页面时（resolve）用同一份对话记录
+    const ref = raw.agent === 'codex' ? await this.ref(raw) : undefined;
     return this.agentIdentity(raw, owner, ref);
   }
 
@@ -161,9 +157,9 @@ export class AgentService {
    * 会话被命名或改名时记录不变、标识不变；/new、/resume 换了对话时记录变了、标识随之改变。
    */
   private agentIdentity(raw: RawAgent, { pid, started }: ProcessOwner, ref?: TranscriptRef): string | null {
-    if (ref?.format === null && (ref.reason === REASONS.codexConflict || ref.reason === REASONS.codexBusy)) return null;
     const native = raw.agent_session;
-    const session = native?.agent === raw.agent && native.value ? [native.kind, native.value] : null;
+    // Codex 的 Hook 上报可能落到别的窗格，不参与 Codex 的标识；确认不了对话时仍按进程签发，终端照常可写
+    const session = raw.agent !== 'codex' && native?.agent === raw.agent && native.value ? [native.kind, native.value] : null;
     if (!session && started === null) return null;
     const transcript = raw.agent === 'codex' && ref?.format ? ref.path : null;
     return opaqueIdentity('agent', [raw.pane_id, raw.terminal_id, raw.agent, session, pid, started, transcript]);
@@ -184,8 +180,8 @@ export class AgentService {
     const agents = normalizeAgents(await this.d.herdr.request<unknown>('agent.list', {}));
     const raw = agents.find((a) => a.pane_id === paneId);
     if (!raw) return null;
-    const owner = includeIdentity || raw.agent === 'codex' ? await this.processOwner(raw) : undefined;
-    const transcript = await this.ref(raw, agents, raw.agent === 'codex' ? owner : undefined);
+    const owner = includeIdentity ? await this.processOwner(raw) : undefined;
+    const transcript = await this.ref(raw);
     return { raw, transcript, agentId: includeIdentity && owner ? this.agentIdentity(raw, owner, transcript) : null };
   }
 
@@ -199,7 +195,7 @@ export class AgentService {
     const unconfirmed: Array<{ paneId: string; kind: string; cwd: string }> = [];
     for (let i = 0; i < agents.length; i += SUMMARY_CONCURRENCY) {
       const batch = agents.slice(i, i + SUMMARY_CONCURRENCY);
-      const refs = await Promise.all(batch.map((a) => this.ref(a, agents)));
+      const refs = await Promise.all(batch.map((a) => this.ref(a)));
       batch.forEach((a, j) => {
         const ref = refs[j]!;
         if (ref.format) running.set(ref.path, a.pane_id);
@@ -225,8 +221,8 @@ export class AgentService {
     this.d.seen.set(paneId, known.seq, known.terminalId);
   }
 
-  private async summarize(a: RawAgent, all: RawAgent[]): Promise<AgentSummary> {
-    const ref = await this.ref(a, all);
+  private async summarize(a: RawAgent): Promise<AgentSummary> {
+    const ref = await this.ref(a);
     const seq = a.completion_seq ?? 0;
     this.completions.set(a.pane_id, { seq, terminalId: a.terminal_id });
     const seenSeq = this.d.seen.baseline(a.pane_id, seq, a.terminal_id);
@@ -239,7 +235,8 @@ export class AgentService {
       paneId: a.pane_id,
       workspaceId: a.workspace_id,
       kind: a.agent,
-      title: a.terminal_title_stripped?.trim() || a.agent,
+      // Codex 标题里的线程 ID 只留在工作站
+      title: (a.agent === 'codex' ? stripCodexThreadId(a.terminal_title_stripped ?? '') : a.terminal_title_stripped ?? '').trim() || a.agent,
       cwd: a.cwd,
       cwdName: basename(a.cwd) || a.cwd,
       status: a.agent_status,
@@ -263,28 +260,21 @@ export class AgentService {
     return prev.at;
   }
 
-  private async ref(a: RawAgent, all: RawAgent[], owner?: ProcessOwner): Promise<TranscriptRef> {
-    const peers = a.agent === 'codex' && !a.agent_session?.value
-      ? all.filter(p => p.agent === 'codex' && p.cwd === a.cwd).map(p => [p.pane_id, codexThreadName(p.terminal_title_stripped, p.cwd)])
-      : null;
-    const nativeTitle = a.agent === 'codex' && a.agent_session?.agent === 'codex' ? codexThreadName(a.terminal_title_stripped, a.cwd) : null;
-    const key = JSON.stringify([a.terminal_id, a.agent, a.agent_session?.kind, a.agent_session?.value, a.cwd, peers, nativeTitle]);
-    const ownerKey = owner && JSON.stringify(owner);
+  private async ref(a: RawAgent): Promise<TranscriptRef> {
+    // Codex 按标题里的线程 ID 定位，换线程时 ID 变了就立即重新定位；没有 ID 的旧窗格按屏幕比对，herdr 的 revision 变了再比
+    const titleId = a.agent === 'codex' ? codexTitleThreadId(a.terminal_title_stripped) : null;
+    const legacy = a.agent === 'codex' && !titleId ? a.revision : null;
+    const session = a.agent === 'codex' ? null : [a.agent_session?.kind, a.agent_session?.value];
+    const key = JSON.stringify([a.terminal_id, a.agent, session, a.cwd, titleId, legacy]);
     const cached = this.refs.get(a.pane_id);
-    const pendingRef = cached?.ref.format === null && (cached.ref.reason === REASONS.agyMissing || cached.ref.reason === REASONS.codexBusy);
+    const pendingRef = cached?.ref.format === null && (cached.ref.reason === REASONS.agyMissing ||
+      cached.ref.reason === REASONS.codexBusy || cached.ref.reason === REASONS.codexNoConversation);
     const ttl = pendingRef ? AGY_LOG_PENDING_MS : REF_TTL_MS;
-    if (cached && cached.key === key && (ownerKey === undefined || cached.ownerKey === ownerKey) &&
-      (cached.ref.format === 'claude' || this.now() - cached.at < ttl)) {
+    if (cached && cached.key === key && (cached.ref.format === 'claude' || this.now() - cached.at < ttl)) {
       return cached.ref;
     }
-    const ref = await locateTranscript(a, {
-      herdr: this.d.herdr,
-      config: this.d.config,
-      all,
-      procStart: this.d.procStart,
-      codexStart: owner?.started,
-    });
-    this.refs.set(a.pane_id, { key, ref, at: this.now(), ownerKey });
+    const ref = await locateTranscript(a, { herdr: this.d.herdr, config: this.d.config });
+    this.refs.set(a.pane_id, { key, ref, at: this.now() });
     return ref;
   }
 
