@@ -187,50 +187,6 @@ async function firstLine(path: string, root: string): Promise<string | null> {
   }
 }
 
-function dayDirs(root: string, fromMs: number, toMs: number): string[] {
-  const p = (n: number) => String(n).padStart(2, '0');
-  const dirs: string[] = [];
-  const d = new Date(fromMs);
-  d.setHours(0, 0, 0, 0);
-  for (let i = 0; d.getTime() <= toMs && i < 400; i++) {
-    dirs.push(join(root, String(d.getFullYear()), p(d.getMonth() + 1), p(d.getDate())));
-    d.setDate(d.getDate() + 1);
-  }
-  return dirs;
-}
-
-export type CodexLocate = { status: 'found'; path: string } | { status: 'ambiguous' } | { status: 'busy' } | { status: 'none' };
-
-/** The standard Codex terminal title contains the thread name followed by the project. */
-export function codexThreadName(title: string | undefined, cwd: string): string | null {
-  if (!title || title.length > 512) return null;
-  const suffix = ' | ' + basename(cwd);
-  const clean = title.trim().replace(/^[\s●\u2800-\u28ff]+/u, '')
-    .replace(/^\[ [!.] \] Action Required \| /, '');
-  if (!clean.endsWith(suffix)) return null;
-  const name = clean.slice(0, -suffix.length).trim();
-  return name || null;
-}
-
-const DAY_MS = 86_400_000;
-const SEARCH_DAYS = 32;
-const SEARCH_ENTRIES = 2048;
-const MAX_HEADERS = 64;
-
-class SearchLimitError extends Error {}
-
-async function* rolloutFiles(dirs: string[], suffix = '.jsonl') {
-  let entries = 0;
-  for (const day of dirs) {
-    const dir = await opendir(day).catch(() => null);
-    if (!dir) continue;
-    for await (const entry of dir) {
-      if (++entries > SEARCH_ENTRIES) throw new SearchLimitError();
-      if (entry.isFile() && entry.name.startsWith('rollout-') && entry.name.endsWith(suffix)) yield join(day, entry.name);
-    }
-  }
-}
-
 async function metadata(path: string, root: string): Promise<Obj | null> {
   try {
     const line = await firstLine(path, root);
@@ -239,22 +195,6 @@ async function metadata(path: string, root: string): Promise<Obj | null> {
   } catch {
     return null;
   }
-}
-
-export async function findCodexNative(id: string, root: string, now = Date.now()): Promise<string | null> {
-  if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return null;
-  const uuid7 = /^([a-f\d]{8})-([a-f\d]{4})-7[a-f\d]{3}-[a-f\d]{4}-[a-f\d]{12}$/i.exec(id);
-  const date = uuid7 ? Number.parseInt(uuid7[1]! + uuid7[2]!, 16) : null;
-  const dirs = date === null ? dayDirs(root, now - (SEARCH_DAYS - 1) * DAY_MS, now).reverse() : dayDirs(root, date - DAY_MS, date + DAY_MS);
-  try {
-    for await (const path of rolloutFiles(dirs, `-${id}.jsonl`)) {
-      const canonical = await resolveTranscriptFile(path, root);
-      if (canonical && (await metadata(canonical, root))?.id === id) return canonical;
-    }
-  } catch (err) {
-    if (!(err instanceof SearchLimitError)) throw err;
-  }
-  return null;
 }
 
 let stateWarned = false;
@@ -451,7 +391,7 @@ export async function matchCodexScreen(text: string, cwd: string, root: string, 
   for (const row of rows ?? []) {
     if (typeof row.id !== 'string' || typeof row.rollout_path !== 'string') continue;
     const path = await resolveTranscriptFile(row.rollout_path, root);
-    const meta = path && await metadata(path, root);
+    const meta = path ? await metadata(path, root) : null;
     if (!path || meta?.id !== row.id || meta.cwd !== cwd) continue;
     const messages = (await tailUserMessages(path, root).catch(() => [])).join('\u0000');
     if (!prompts.every((p) => messages.includes(p.slice(0, 40)))) continue;
@@ -464,100 +404,4 @@ export async function matchCodexScreen(text: string, cwd: string, root: string, 
   if (screenMemo.size >= SCREEN_MEMO_MAX) screenMemo.delete(screenMemo.keys().next().value!);
   screenMemo.set(key, { at: now, result });
   return result;
-}
-
-/** Match a complete title within the active threads of this cwd. Read metadata only. */
-export async function findCodexByTitle(name: string, cwd: string, root: string): Promise<CodexLocate> {
-  if (name.endsWith('...') || name.endsWith('…')) return { status: 'ambiguous' };
-  const file = await codexStateDb(root);
-  // 旧版 Codex 没有状态库：退回到按进程启动时间匹配，不算故障
-  if (!file) return { status: 'none' };
-  let candidates: Record<string, unknown>[];
-  try {
-    const { DatabaseSync } = await import('node:sqlite');
-    const db = new DatabaseSync(file, { readOnly: true });
-    let inTx = false;
-    try {
-      // PRAGMA busy_timeout 兼容 Node 22 全系列（构造参数 timeout 需 Node 22.16+）；DatabaseSync 同步阻塞主线程，等待时间保持极短
-      db.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
-      // 两个查询在同一个读快照里；不指定索引名，Codex 改了索引也照常工作（查询本身有 LIMIT）
-      db.exec('BEGIN');
-      inTx = true;
-      const scope = 'FROM threads WHERE archived = 0 AND cwd = ?';
-      if (db.prepare(`SELECT 1 ${scope} LIMIT 1 OFFSET 1024`).get(cwd)) return { status: 'ambiguous' };
-      candidates = db.prepare(`SELECT id, rollout_path ${scope} AND name = ? AND thread_source = 'user' LIMIT 2`).all(cwd, name);
-    } finally {
-      if (inTx) {
-        try { db.exec('ROLLBACK'); } catch { /* 读事务可能已自动结束 */ }
-      }
-      db.close();
-    }
-  } catch (err) {
-    if (isSqliteBusy(err)) return { status: 'busy' };
-    // 表结构变了或库损坏：按标题匹配（以及它提供的冲突检查）失效，记一次日志便于发现
-    if (!stateWarned) {
-      stateWarned = true;
-      console.warn(`herdr-web: 读不到 Codex 状态库，按标题匹配对话已停用：${(err as Error).message}`);
-    }
-    return { status: 'none' };
-  }
-  const [row] = candidates;
-  if (candidates.length !== 1 || typeof row?.rollout_path !== 'string' || typeof row.id !== 'string') return { status: 'ambiguous' };
-  const path = await resolveTranscriptFile(row.rollout_path, root);
-  const meta = path && await metadata(path, root);
-  return path && meta && meta.id === row.id && meta.cwd === cwd && meta.thread_source === 'user'
-    ? { status: 'found', path } : { status: 'ambiguous' };
-}
-
-type Touched = { path: string; mtimeMs: number; created: number };
-
-/** 本进程启动后被写过、属于这个目录的用户对话。每批目录各有自己的条目上限。 */
-async function* touchedSince(dirs: string[], q: { cwd: string; processStartMs: number }, root: string, budget: { headers: number }) {
-  for await (const path of rolloutFiles(dirs)) {
-    const info = await lstat(path).catch(() => null);
-    if (!info?.isFile() || info.mtimeMs < q.processStartMs) continue;
-    const canonical = await resolveTranscriptFile(path, root);
-    if (!canonical) continue;
-    if (++budget.headers > MAX_HEADERS) throw new SearchLimitError();
-    const meta = await metadata(canonical, root);
-    if (meta?.thread_source !== 'user' || meta.cwd !== q.cwd || typeof meta.timestamp !== 'string') continue;
-    const created = Date.parse(meta.timestamp);
-    if (Number.isFinite(created)) yield { path: canonical, mtimeMs: info.mtimeMs, created } satisfies Touched;
-  }
-}
-
-/** Without a native identity, accept only a unique conversation created by this process window. */
-export async function findCodexRollout(
-  q: { cwd: string; processStartMs: number; codexPanesInCwd: number; now?: number },
-  sessionsDir: string,
-): Promise<CodexLocate> {
-  if (q.codexPanesInCwd > 1) return { status: 'ambiguous' };
-  const now = q.now ?? Date.now();
-  if (now - q.processStartMs >= SEARCH_DAYS * DAY_MS) return { status: 'ambiguous' };
-  let candidate: Touched | null = null;
-  // 本进程启动前创建、启动后又被写入的同目录对话：多半是 /resume 回去的旧对话
-  let resumedMtime = -Infinity;
-  const budget = { headers: 0 };
-  try {
-    for await (const t of touchedSince(dayDirs(sessionsDir, q.processStartMs, now), q, sessionsDir, budget)) {
-      if (t.created > now) continue;
-      if (t.created < q.processStartMs) {
-        resumedMtime = Math.max(resumedMtime, t.mtimeMs);
-        continue;
-      }
-      if (candidate !== null) return { status: 'ambiguous' };
-      candidate = t;
-    }
-    if (!candidate) return { status: 'none' };
-    // 旧对话按创建日期存放：/resume 回去的可能在更早的日期目录里，回看搜索窗口内的这些天
-    const launchDay = new Date(q.processStartMs).setHours(0, 0, 0, 0);
-    const earlier = dayDirs(sessionsDir, now - (SEARCH_DAYS - 1) * DAY_MS, launchDay - 1);
-    for await (const t of touchedSince(earlier, q, sessionsDir, budget)) resumedMtime = Math.max(resumedMtime, t.mtimeMs);
-  } catch (err) {
-    if (err instanceof SearchLimitError) return { status: 'ambiguous' };
-    throw err;
-  }
-  // 旧对话比候选写得更晚：当前显示的可能是 /resume 回去的那个，不猜
-  if (resumedMtime > candidate.mtimeMs) return { status: 'ambiguous' };
-  return { status: 'found', path: candidate.path };
 }

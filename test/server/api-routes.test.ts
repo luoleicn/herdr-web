@@ -71,6 +71,32 @@ async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unkno
 const W = (cookie: string) => ({ ...ORIGIN, cookie });
 const P = '/herdr/api/agents/w1%3Ap1';
 const pixelPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+// 标题只显示前 29 个字符，合成 ID 要在这一段里就不同
+const CODEX_ID = (n: number) => `0190aaaa-bbbb-7ccc-8ddd-${String(n).padStart(4, '0')}eeeeeeee`;
+const titled = (name: string, n: number) => `${name ? `${name} | ` : ''}p | ${CODEX_ID(n).slice(0, 29)}...`;
+type CodexThread = { id: string; reply: string; users?: string[]; cwd?: string; file?: string };
+/** 合成的 Codex 主目录：每个线程一份对话文件，加一张 threads 表。 */
+async function codexThreads(config: ReturnType<typeof testConfig>, threads: CodexThread[]) {
+  const { DatabaseSync } = await import('node:sqlite');
+  const home = mkdtempSync(join(tmpdir(), 'hw-codexid-'));
+  const root = config.paths.codexSessions = join(home, 'sessions');
+  mkdirSync(root, { recursive: true });
+  const db = new DatabaseSync(join(home, 'state_9.sqlite'));
+  db.exec('CREATE TABLE threads (id, cwd, name, rollout_path, archived, thread_source, recency_at_ms)');
+  const add = (t: CodexThread) => {
+    const file = t.file ?? join(root, `rollout-${t.id}.jsonl`);
+    const cwd = t.cwd ?? '/repo/p';
+    const message = (role: string, text: string) => ({ type: 'response_item', payload: { type: 'message', role, content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }] } });
+    writeFileSync(file, [{ type: 'session_meta', payload: { id: t.id, cwd, thread_source: 'user' } },
+      ...(t.users ?? []).map((u) => message('user', u)), message('assistant', t.reply)].map((r) => JSON.stringify(r)).join('\n') + '\n');
+    db.prepare("INSERT INTO threads VALUES (?, ?, 'Task', ?, 0, 'user', 1)").run(t.id, cwd, file);
+  };
+  threads.forEach(add);
+  return { add, db, root, home };
+}
+const NO_CONVERSATION = '还没有对话，发出第一条消息后显示';
+const NO_ID = '无法确认这个 Codex 的对话：在它的窗格里运行一次 /title，加入 thread-id';
+
 async function writeHeaders(app: FastifyInstance, cookie: string) {
   const page = await app.inject({ url: `${P}/chat`, headers: W(cookie) });
   const { agentId } = page.json();
@@ -155,8 +181,7 @@ describe('agent api', () => {
     const home = mkdtempSync(join(tmpdir(), 'hw-image-codex-'));
     const cwd = mkdtempSync(join(tmpdir(), 'hw-image-fixture-'));
     const id = '11111111-0000-4000-8000-000000000001';
-    const { app, cookie, config } = await setup([agent({ pane_id: 'w1:p1', agent: 'codex', cwd,
-      agent_session: { agent: 'codex', kind: 'id', value: id } })]);
+    const { app, cookie, config } = await setup([agent({ pane_id: 'w1:p1', agent: 'codex', cwd, terminal_title_stripped: `p | ${id}` })]);
     config.paths.codexSessions = join(home, 'sessions');
     const today = new Date();
     const day = join(config.paths.codexSessions, String(today.getFullYear()), String(today.getMonth() + 1).padStart(2, '0'),
@@ -167,7 +192,13 @@ describe('agent api', () => {
     const file = join(output, 'fixture.png');
     writeFileSync(file, Buffer.from(pixelPng, 'base64'));
     const response = (payload: object) => ({ type: 'response_item', payload });
-    writeFileSync(join(day, `rollout-fixture-${id}.jsonl`), [
+    const rollout = join(day, `rollout-fixture-${id}_0190cccc-dddd-7eee-8fff-000000000009.jsonl`);
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(join(home, 'state_9.sqlite'));
+    db.exec('CREATE TABLE threads (id, cwd, name, rollout_path, archived, thread_source, recency_at_ms)');
+    db.prepare("INSERT INTO threads VALUES (?, ?, 'Task', ?, 0, 'user', 1)").run(id, cwd, rollout);
+    db.close();
+    writeFileSync(rollout, [
       { type: 'session_meta', payload: { id, cwd } },
       response({ type: 'image_generation_call', id: 'fixture-image-call', saved_path: file }),
       { type: 'event_msg', payload: { type: 'image_generation_end', call_id: 'fixture-image-call', saved_path: file, image: { result: pixelPng } } },
@@ -490,7 +521,7 @@ describe('agent api', () => {
     expect(chat.json()).toMatchObject({ mode: 'chat', before: null });
     expect(chat.json().items.map((i: { kind: string }) => i.kind)).toEqual(['user', 'assistant']);
     const term = await app.inject({ url: '/herdr/api/agents/w1%3Ap2/chat', headers: W(cookie) });
-    expect(term.json()).toMatchObject({ mode: 'terminal', reason: '同一目录下有多个 Codex，无法确定对话记录', agentId: expect.any(String) });
+    expect(term.json()).toMatchObject({ mode: 'terminal', reason: NO_ID, agentId: expect.any(String) });
     const bad = await app.inject({ url: `${P}/chat?before=abc`, headers: W(cookie) });
     expect(bad.statusCode).toBe(400);
     const older = await app.inject({ url: `${P}/chat?before=${chat.json().end}&transcriptId=${chat.json().transcriptId}`, headers: W(cookie) });
@@ -511,103 +542,89 @@ describe('agent api', () => {
     expect(Buffer.byteLength(response.body)).toBeLessThan(512 * 1024);
   });
 
-  it('resolves two named Codex panes automatically and follows title changes within a process', async () => {
-    const { DatabaseSync } = await import('node:sqlite');
-    const first = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: 'First task | p' });
-    const second = agent({ pane_id: 'w1:p2', agent: 'codex', terminal_title_stripped: '⠋ Second task | p' });
+  it('identifies each Codex pane by the thread ID in its own title and ignores the hook report', async () => {
+    const first = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: titled('First task', 1),
+      agent_session: { agent: 'codex', kind: 'id', value: CODEX_ID(2) } });
+    const second = agent({ pane_id: 'w1:p2', agent: 'codex', terminal_title_stripped: `⠋ ${titled('Second task', 2)}` });
     const { app, cookie, config } = await setup([first, second]);
-    const home = mkdtempSync(join(tmpdir(), 'hw-title-'));
-    const root = config.paths.codexSessions = join(home, 'sessions');
-    mkdirSync(root);
-    const db = new DatabaseSync(join(home, 'state_5.sqlite'));
+    const codex = await codexThreads(config, [{ id: CODEX_ID(1), reply: '第一个合成回复' }, { id: CODEX_ID(2), reply: '第二个合成回复' }]);
     try {
-      db.exec('CREATE TABLE threads (id, cwd, name, rollout_path, archived, thread_source, recency_at_ms);' +
-        'CREATE INDEX idx_threads_archived_cwd_recency_at_ms ON threads(archived, cwd, recency_at_ms DESC, id DESC)');
-      const add = db.prepare("INSERT INTO threads VALUES (?, ?, ?, ?, 0, 'user', 1)");
-      for (const [id, name] of [['one', 'First task'], ['two', 'Second task'], ['three', 'New task']] as const) {
-        const file = join(root, `rollout-${id}.jsonl`);
-        const records = [{ type: 'session_meta', payload: { id, cwd: '/repo/p', thread_source: 'user' } },
-          { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ text: name }] } }];
-        writeFileSync(file, records.map(r => JSON.stringify(r)).join('\n') + '\n');
-        add.run(id, '/repo/p', name, file);
-      }
       const chat = async (url: string) => (await app.inject({ url: url + '/chat', headers: W(cookie) })).json();
       const page = await chat(P);
-      expect(page.items[0].markdown).toBe('First task');
-      expect((await chat('/herdr/api/agents/w1%3Ap2')).items[0].markdown).toBe('Second task');
-      first.terminal_title_stripped = 'New task | p';
+      expect(page.items.at(-1).markdown).toBe('第一个合成回复');
+      expect((await chat('/herdr/api/agents/w1%3Ap2')).items.at(-1).markdown).toBe('第二个合成回复');
+      const list = await app.inject({ url: '/herdr/api/agents', headers: W(cookie) });
+      expect(list.body).not.toContain(CODEX_ID(1).slice(0, 23));
+      expect(list.json().groups[0].agents.map((a: { title: string }) => a.title).sort()).toEqual(['First task | p', '⠋ Second task | p']);
+      first.terminal_title_stripped = titled('', 3);
+      expect(await chat(P)).toMatchObject({ mode: 'terminal', reason: NO_CONVERSATION, agentId: expect.stringMatching(/^[a-f0-9]{64}$/) });
+      codex.add({ id: CODEX_ID(3), reply: '新对话的合成回复' });
+      await new Promise((r) => setTimeout(r, 1550));
       const changed = await chat(P);
-      expect(changed.items[0].markdown).toBe('New task');
+      expect(changed.items.at(-1).markdown).toBe('新对话的合成回复');
       expect(changed.agentId).not.toBe(page.agentId);
       expect(changed.transcriptId).not.toBe(page.transcriptId);
-      second.terminal_title_stripped = 'New task | p';
-      expect((await chat(P)).mode).toBe('terminal');
-      add.run('duplicate', '/repo/p', 'First task', join(root, 'another.jsonl'));
-      first.terminal_title_stripped = 'First task | p';
-      expect((await chat(P)).mode).toBe('terminal');
     } finally {
-      db.close();
+      codex.db.close();
     }
   });
 
   it('keeps the Codex write target when its thread is renamed', async () => {
-    const { DatabaseSync } = await import('node:sqlite');
-    const pane = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: 'First task | p' });
+    const pane = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: titled('First task', 1) });
     const { app, cookie, config } = await setup([pane]);
-    const home = mkdtempSync(join(tmpdir(), 'hw-rename-'));
-    const root = config.paths.codexSessions = join(home, 'sessions');
-    mkdirSync(root);
-    const db = new DatabaseSync(join(home, 'state_5.sqlite'));
+    const codex = await codexThreads(config, [{ id: CODEX_ID(1), reply: '合成回复' }]);
     try {
-      db.exec('CREATE TABLE threads (id, cwd, name, rollout_path, archived, thread_source, recency_at_ms);' +
-        'CREATE INDEX idx_threads_archived_cwd_recency_at_ms ON threads(archived, cwd, recency_at_ms DESC, id DESC)');
-      const file = join(root, 'rollout-one.jsonl');
-      writeFileSync(file, [{ type: 'session_meta', payload: { id: 'one', cwd: '/repo/p', thread_source: 'user' } },
-        { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ text: '合成回复' }] } }]
-        .map((r) => JSON.stringify(r)).join('\n') + '\n');
-      db.prepare("INSERT INTO threads VALUES ('one', '/repo/p', 'First task', ?, 0, 'user', 1)").run(file);
       const headers = await writeHeaders(app, cookie);
-      db.prepare("UPDATE threads SET name = 'Renamed task' WHERE id = 'one'").run();
-      pane.terminal_title_stripped = 'Renamed task | p';
+      pane.terminal_title_stripped = titled('Renamed task', 1);
       const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '继续' }, headers });
       expect(r.json()).toEqual({ ok: true });
       expect(sent('agent.prompt')).toHaveLength(1);
     } finally {
-      db.close();
+      codex.db.close();
     }
   });
 
-  it('pauses Codex guessing and conflict bypass while the state database is write-locked', async () => {
-    const { DatabaseSync } = await import('node:sqlite');
-    const pane = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: 'Locked task | p' });
+  it('shows a writable terminal while the Codex state database is locked, then the conversation', async () => {
+    const pane = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: titled('Locked task', 1) });
     const { app, cookie, config } = await setup([pane]);
-    const home = mkdtempSync(join(tmpdir(), 'hw-lockroute-'));
-    const root = config.paths.codexSessions = join(home, 'sessions');
-    mkdirSync(root);
-    const file = join(root, 'rollout-locked.jsonl');
-    writeFileSync(file, [
-      { type: 'session_meta', payload: { id: 'locked', cwd: '/repo/p', thread_source: 'user', timestamp: new Date().toISOString() } },
-      { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ text: '解锁后的对话' }] } },
-    ].map((r) => JSON.stringify(r)).join('\n') + '\n');
-    const db = new DatabaseSync(join(home, 'state_6.sqlite'));
+    const codex = await codexThreads(config, [{ id: CODEX_ID(1), reply: '解锁后的对话' }]);
     try {
-      db.exec('CREATE TABLE threads (id, cwd, name, rollout_path, archived, thread_source, recency_at_ms)');
-      db.prepare("INSERT INTO threads VALUES ('locked', '/repo/p', 'Locked task', ?, 0, 'user', 1)").run(file);
-      db.exec('BEGIN EXCLUSIVE');
-      const busyPage = (await app.inject({ url: `${P}/chat`, headers: W(cookie) })).json();
-      expect(busyPage).toEqual({ mode: 'terminal', reason: 'Codex 状态库正忙，等待确认当前对话', agentId: null });
-      db.exec('ROLLBACK');
-      // Also verify native session branch pauses when state DB is locked instead of bypassing conflict check.
-      pane.agent_session = { agent: 'codex', kind: 'path', value: file };
-      db.exec('BEGIN EXCLUSIVE');
-      const busyNative = (await app.inject({ url: `${P}/chat`, headers: W(cookie) })).json();
-      expect(busyNative).toEqual({ mode: 'terminal', reason: 'Codex 状态库正忙，等待确认当前对话', agentId: null });
-      db.exec('ROLLBACK');
+      codex.db.exec('BEGIN EXCLUSIVE');
+      const busy = (await app.inject({ url: `${P}/chat`, headers: W(cookie) })).json();
+      expect(busy).toEqual({ mode: 'terminal', reason: 'Codex 状态库正忙，等待确认当前对话', agentId: expect.stringMatching(/^[a-f0-9]{64}$/) });
+      const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '继续' }, headers: { ...W(cookie), 'x-herdr-agent': busy.agentId } });
+      expect(r.json()).toEqual({ ok: true });
+      codex.db.exec('ROLLBACK');
       await new Promise((r) => setTimeout(r, 1550));
       const recovered = (await app.inject({ url: `${P}/chat`, headers: W(cookie) })).json();
-      expect(recovered).toMatchObject({ mode: 'chat', items: [{ markdown: '解锁后的对话' }], agentId: expect.stringMatching(/^[a-f0-9]{64}$/) });
+      expect(recovered).toMatchObject({ mode: 'chat', items: [{ markdown: '解锁后的对话' }] });
     } finally {
-      db.close();
+      codex.db.close();
+    }
+  });
+
+  it('matches a Codex pane without a thread ID by the messages on its screen', async () => {
+    const sentMessages = ['Explain the fixture parser in plain words', 'Now add a test for the empty file case', 'Rename the helper to something clearer'];
+    let screen = [...sentMessages.flatMap((m) => [`› ${m}`, '', '• 合成回复', '']), '› Ask Codex to do anything', '', '  fixture-model · Ready'].join('\n');
+    const pane = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: 'Legacy task | p' });
+    const { app, cookie, config } = await setup([pane], {
+      'pane.read': (p: { source: string; format: string }) => ({
+        type: 'pane_read', read: { text: p.format === 'text' && p.source === 'recent_unwrapped' ? screen : 'plain', revision: 7, truncated: false },
+      }),
+    });
+    const codex = await codexThreads(config, [
+      { id: CODEX_ID(1), users: sentMessages, reply: '旧窗格的合成对话' },
+      { id: CODEX_ID(2), users: [sentMessages[0]!], reply: '另一个对话' },
+    ]);
+    try {
+      const matched = (await app.inject({ url: `${P}/chat`, headers: W(cookie) })).json();
+      expect(matched.mode).toBe('chat');
+      expect(matched.items.at(-1).markdown).toBe('旧窗格的合成对话');
+      screen = '› Ask Codex to do anything\n\n  fixture-model · Ready';
+      pane.revision = 2;
+      expect((await app.inject({ url: `${P}/chat`, headers: W(cookie) })).json()).toMatchObject({ mode: 'terminal', reason: NO_ID });
+    } finally {
+      codex.db.close();
     }
   });
 

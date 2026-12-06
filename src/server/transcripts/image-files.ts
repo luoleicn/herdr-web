@@ -95,9 +95,8 @@ async function allowedRoots(config: Config, raw: RawAgent, ref: Extract<Transcri
   }
   if (ref.format === 'agy') roots.push(ref.root);
   if (ref.format === 'codex') {
-    const native = raw.agent_session;
-    const suffix = basename(ref.path, '.jsonl').slice(-36);
-    const thread = native?.agent === 'codex' && native.kind === 'id' ? native.value : suffix;
+    // 线程 ID 来自窗格标题和状态库；Hook 上报可能落错窗格，续写文件名末尾也不是线程 ID
+    const thread = ref.threadId ?? '';
     if (thread.length === 36 && UUID.test(thread)) {
       const configured = join(dirname(config.paths.codexSessions), 'generated_images');
       const generated = await realpath(configured).catch(() => null);

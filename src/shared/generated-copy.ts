@@ -7,9 +7,9 @@ export const CHAT_EXCERPT_SUFFIX = '…（这条消息已截断）';
 
 export const TRANSCRIPT_REASONS = {
   claudeMissing: '找不到这个 Claude 会话的对话记录',
-  codexAmbiguous: '同一目录下有多个 Codex，无法确定对话记录',
+  codexNoConversation: '还没有对话，发出第一条消息后显示',
+  codexNoId: '无法确认这个 Codex 的对话：在它的窗格里运行一次 /title，加入 thread-id',
   codexUnconfirmed: '无法从近期记录中唯一确定这个 Codex 的对话',
-  codexConflict: '窗格的会话上报与当前标题指向不同对话，等待同步',
   codexBusy: 'Codex 状态库正忙，等待确认当前对话',
   codexMissing: '找不到 Codex 对话记录',
   agyUnreported: '等待 Herdr 上报 Antigravity CLI 会话，请在终端发出一条消息',
