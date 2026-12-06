@@ -1,0 +1,108 @@
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import type { DirInfo, LaunchOptions } from '../../shared/types';
+import { api, launchErrorText } from '../api';
+import { DirPicker, DirRows, DirWarningBar, type Taken } from '../components/DirPicker';
+import { navigate, newAgentHash } from '../router';
+
+/** 首页右上角「＋」：选目录、起名字，在电脑上新建一个工作区（不抢焦点）。 */
+export function NewWorkspace() {
+  const [options, setOptions] = useState<LaunchOptions | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [dir, setDir] = useState<DirInfo | null>(null);
+  const [name, setName] = useState('');
+  const [edited, setEdited] = useState(false);
+  const [busy, setBusy] = useState<'continue' | 'only' | null>(null);
+  const [error, setError] = useState('');
+  const [picker, setPicker] = useState(false);
+
+  useEffect(() => {
+    api.launchOptions().then(setOptions, (err) => setLoadError(launchErrorText(err)));
+  }, []);
+
+  const taken: Taken = useMemo(() => new Map((options?.workspaces ?? [])
+    .filter((w) => w.mainDir)
+    .map((w) => [w.mainDir!, { workspaceId: w.workspaceId, label: w.label }])), [options]);
+
+  const home = options?.home ?? '';
+  const recent = options?.recentDirs ?? [];
+  const shown = dir && !recent.some((r) => r.path === dir.path) ? [dir, ...recent] : recent;
+
+  function pick(d: DirInfo) {
+    setDir(d);
+    if (!edited) setName(d.name);
+    setPicker(false);
+    setError('');
+  }
+
+  async function create(mode: 'continue' | 'only') {
+    if (!dir || !name.trim() || busy) return;
+    setBusy(mode);
+    setError('');
+    try {
+      const created = await api.createWorkspace(dir.path, name.trim());
+      navigate(mode === 'continue' ? newAgentHash(created.workspaceId, created.rootPaneId) : '#/');
+    } catch (err) {
+      setError(launchErrorText(err));
+      setBusy(null);
+    }
+  }
+
+  const disabled = !dir || !name.trim() || busy !== null;
+
+  return (
+    <div class="page launch">
+      <div class="dh">
+        <button class="back" aria-label="返回" onClick={() => navigate('#/')}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M15 18l-6-6 6-6" /></svg>
+        </button>
+        <div class="mid"><div class="t">新建工作区</div></div>
+      </div>
+
+      <div class="sect">目录 · 最近用过</div>
+      {!options && !loadError && <div class="note">加载中…</div>}
+      {loadError && <div class="launch-error">{loadError}</div>}
+      {options && (
+        <DirRows dirs={shown} home={home} value={dir?.path ?? null} taken={taken} onPick={pick} onTaken={(id) => navigate(newAgentHash(id))} />
+      )}
+      {options && <button type="button" class="more-link" onClick={() => setPicker(true)}>浏览其他目录 ›</button>}
+      {dir && <DirWarningBar warning={dir.warning} />}
+
+      <div class="sect">名称</div>
+      <input
+        class="field name-field"
+        aria-label="名称"
+        maxLength={40}
+        value={name}
+        onInput={(e) => {
+          setName((e.target as HTMLInputElement).value);
+          setEdited(true);
+        }}
+      />
+      {error && <div class="launch-error">{error}</div>}
+
+      <div class="launch-foot">
+        <div class="where">▸ 在电脑上新建这个工作区，不抢焦点</div>
+        <button class="btn pri" disabled={disabled} onClick={() => void create('continue')}>
+          {busy === 'continue' ? '正在创建…' : '创建，并在里面新建 agent'}
+        </button>
+        <button class="btn sec" disabled={disabled} onClick={() => void create('only')}>
+          {busy === 'only' ? '正在创建…' : '只创建工作区'}
+        </button>
+      </div>
+
+      {picker && options && (
+        <DirPicker
+          title="选择目录"
+          home={home}
+          recentDirs={recent}
+          taken={taken}
+          value={dir?.path ?? null}
+          initialView="browse"
+          onPick={pick}
+          onTaken={(id) => navigate(newAgentHash(id))}
+          onClose={() => setPicker(false)}
+        />
+      )}
+    </div>
+  );
+}

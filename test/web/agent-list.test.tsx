@@ -117,4 +117,16 @@ describe('agent list ui', () => {
     expect(out).toBe(1);
     expect(confirmSpy).not.toHaveBeenCalled();
   });
+
+  it('opens new workspace from the header and new agent from a workspace', () => {
+    const { getByLabelText } = render(
+      <AgentList snapshot={snapshot()} live="open" displayName="my-workstation" onResume={() => {}} onLogout={() => {}} />,
+    );
+    fireEvent.click(getByLabelText('新建工作区'));
+    expect(location.hash).toBe('#/new-workspace');
+    fireEvent.click(getByLabelText('在 my-project 新建 agent'));
+    expect(location.hash).toBe('#/workspace/w1/new');
+    fireEvent.click(getByLabelText('在 infra 新建 agent'));
+    expect(location.hash).toBe('#/workspace/w2/new');
+  });
 });
