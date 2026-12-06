@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { slashCommand } from '../../shared/slash-command.js';
@@ -34,7 +35,7 @@ const HOOKS_EXIT_POLL_MS = 75;
 
 export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
   return async (app) => {
-    const receipts = new OperationReceipts();
+    const receipts = new OperationReceipts({ file: join(d.config.paths.dataDir, 'receipts.json') });
     app.addHook('preHandler', requireSession(d));
     app.addHook('preHandler', requireSameOrigin(d.config));
 
@@ -69,11 +70,11 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         try {
           result = await run();
         } catch (err) {
-          if (err instanceof OperationError && err.code.startsWith('agent_reject_')) {
-            d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, outcome: 'partial' });
-          }
-          if (err instanceof OperationError && err.code === 'agent_outcome_unknown') {
+          // 先判断"结果未知"：agent_reject_followup_unknown 也以 agent_reject_ 开头，但不是 partial
+          if (err instanceof OperationError && err.code.endsWith('_unknown')) {
             d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, outcome: 'unknown' });
+          } else if (err instanceof OperationError && err.code.startsWith('agent_reject_')) {
+            d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, outcome: 'partial' });
           }
           throw err;
         }
@@ -161,8 +162,9 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       (req) => write(req, 'keys', async () => {
         const keys = toHerdrKeys(req.body?.keys);
         const paneId = req.params.paneId;
-        await checkDialog(paneId, req.body?.dialog);
+        // 先确认是 agent 的 pane，再读它的画面
         const raw = await assertAgentTarget(d.agents, paneId, req.headers['x-herdr-agent']);
+        await checkDialog(raw.pane_id, req.body?.dialog);
         await dispatch('agent.send_keys', { target: raw.pane_id, keys });
       }),
     );
@@ -179,8 +181,8 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       '/api/agents/:paneId/reject', (req) => write(req, 'reject', async () => {
       const text = textParam(req.body?.text, 8000, { multiline: true });
       const expected = req.headers['x-herdr-agent'];
-      await checkDialog(req.params.paneId, req.body?.dialog);
       const raw = await assertAgentTarget(d.agents, req.params.paneId, expected);
+      await checkDialog(raw.pane_id, req.body?.dialog);
       await dispatch('agent.send_keys', { target: raw.pane_id, keys: ['esc'] });
       try {
         await d.herdr.request(

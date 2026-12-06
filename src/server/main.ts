@@ -15,6 +15,7 @@ import { liveRoutes } from './live/hub.js';
 import { AgentService } from './agents/service.js';
 import { SeenStore } from './agents/seen.js';
 import { HerdrClient } from './herdr/client.js';
+import { loadIdentityKey, setIdentityKey } from './identity.js';
 
 const root = resolve(import.meta.dirname, '../..');
 
@@ -26,6 +27,8 @@ export function resolveStaticDir(): string {
 
 export function buildDeps(config: Config) {
   const data = config.paths.dataDir;
+  // agent、对话记录和操作回执的标识都用它：持久化后网关重启不会让手机上的页面失效
+  setIdentityKey(loadIdentityKey(join(data, 'identity.key')));
   const herdr = new HerdrClient({ socketPath: config.herdr.socket });
   return {
     config,
