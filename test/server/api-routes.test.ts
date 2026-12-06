@@ -27,6 +27,11 @@ afterEach(async () => {
 });
 
 const claudeScreen = readFileSync(resolve(import.meta.dirname, '../fixtures/screens/claude-bash.txt'), 'utf8');
+const previewScreen = readFileSync(resolve(import.meta.dirname, '../fixtures/screens/question-preview.txt'), 'utf8');
+/** 带预览的 Claude 单选题，光标停在 key 那一项。 */
+const previewFocusedOn = (key: string) =>
+  previewScreen.replace('❯ 3.', '  3.').replace(new RegExp(`^  ${key}\\.`, 'm'), `❯ ${key}.`);
+const PREVIEW_DIALOG = { title: 'The app needs somewhere to keep its records. Which database should it use?', detail: '☐ Database' };
 
 function agent(p: Partial<RawAgent> & { pane_id: string }): RawAgent {
   return {
@@ -798,6 +803,68 @@ describe('agent api', () => {
       payload: { keys: ['1'], dialog: { title: 'Do you want to proceed?', detail: 'rm -rf dist\nRemove build output' } },
     });
     expect(fresh.json()).toEqual({ ok: true });
-    expect(sent('agent.send_keys')[0]!.params.keys).toEqual(['1']);
+    expect(sent('agent.send_keys').map((call) => call.params.keys)).toEqual([['1']]);
+  });
+
+  /** 带预览的单选题：数字键只移动光标，画面在下一次读取时才重绘。 */
+  function previewQuestion(afterDigit?: (key: string) => string) {
+    const screen = { text: previewFocusedOn('3'), next: null as string | null, enterOn: null as string | null };
+    const handlers = {
+      'pane.read': (p: { source: string }) => {
+        const text = p.source === 'visible' ? screen.text : 'x';
+        if (screen.next !== null) {
+          screen.text = screen.next;
+          screen.next = null;
+        }
+        return { type: 'pane_read', read: { text, revision: 1, truncated: false } };
+      },
+      'agent.send_keys': (p: { keys: string[] }) => {
+        const [key] = p.keys;
+        if (key === 'enter') screen.enterOn = screen.text;
+        else if (key && /^[1-9]$/.test(key)) screen.next = afterDigit ? afterDigit(key) : previewFocusedOn(key);
+        return { type: 'agent_send_keys' };
+      },
+    };
+    return { screen, handlers };
+  }
+
+  it('a choice in a Claude question with a preview waits for the cursor, then presses Enter', async () => {
+    const { screen, handlers } = previewQuestion();
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], handlers);
+    const r = await app.inject({
+      method: 'POST', url: `${P}/keys`, headers: await writeHeaders(app, cookie), payload: { keys: ['1'], dialog: PREVIEW_DIALOG },
+    });
+    expect(r.json()).toEqual({ ok: true });
+    expect(sent('agent.send_keys').map((call) => call.params.keys)).toEqual([['1'], ['enter']]);
+    expect(screen.enterOn).toBe(previewFocusedOn('1'));
+  });
+
+  it('does not press Enter when the digit already answered the question', async () => {
+    const { handlers } = previewQuestion(() => '● Using Postgres.\n');
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], handlers);
+    const r = await app.inject({
+      method: 'POST', url: `${P}/keys`, headers: await writeHeaders(app, cookie), payload: { keys: ['1'], dialog: PREVIEW_DIALOG },
+    });
+    expect(r.json()).toEqual({ ok: true });
+    expect(sent('agent.send_keys').map((call) => call.params.keys)).toEqual([['1']]);
+  });
+
+  it('does not press Enter when the cursor never reaches the choice', async () => {
+    const { handlers } = previewQuestion(() => previewFocusedOn('3'));
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], handlers);
+    const r = await app.inject({
+      method: 'POST', url: `${P}/keys`, headers: await writeHeaders(app, cookie), payload: { keys: ['1'], dialog: PREVIEW_DIALOG },
+    });
+    expect(r.statusCode).toBe(409);
+    expect(r.json()).toEqual({ error: 'dialog_choice_unconfirmed' });
+    expect(sent('agent.send_keys').map((call) => call.params.keys)).toEqual([['1']]);
+  });
+
+  it('terminal keys without a pinned dialog are sent as they are', async () => {
+    const { handlers } = previewQuestion();
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], handlers);
+    const r = await app.inject({ method: 'POST', url: `${P}/keys`, headers: await writeHeaders(app, cookie), payload: { keys: ['2'] } });
+    expect(r.json()).toEqual({ ok: true });
+    expect(sent('agent.send_keys').map((call) => call.params.keys)).toEqual([['2']]);
   });
 });

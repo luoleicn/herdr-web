@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { parseDialog } from '../../src/server/dialog.js';
+import { parseDialog, readDialog } from '../../src/server/dialog.js';
 
 const screen = (name: string) => readFileSync(resolve(import.meta.dirname, '../fixtures/screens', name), 'utf8');
 
@@ -49,6 +49,27 @@ describe('parseDialog', () => {
     const d = parseDialog(screen('question.txt') + '\n● 好，用 SQLite。\n\n' + screen('claude-bash.txt'))!;
     expect(d.options).toHaveLength(3);
     expect(d.options[0]!.role).toBe('allow');
+  });
+
+  it('claude question with a preview: options without the preview box', () => {
+    const d = parseDialog(screen('question-preview.txt'))!;
+    expect(d.title).toBe('The app needs somewhere to keep its records. Which database should it use?');
+    expect(d.detail).toBe('☐ Database');
+    expect(d.options.map((o) => [o.key, o.label, o.role])).toEqual([
+      ['1', 'Postgres (Recommended)', 'other'],
+      ['2', 'SQLite', 'other'],
+      ['3', 'Plain JSON files', 'other'],
+    ]);
+  });
+
+  it('reports the focused option and whether a digit only moves the cursor', () => {
+    expect(readDialog(screen('question-preview.txt'))).toMatchObject({ focused: '3', digitOnlyFocuses: true });
+    expect(readDialog(screen('claude-bash.txt'))).toMatchObject({ focused: '1', digitOnlyFocuses: false });
+    expect(readDialog(screen('question.txt'))).toMatchObject({ focused: '1', digitOnlyFocuses: false });
+    // 对话里提到同样的提示文字不算：只看画面底部的按键提示
+    const mentioned = readDialog('● In that menu, press n to add notes.\n\n' + screen('claude-bash.txt'))!;
+    expect(mentioned.digitOnlyFocuses).toBe(false);
+    expect(mentioned.dialog).toEqual(parseDialog(screen('claude-bash.txt')));
   });
 
   it('options without a question fall back to the default title', () => {
