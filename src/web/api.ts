@@ -110,6 +110,7 @@ const launchPost = async <T>(path: string, body: unknown): Promise<T> => {
     return await send();
   } catch (err) {
     if (!(err instanceof OfflineError)) throw err;
+    await new Promise((resolve) => setTimeout(resolve, POST_RETRY_DELAY_MS));
     return send();
   }
 };
