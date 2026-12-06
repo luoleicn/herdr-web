@@ -99,6 +99,18 @@ describe('Composer', () => {
       await waitFor(() => expect(container.querySelector('.attach-item')).toBeNull());
     });
 
+    it('hides the plus button while the agent runs, but keeps a file that was already being picked', async () => {
+      const onUpload: Upload = async () => ({ id: 'up-4', name: 'late.txt' });
+      const props = { placeholder: 'x', onSend: async () => {}, onInterrupt: async () => {}, onUpload };
+      const view = render(<Composer {...props} working={false} />);
+      expect(view.getByRole('button', { name: '添加图片或文件' })).toBeTruthy();
+      view.rerender(<Composer {...props} working />);
+      expect(view.queryByRole('button', { name: '添加图片或文件' })).toBeNull();
+      expect(view.getByText('■ 中断')).toBeTruthy();
+      pick(view.container, file('late.txt'));
+      await view.findByText('late.txt');
+    });
+
     it('lets a pending upload be removed, which cancels it', async () => {
       let signal!: AbortSignal;
       const onUpload: Upload = (_blob, opts) => { signal = opts.signal; return new Promise(() => {}); };
