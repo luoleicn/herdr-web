@@ -43,6 +43,7 @@ export function agentTargetError(e: unknown): string | null {
   if (e instanceof ApiError && e.code === 'operation_busy') return '该 agent 上一个操作仍在处理';
   if (e instanceof ApiError && e.code === 'agent_changed') return '会话已切换，请返回列表重新打开';
   if (e instanceof ApiError && e.code === 'agent_unverified') return '暂时无法确认当前 agent，请重新打开';
+  if (e instanceof ApiError && e.code === 'agent_command_needs_input') return '请按 Esc 返回 Codex 输入框，再重发指令';
   return null;
 }
 

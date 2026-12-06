@@ -157,6 +157,7 @@ code, pre, .mono { font-family: ui-monospace, Menlo, "SF Mono", monospace; }
 .term-box .div { color: #8b8b9a; }
 .term { color: var(--term-fg); font: 12px/1.35 ui-monospace, Menlo, "SF Mono", monospace; white-space: pre-wrap; word-break: break-all; }
 .term.viewport { white-space: pre; word-break: normal; }
+.term.command-wrap { overflow-wrap: anywhere; word-break: normal; }
 .term-hint { padding: 8px 12px 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .keys { display: flex; gap: 5px; padding: 8px 12px 0; }
 .key { flex: 1 1 auto; min-width: 0; height: 38px; padding: 0 6px; border-radius: 10px; background: var(--card); box-shadow: var(--shadow); font: 600 12.5px ui-monospace, Menlo, monospace; white-space: nowrap; }
@@ -165,6 +166,7 @@ code, pre, .mono { font-family: ui-monospace, Menlo, "SF Mono", monospace; }
 .command-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 2px; }
 .command-head h2 { min-width: 0; margin: 0; font: 600 13px ui-monospace, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .command-head button { flex-shrink: 0; min-height: 40px; padding: 0 8px; color: var(--accent); font-size: 13px; }
+.command-notice { padding: 0 2px 8px; }
 .command-panel .term-box { max-height: min(36dvh, 280px); margin: 0; }
 .command-panel .keys { padding: 8px 0 0; }
 

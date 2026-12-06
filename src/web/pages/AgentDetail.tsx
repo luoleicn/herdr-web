@@ -5,7 +5,7 @@ import { kindName, statusLabel } from '../agents-view';
 import { ChatStore } from '../chat-store';
 import type { LiveHandle } from '../live';
 import { navigate } from '../router';
-import { slashCommand } from '../slash-command';
+import { codexModelMenu, slashCommand } from '../../shared/slash-command';
 import { activity, liveState, onChat, screen, snapshot } from '../state';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { ChatView } from '../components/ChatView';
@@ -22,7 +22,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const { paneId, agent } = props;
   const store = useMemo(() => new ChatStore(), [paneId]);
   const [view, setView] = useState<'chat' | 'terminal'>('chat');
-  const [command, setCommand] = useState<{ name: string; uncertain: boolean } | null>(null);
+  const [command, setCommand] = useState<{ name: string; outcome: 'sent' | 'unknown' | 'needs-input'; model: boolean } | null>(null);
   const [reason, setReason] = useState('');
   const [agentId, setAgentId] = useState<string | null>(null);
   const [followupError, setFollowupError] = useState('');
@@ -127,6 +127,10 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
 
   const scr = matchingScreen(screen.value, paneId, viewport);
   const dialog = blocked && !command ? scr?.dialog ?? null : null;
+  const modelMenu = command?.model && scr ? codexModelMenu(scr.text) : null;
+  const commandNotice = command?.outcome === 'needs-input'
+    ? '请按 Esc 返回 Codex 输入框，收起后重发指令'
+    : command?.model && !modelMenu ? '等待 Codex 显示模型菜单' : '';
   function target(): string {
     if (!agentId) throw new ApiError(409, 'agent_unverified');
     return agentId;
@@ -142,16 +146,18 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
     const name = slashCommand(text);
     const id = target();
     const send = name === '/' || (fromTerminal && !name) ? api.text : api.prompt;
-    let uncertain = false;
+    let outcome: 'sent' | 'unknown' | 'needs-input' = 'sent';
     try {
       await send(paneId, name ? text.trim() : text, id);
     } catch (err) {
-      if (!name || !(err instanceof OfflineError || (err instanceof ApiError && err.code === 'agent_outcome_unknown'))) throw err;
-      uncertain = true;
+      if (!name) throw err;
+      if (err instanceof OfflineError || (err instanceof ApiError && err.code === 'agent_outcome_unknown')) outcome = 'unknown';
+      else if (!fromTerminal && err instanceof ApiError && err.code === 'agent_command_needs_input') outcome = 'needs-input';
+      else throw err;
     }
     if (name && latestView.current.view === (fromTerminal ? 'terminal' : 'chat')) {
       if (matchingScreen(screen.peek(), paneId, true)) screen.value = null;
-      setCommand({ name, uncertain });
+      setCommand({ name, outcome, model: agent?.kind === 'codex' && text.trim() === '/model' });
     }
   }
 
@@ -186,7 +192,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         </div>
       )}
       {!dialog && followupError && <div class="comp-error" role="alert">{followupError}</div>}
-      {command?.uncertain && <div class="comp-error" role="alert">指令发送结果未确认，请查看下方画面</div>}
+      {command?.outcome === 'unknown' && <div class="comp-error" role="alert">指令发送结果未确认，请查看下方画面</div>}
       <div class="seg">
         <button class={view === 'chat' ? 'on' : ''} aria-pressed={view === 'chat'} onClick={() => openView('chat')}>
           对话
@@ -241,8 +247,10 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
       {view === 'chat' &&
         (command ? (
           <TerminalView
-            snapshot={scr}
-            command={command.name}
+            snapshot={modelMenu && scr ? { ...scr, text: modelMenu } : scr}
+            command={commandNotice ? 'Codex 当前界面' : command.name}
+            notice={commandNotice}
+            wrap={Boolean(modelMenu)}
             onKey={sendKey}
             onClose={() => setCommand(null)}
           />

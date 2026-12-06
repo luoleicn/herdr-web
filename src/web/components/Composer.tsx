@@ -1,6 +1,6 @@
 import { useRef, useState } from 'preact/hooks';
 import { agentTargetError, ApiError } from '../api';
-import { slashCommand } from '../slash-command';
+import { slashCommand } from '../../shared/slash-command';
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError && e.code === 'agent_blocked') return 'agent 在等你确认，先处理上面的确认卡片';
