@@ -189,6 +189,26 @@ export class AgentService {
     return { raw, transcript, agentId: includeIdentity && owner ? this.agentIdentity(raw, owner, transcript) : null };
   }
 
+  /**
+   * 正在运行的对话：对话记录真实路径 → 窗格 ID；以及定位不到对话的 Claude/Codex 窗格
+   * （例如没装钩子、同目录有多个 Codex），恢复会话前用来避免同一个会话开两次。
+   */
+  async liveTranscripts(): Promise<{ running: Map<string, string>; unconfirmed: Array<{ paneId: string; kind: string; cwd: string }> }> {
+    const agents = normalizeAgents(await this.d.herdr.request<unknown>('agent.list', {}));
+    const running = new Map<string, string>();
+    const unconfirmed: Array<{ paneId: string; kind: string; cwd: string }> = [];
+    for (let i = 0; i < agents.length; i += SUMMARY_CONCURRENCY) {
+      const batch = agents.slice(i, i + SUMMARY_CONCURRENCY);
+      const refs = await Promise.all(batch.map((a) => this.ref(a, agents)));
+      batch.forEach((a, j) => {
+        const ref = refs[j]!;
+        if (ref.format) running.set(ref.path, a.pane_id);
+        else if (a.agent === 'claude' || a.agent === 'codex') unconfirmed.push({ paneId: a.pane_id, kind: a.agent, cwd: a.cwd });
+      });
+    }
+    return { running, unconfirmed };
+  }
+
   cachedTranscript(paneId: string): TranscriptRef | undefined {
     return this.refs.get(paneId)?.ref;
   }

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AgentService } from '../../src/server/agents/service.js';
@@ -78,6 +78,24 @@ async function setup(s: Setup) {
 const sess = (value: string) => ({ agent: 'claude', kind: 'id' as const, value });
 
 describe('AgentService', () => {
+  it('maps live agent panes to their transcript files', async () => {
+    const { svc, config } = await setup({
+      agents: [
+        agent({ pane_id: 'w1:p1', agent_session: sess('sess-chat') }),
+        agent({ pane_id: 'w1:p2', agent: 'codex', cwd: '/repo/p' }),
+        agent({ pane_id: 'w1:p3', agent: 'codex', cwd: '/repo/p' }),
+        agent({ pane_id: 'w1:p4', agent: 'agy', cwd: '/repo/p' }),
+      ],
+    });
+    const { running, unconfirmed } = await svc.liveTranscripts();
+    const file = realpathSync(join(config.paths.claudeProjects, '-repo-my-project', 'sess-chat.jsonl'));
+    expect([...running]).toEqual([[file, 'w1:p1']]);
+    expect(unconfirmed).toEqual([
+      { paneId: 'w1:p2', kind: 'codex', cwd: '/repo/p' },
+      { paneId: 'w1:p3', kind: 'codex', cwd: '/repo/p' },
+    ]);
+  });
+
   it('groups and sorts', async () => {
     const { svc } = await setup({
       agents: [
