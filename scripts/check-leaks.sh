@@ -13,10 +13,9 @@ printf '%s\n' \
   'claude\.ai/(code/(session[_/]|shared?/)|share/)[[:alnum:]_-]{8,}' \
   '(^|[^[:alnum:]_])session_01[[:alnum:]]{16,}' \
   '^[[:blank:]]*Claude-Session:[[:blank:]]*[^[:space:]]' > "$rules"
-# 推送可能包含旧历史。私有清单只用于新建提交时的检查。
-if [ "${1:-}" = --push ]; then
-  :
-elif [ -f "$root/private/leak-patterns.txt" ]; then
+# 推送时只检查远端还没有的对象（见 scan_push），所以私有清单同样适用：
+# 绕过了提交检查（--no-verify、rebase、cherry-pick）的提交也会在推送前被拦下。
+if [ -f "$root/private/leak-patterns.txt" ]; then
   awk '!/^[[:space:]]*(#|$)/' "$root/private/leak-patterns.txt" >> "$rules"
 else
   echo 'check-leaks: 未找到本地敏感词清单，使用内置规则' >&2
@@ -56,6 +55,8 @@ scan_push() {
     fi
   done > "$tmp/refs"
   [ -s "$tmp/refs" ] || return 0
+  # 远端跟踪引用已有的历史不再检查：新建分支时也只看真正新推的对象
+  git for-each-ref --format='^%(objectname)' refs/remotes >> "$tmp/refs"
 
   if ! git rev-list --objects --no-object-names --stdin < "$tmp/refs" > "$tmp/objects" 2>/dev/null; then
     echo 'check-leaks: 无法列出即将推送的对象' >&2
