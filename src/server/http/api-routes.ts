@@ -28,6 +28,9 @@ export interface ApiDeps {
 type PaneParams = { Params: { paneId: string } };
 
 const REJECT_WAIT_MS = 10_000;
+// 离开 Codex 的 Hooks 界面后等它重绘：慢终端上可能要超过半秒
+const HOOKS_EXIT_WAIT_MS = 1500;
+const HOOKS_EXIT_POLL_MS = 75;
 
 export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
   return async (app) => {
@@ -55,15 +58,16 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       return reply.code(500).send({ error: 'internal' });
     });
 
-    function write(req: FastifyRequest<PaneParams>, action: string, run: () => Promise<void>) {
+    function write(req: FastifyRequest<PaneParams>, action: string, run: () => Promise<void | 'skipped'>) {
       const id = req.headers['x-herdr-operation'];
       if (id !== undefined && (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id))) throw new PolicyError('bad_request');
       const key = id ? `${req.deviceId}:${id}` : null;
       const paneId = req.params.paneId;
       const fingerprint = key ? opaqueIdentity('operation', [paneId, action, req.headers['x-herdr-agent'], req.body]) : '';
       return receipts.run(paneId, key, fingerprint, async () => {
+        let result: void | 'skipped';
         try {
-          await run();
+          result = await run();
         } catch (err) {
           if (err instanceof OperationError && err.code.startsWith('agent_reject_')) {
             d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, outcome: 'partial' });
@@ -73,7 +77,8 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
           }
           throw err;
         }
-        d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, outcome: 'done' });
+        // 实际没有发给 agent 的请求（例如模型菜单已经打开）记为 skipped，不记 done
+        d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, outcome: result === 'skipped' ? 'skipped' : 'done' });
         return { ok: true };
       });
     }
@@ -100,8 +105,8 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
           const current = await assertAgentTarget(d.agents, paneId, expected);
           if (current.agent_status === 'working' || current.agent_status === 'blocked') break;
           await dispatch('agent.send_keys', { target: paneId, keys: ['esc'] });
-          for (let attempt = 0; attempt < 4; attempt++) {
-            await delay(75);
+          for (let waited = 0; waited < HOOKS_EXIT_WAIT_MS; waited += HOOKS_EXIT_POLL_MS) {
+            await delay(HOOKS_EXIT_POLL_MS);
             view = await read();
             if (view !== hooksView && view !== 'other') break;
           }
@@ -147,7 +152,8 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       const text = textParam(req.body?.text, 8000, { multiline: true });
       const expected = req.headers['x-herdr-agent'];
       const raw = await assertAgentTarget(d.agents, req.params.paneId, expected);
-      if (await prepareSlashInput(raw, expected, text)) await dispatch('agent.prompt', { target: raw.pane_id, text });
+      if (!(await prepareSlashInput(raw, expected, text))) return 'skipped';
+      await dispatch('agent.prompt', { target: raw.pane_id, text });
     }));
 
     app.post<PaneParams & { Body: { keys?: unknown; dialog?: { title?: unknown; detail?: unknown } } }>(

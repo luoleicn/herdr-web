@@ -9,7 +9,7 @@ const plainLine = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, '').trim();
 export function codexInputVisible(screen: string): boolean {
   // Menu options also start with ›. Match the empty composer near the status line.
   return screen.split(/\r?\n/).map(plainLine).filter(Boolean).slice(-4)
-    .some((line) => /^[›»](?:\s+Ask Codex to do anything)?$/.test(line));
+    .some((line) => /^[›»](?:\s+(?:Ask Codex to do anything|Ask a follow-up question))?$/.test(line));
 }
 
 export function codexModelMenu(screen: string): string | null {

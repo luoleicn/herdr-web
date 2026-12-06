@@ -74,8 +74,8 @@ export function TerminalView(props: TerminalProps) {
   );
   const controls = (
     <>
-      <KeyBar menu={Boolean(props.command)} escapeOnly={Boolean(props.notice)}
-        disabled={keyPending || Boolean(props.onClose && !props.snapshot)} onKey={(key) => void sendKey(key)} />
+      <KeyBar menu={Boolean(props.command)} escapeOnly={Boolean(props.notice)} disabled={keyPending}
+        escapeOnlyEnabled={Boolean(props.onClose && !props.snapshot)} onKey={(key) => void sendKey(key)} />
       {error && <div class="comp-error" role="alert">{error}</div>}
       {props.onClose && (keyPending || feedback) && <div class="term-hint" role="status">{keyPending ? '正在更新画面…' : feedback}</div>}
     </>

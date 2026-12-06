@@ -145,6 +145,42 @@ describe('agent api', () => {
     expect(sent('agent.send_keys')).toHaveLength(0);
   });
 
+  it('accepts the follow-up placeholder as an empty Codex input', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent: 'codex' })], {
+      'pane.read': () => ({ read: { text: '────────\n› Ask a follow-up question\n────────\n  fixture medium · /repo/p', revision: 1, truncated: false } }),
+    });
+    const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '/status' }, headers: await writeHeaders(app, cookie) });
+    expect(r.statusCode).toBe(200);
+    expect(sent('agent.prompt').map((call) => call.params.text)).toEqual(['/status']);
+  });
+
+  it('waits for a slow Codex redraw after leaving Hooks before giving up', async () => {
+    const hooks = 'PreToolUse hooks\nTurn hooks on or off. Your changes are saved automatically.\nesc back';
+    const composer = '────────\n› Ask Codex to do anything\n────────\n  fixture medium · /repo/p';
+    let readsAfterEsc = -1;
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent: 'codex' })], {
+      'pane.read': () => {
+        if (readsAfterEsc >= 0) readsAfterEsc++;
+        return { read: { text: readsAfterEsc >= 8 ? composer : hooks, revision: 1, truncated: false } };
+      },
+      'agent.send_keys': () => { readsAfterEsc = 0; return { type: 'agent_send_keys' }; },
+    });
+    const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '/model' }, headers: await writeHeaders(app, cookie) });
+    expect(r.statusCode).toBe(200);
+    expect(sent('agent.send_keys').map((call) => call.params.keys)).toEqual([['esc']]);
+    expect(sent('agent.prompt').map((call) => call.params.text)).toEqual(['/model']);
+  });
+
+  it('audits a /model request that found the picker already open as skipped', async () => {
+    const { app, cookie, config } = await setup([agent({ pane_id: 'w1:p1', agent: 'codex' })], {
+      'pane.read': () => ({ read: { text: 'Select Model and Effort\n› 1. Fixture A\nenter select · esc back', revision: 1, truncated: false } }),
+    });
+    const r = await app.inject({ method: 'POST', url: `${P}/prompt`, payload: { text: '/model' }, headers: await writeHeaders(app, cookie) });
+    expect(r.statusCode).toBe(200);
+    expect(sent('agent.prompt')).toHaveLength(0);
+    expect(audit(config.paths.stateDir).at(-1)).toMatchObject({ action: 'prompt', paneId: 'w1:p1', outcome: 'skipped' });
+  });
+
   it('reuses one receipt for concurrent retries and rejects a changed request', async () => {
     const { app, cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
     const headers = { ...await writeHeaders(app, cookie), 'x-herdr-operation': 'aabbccdd-10aa-40bb-8c00-aabbccddeeff' };

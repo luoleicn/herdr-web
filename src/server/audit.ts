@@ -5,7 +5,7 @@ export interface AuditEntry {
   deviceId: string | null;
   action: string;
   paneId?: string;
-  outcome?: 'done' | 'partial' | 'unknown';
+  outcome?: 'done' | 'skipped' | 'partial' | 'unknown';
 }
 
 /** 审计日志：JSONL，每行带 ts；目录 0700、文件 0600。 */
