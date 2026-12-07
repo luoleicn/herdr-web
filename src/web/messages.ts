@@ -128,6 +128,7 @@ export const messages = {
   openTerminal: ['去终端视图处理', 'Open terminal'],
   askAlternative: ['或者告诉 {name} 换个做法…', 'Or ask {name} to try another approach…'],
   typeAnswer: ['输入你的回答…', 'Type your answer…'],
+  submitChoices: ['提交', 'Submit'],
   ownAnswer: ['自己输入回答', 'Type an answer'],
   choiceIncomplete: ['没有选上：这道题可能要多选或输入文字，请到终端里继续', 'Not selected. This question may need several choices or typed text. Continue in the terminal.'],
   loadHistoryFailed: ['加载历史失败，点上方按钮重试', 'Couldn\'t load history. Tap the button above to retry.'],

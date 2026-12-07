@@ -12,6 +12,9 @@ const MAX_DETAIL_LINES = 6;
 const PREVIEW_HINT = /\bn to add notes\b/;
 const HINT_LINES = 3;
 const PREVIEW_COLUMN = /\s{2,}[│┌└├].*$/;
+// Claude 多选题（Claude Code 2.1）：选项前有勾选框 [ ] / [✔]，最后一个选项下面是不带编号的 Submit 行
+const CHECKBOX = /^\[(.)\]\s+/u;
+const SUBMIT_ROW = /^(?:❯\s*)?Submit$/;
 export const DEFAULT_TITLE = DEFAULT_DIALOG_TITLE;
 
 function normalize(line: string): string {
@@ -35,7 +38,8 @@ function classify(label: string): Pick<DialogOption, 'role' | 'labelZh'> {
 
 function cleanDetail(lines: string[]): string {
   return lines
-    .map((l) => l.replace(/^\$\s+/, '').trim())
+    // 多选题标题栏里的 ☒ 只表示「这一题已经勾了」：统一成 ☐，勾选前后仍算同一道题
+    .map((l) => l.replace(/^\$\s+/, '').replace(/☒/g, '☐').trim())
     .filter((l) => l.length > 0)
     .join('\n');
 }
@@ -46,6 +50,8 @@ export interface ScreenDialog {
   focused: string | null;
   /** 数字键只把光标移到那一项，还要按回车才选中。 */
   digitOnlyFocuses: boolean;
+  /** 多选题的光标停在 Submit 行上。 */
+  submitFocused: boolean;
 }
 
 export function parseDialog(screen: string): Dialog | null {
@@ -72,6 +78,7 @@ export function readDialog(screen: string): ScreenDialog | null {
   const first = matchOption(lines[last]!)!;
   found.push({ num: first.num, index: last, text: first.text, focused: first.focused });
   let cursor = last;
+  let submitFocused = false;
   for (let k = first.num - 1; k >= 1; k--) {
     let hit = -1;
     for (let j = cursor - 1; j >= Math.max(0, cursor - MAX_GAP); j--) {
@@ -87,20 +94,26 @@ export function readDialog(screen: string): ScreenDialog | null {
       .map((l) => l.trim())
       .filter((l) => l.length > 0 && !matchOption(l));
     const m = matchOption(lines[hit]!)!;
-    found.unshift({ num: k, index: hit, text: [m.text, ...cont].join(' '), focused: m.focused });
+    // 多选题的 Submit 行不是选项说明
+    const rows = CHECKBOX.test(m.text) ? cont.filter((l) => !SUBMIT_ROW.test(l)) : cont;
+    if (rows.length < cont.length) submitFocused ||= cont.some((l) => SUBMIT_ROW.test(l) && l.startsWith('❯'));
+    found.unshift({ num: k, index: hit, text: [m.text, ...rows].join(' '), focused: m.focused });
     cursor = hit;
   }
   if (found.length < 2) return null;
 
   const options: DialogOption[] = found.map((f) => {
-    const label = f.text.replace(KEY_HINT, '').trim();
-    return { key: String(f.num), label, ...classify(label) };
+    const box = CHECKBOX.exec(f.text);
+    const label = f.text.slice(box?.[0].length ?? 0).replace(KEY_HINT, '').trim();
+    return { key: String(f.num), label, ...classify(label), ...(box ? { checked: box[1] !== ' ' } : {}) };
   });
+  const multiSelect = options.filter((o) => o.checked !== undefined).length >= 2;
 
   const result = (dialog: Dialog): ScreenDialog => ({
-    dialog,
+    dialog: multiSelect ? { ...dialog, multiSelect: true } : dialog,
     focused: found.find((f) => f.focused)?.num.toString() ?? null,
     digitOnlyFocuses,
+    submitFocused: multiSelect && submitFocused,
   });
   const optStart = found[0]!.index;
   let titleIndex = -1;

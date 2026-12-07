@@ -383,6 +383,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
             onChoose={async (key) =>
               void (await api.keys(paneId, [key as ClientKey], target(), { title: dialog.title, detail: dialog.detail }))
             }
+            onAnswer={async (key, text) => void (await api.answer(paneId, key, text, target(), { title: dialog.title, detail: dialog.detail }))}
+            onSubmit={async () => void (await api.submit(paneId, target(), { title: dialog.title, detail: dialog.detail }))}
             onRejectWithMessage={async (text) => {
               setFollowupError('');
               setFollowupStale(false);

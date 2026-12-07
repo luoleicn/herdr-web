@@ -52,8 +52,9 @@ const HOOKS_EXIT_POLL_MS = 75;
 // 选择后读画面确认：光标到位、题目离开画面
 const CHOICE_WAIT_MS = 1500;
 const CHOICE_POLL_MS = 100;
-// 多选题勾选前后只差选项前的勾选框，仍算同一道题
-const CHECKBOX = /^(?:\[.?\]|[☐☑☒◯◉○●])\s+/u;
+// 多选题从光标处走到 Submit 行最多按几下
+const MAX_SUBMIT_STEPS = 12;
+const ANSWER_MAX = 2000;
 const MAX_IMAGE_REQUESTS = 4;
 const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
 
@@ -181,13 +182,47 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
     const sameDialog = (now: ScreenDialog | null, seen: { title?: unknown; detail?: unknown } | undefined) =>
       !!now && now.dialog.title === seen?.title && now.dialog.detail === seen?.detail;
 
-    /** 同一道题：标题、说明和选项都没变（不看光标位置和勾选框）。 */
+    /** 同一道题：标题、说明和选项文字都没变（不看光标位置和勾选状态）。 */
     const sameQuestion = (now: ScreenDialog | null, before: ScreenDialog) =>
       sameDialog(now, before.dialog) && now!.dialog.options.length === before.dialog.options.length &&
-      now!.dialog.options.every((o, i) => {
-        const b = before.dialog.options[i]!;
-        return o.key === b.key && o.label.replace(CHECKBOX, '') === b.label.replace(CHECKBOX, '');
-      });
+      now!.dialog.options.every((o, i) => o.key === before.dialog.options[i]!.key && o.label === before.dialog.options[i]!.label);
+
+    const incomplete = () => new OperationError('dialog_choice_incomplete', 409);
+
+    /**
+     * 用自己的话回答 Claude 的选择题：按数字把光标移到「Type something.」，打字，等画面显示出来再按回车，
+     * 跟在电脑上作答一样。每一步都等画面确认，不把几个键一起发。
+     */
+    async function answer(markTouched: () => void, paneId: string, key: string, text: string, before: ScreenDialog) {
+      const original = before.dialog.options.find((o) => o.key === key)!.label;
+      await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: [key] });
+      const focus = await watchDialog(paneId, (now) => !sameDialog(now, before.dialog) ? 'left' : now!.focused === key ? 'focused' : undefined);
+      if (focus !== 'focused') throw incomplete();
+      await dispatch(markTouched, 'pane.send_text', { pane_id: paneId, text });
+      // 打的字显示在这一项上（替换掉「Type something.」）才按回车
+      const typed = await watchDialog(paneId, (now) => !sameDialog(now, before.dialog) ? false
+        : (now!.focused === key && now!.dialog.options.find((o) => o.key === key)?.label !== original) || undefined);
+      if (!typed) throw incomplete();
+      await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: ['enter'] });
+      if (!await watchDialog(paneId, (now) => !sameDialog(now, before.dialog) || undefined)) throw incomplete();
+    }
+
+    /** 提交多选题：把光标一步步移到选项下面的 Submit 行（每一步等画面确认），再按回车。 */
+    async function submit(markTouched: () => void, paneId: string, before: ScreenDialog) {
+      let now: ScreenDialog = before;
+      for (let step = 0; step < MAX_SUBMIT_STEPS && !now.submitFocused; step++) {
+        // Submit 行在勾选框选项下面：光标在勾选框选项上就往下，否则（例如在 Chat about this 上）往上
+        const from = now.focused;
+        const onBox = now.dialog.options.find((o) => o.key === from)?.checked !== undefined;
+        await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: [onBox ? 'down' : 'up'] });
+        const moved = await watchDialog(paneId, (s) => !sameDialog(s, before.dialog) ? null : (s!.focused !== from || s!.submitFocused) ? s : undefined);
+        if (!moved) throw incomplete();
+        now = moved;
+      }
+      if (!now.submitFocused) throw incomplete();
+      await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: ['enter'] });
+      if (!await watchDialog(paneId, (s) => !sameDialog(s, before.dialog) || undefined)) throw incomplete();
+    }
 
     async function checkDialog(paneId: string, seen: { title?: unknown; detail?: unknown } | undefined) {
       if (seen === undefined) return null;
@@ -213,6 +248,14 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
      */
     async function choose(markTouched: () => void, paneId: string, key: string, before: ScreenDialog) {
       await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: [key] });
+      // 多选题：数字只切换这一项的勾选，勾选状态变了就算成功；提交走 /submit
+      const was = before.dialog.multiSelect ? before.dialog.options.find((o) => o.key === key)?.checked : undefined;
+      if (was !== undefined) {
+        const ticked = await watchDialog(paneId, (now) =>
+          !sameDialog(now, before.dialog) || now!.dialog.options.find((o) => o.key === key)?.checked !== was || undefined);
+        if (!ticked) throw new OperationError('dialog_choice_incomplete', 409);
+        return;
+      }
       if (before.digitOnlyFocuses) {
         const focus = await watchDialog(paneId, (now) => !sameQuestion(now, before) ? 'left' : now!.focused === key ? 'focused' : undefined);
         if (focus === 'left') return;
@@ -306,6 +349,31 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
           return;
         }
         await dispatch(markTouched, 'agent.send_keys', { target: raw.pane_id, keys });
+      }),
+    );
+
+    app.post<PaneParams & { Body: { key?: unknown; text?: unknown; dialog?: { title?: unknown; detail?: unknown } } }>(
+      '/api/agents/:paneId/answer',
+      (req) => write(req, 'answer', async (markTouched) => {
+        const key = req.body?.key;
+        if (typeof key !== 'string' || !/^[1-9]$/.test(key) || req.body?.dialog === undefined) throw new PolicyError('bad_request');
+        // 选择题的输入框只有一行：换行会被当成提交
+        const text = textParam(req.body?.text, ANSWER_MAX, { multiline: false });
+        const raw = await assertAgentTarget(d.agents, req.params.paneId, req.headers['x-herdr-agent']);
+        const now = (await checkDialog(raw.pane_id, req.body.dialog))!;
+        if (now.dialog.multiSelect || !now.dialog.options.some((o) => o.key === key && o.role === 'input')) throw new PolicyError('bad_request');
+        await answer(markTouched, raw.pane_id, key, text, now);
+      }),
+    );
+
+    app.post<PaneParams & { Body: { dialog?: { title?: unknown; detail?: unknown } } }>(
+      '/api/agents/:paneId/submit',
+      (req) => write(req, 'submit', async (markTouched) => {
+        if (req.body?.dialog === undefined) throw new PolicyError('bad_request');
+        const raw = await assertAgentTarget(d.agents, req.params.paneId, req.headers['x-herdr-agent']);
+        const now = (await checkDialog(raw.pane_id, req.body.dialog))!;
+        if (!now.dialog.multiSelect) throw new PolicyError('bad_request');
+        await submit(markTouched, raw.pane_id, now);
       }),
     );
 

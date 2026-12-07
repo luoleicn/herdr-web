@@ -554,6 +554,40 @@ describe('AgentDetail', () => {
     expect(page.queryByText('已在电脑上「p」工作区新开标签页')).toBeNull();
   });
 
+  it('answers a question in your own words and submits a multi-select through their own routes', async () => {
+    const paneId = 'w1:p1';
+    const color = { title: 'Which color do you want?', detail: '☐ Color', options: [
+      { key: '1', label: 'Red', labelZh: null, role: 'other' },
+      { key: '2', label: 'Type something.', labelZh: '自己输入回答', role: 'input' },
+    ] };
+    const fruit = { title: 'Which fruits do you want?', detail: 'Fruit', multiSelect: true, options: [
+      { key: '1', label: 'Apple', labelZh: null, role: 'other', checked: true },
+      { key: '2', label: 'Pear', labelZh: null, role: 'other', checked: false },
+    ] };
+    let dialog: object = color;
+    const posts: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') posts.push({ url, body: JSON.parse(String(init.body)) });
+      const body = url.endsWith('/chat') ? { mode: 'chat', items: [], before: null, end: 10, transcriptId: 'fixture', agentId: 'agent' }
+        : url.includes('/screen') ? { paneId, text: 'question', revision: 1, dialog }
+        : { ok: true };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    }));
+    const live = liveStub();
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'blocked' })} live={live} />);
+    const box = await page.findByPlaceholderText('输入你的回答…');
+    fireEvent.input(box, { target: { value: 'Green please' } });
+    fireEvent.click(page.getByLabelText('发送'));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({ url: '/herdr/api/agents/w1%3Ap1/answer', body: { key: '2', text: 'Green please', dialog: { title: color.title, detail: color.detail } } });
+
+    dialog = fruit;
+    handleServerMsg({ type: 'screen', snapshot: { paneId, text: 'question 2', revision: 2, dialog: fruit as never } });
+    fireEvent.click(await page.findByRole('button', { name: '提交' }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toEqual({ url: '/herdr/api/agents/w1%3Ap1/submit', body: { dialog: { title: fruit.title, detail: fruit.detail } } });
+  });
+
   it('uses the launch draft only once, even when the composer comes back after an approval', async () => {
     const paneId = 'w1:p1';
     const dialog = { title: '需要你确认', detail: 'rm -rf dist', options: [
