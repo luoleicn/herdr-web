@@ -9,6 +9,19 @@ afterEach(cleanup);
 const items: ChatItem[] = Array.from({ length: 5 }, (_, i) => ({ kind: 'user', id: `m${i}`, ts: null, text: `合成消息 ${i}` }));
 
 describe('ChatView', () => {
+  it('renders formulas in replies and user bubbles while keeping user text literal', () => {
+    const view = render(<ChatView paneId="fixture" before={null} onLoadOlder={async () => {}} items={[
+      { kind: 'user', id: 'prompt', ts: null, text: '**比较** <x>\n$x^2$ 和 `$y$`' },
+      { kind: 'assistant', id: 'reply', ts: null, markdown: String.raw`\[\frac{x}{2}\]` },
+    ]} />);
+    const user = view.container.querySelector('.me')!;
+    expect(user.textContent).toContain('**比较** <x>\n');
+    expect(user.textContent).toContain(' 和 `$y$`');
+    expect(user.querySelectorAll('math')).toHaveLength(1);
+    expect(user.querySelector('msup')).toBeTruthy();
+    expect(view.container.querySelector('.ai math[display="block"] mfrac')).toBeTruthy();
+  });
+
   it('shows attachments under a sent message and marks expired attachment images', () => {
     const sent: ChatItem[] = [{
       kind: 'user', id: 'u1', ts: null, text: '',

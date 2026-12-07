@@ -4,12 +4,16 @@ import { Fragment, type ComponentChildren } from 'preact';
 import { memo } from 'preact/compat';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ChatItem } from '../../shared/types';
-import { renderMarkdown } from '../markdown';
+import { renderMarkdown, renderMessageText } from '../markdown';
 import { ToolRow } from './ToolRow';
 import { ChatImages } from './ChatImages';
 
 const AssistantMessage = memo(({ id, markdown }: { id?: string; markdown: string }) => (
   <div class="ai" data-item-id={id} dangerouslySetInnerHTML={{ __html: renderMarkdown(markdown) }} />
+));
+
+const UserMessage = memo(({ id, text }: { id?: string; text: string }) => (
+  <div class="me" data-item-id={id} dangerouslySetInnerHTML={{ __html: renderMessageText(text) }} />
 ));
 
 interface ScrollAnchor {
@@ -163,7 +167,7 @@ export function ChatView(props: {
             {divider && <div class="div">{divider}</div>}
             {it.kind === 'user' && (it.images?.length || it.files?.length ? (
               <div class="me-group" data-item-id={it.id}>
-                {it.text && <div class="me">{messageExcerpt(it.text, it.excerpt)}</div>}
+                {it.text && <UserMessage text={messageExcerpt(it.text, it.excerpt)} />}
                 <ChatImages images={it.images} paneId={props.paneId} />
                 {it.files?.length ? (
                   <div class="attach-files">
@@ -171,7 +175,7 @@ export function ChatView(props: {
                   </div>
                 ) : null}
               </div>
-            ) : <div class="me" data-item-id={it.id}>{messageExcerpt(it.text, it.excerpt)}</div>)}
+            ) : <UserMessage id={it.id} text={messageExcerpt(it.text, it.excerpt)} />)}
             {it.kind === 'assistant' && (
               it.images?.length ? <div data-item-id={it.id}>
                 {it.markdown && <AssistantMessage markdown={messageExcerpt(it.markdown, it.excerpt)} />}
