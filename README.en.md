@@ -213,6 +213,10 @@ The gateway accepts explicit image references within the project and within conf
 
 The gear at the top right of the home screen opens settings, where you can choose 简体中文 or English, switch themes, or sign out. The interface defaults to Simplified Chinese, and your language and theme are saved in the current browser.
 
+### Home screen order
+
+Workspaces follow their Herdr numbers. Within each workspace, agents are grouped by status: needs your input, finished but not yet viewed, running, and everything else. Within a group, the newest come first: running agents by when the current run started, and the rest by the last activity time shown on the card, so running agents don't swap places as they write. Ties and unknown times fall back to the order the panes were created. Opening an agent's chat marks it as viewed.
+
 ### Create workspaces and agents
 
 The ＋ at the top right of the home screen creates a Herdr workspace. Pick a directory (recently used, or browse), and the name defaults to the directory name. The ＋ next to each workspace title starts an agent in that workspace, with two tabs:

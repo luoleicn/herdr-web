@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AgentService } from '../../src/server/agents/service.js';
@@ -111,6 +111,44 @@ describe('AgentService', () => {
     expect(snap.displayName).toBe('my-workstation');
     expect(snap.groups.map((g) => g.label)).toEqual(['my-project', 'infra']);
     expect(snap.groups[0]!.agents.map((a) => a.paneId)).toEqual(['w1:p2', 'w1:p4', 'w1:p3', 'w1:p1']);
+  });
+
+  it('orders each tier by latest activity and running agents by when they started, newest first', async () => {
+    const chat = (pane: string, session: string, status: RawAgent['agent_status'] = 'idle', seq = 1) =>
+      agent({ pane_id: pane, agent_status: status, state_change_seq: seq, agent_session: sess(session) });
+    const { svc, state, config } = await setup({
+      agents: [chat('w1:p1', 'sess-old'), chat('w1:p2', 'sess-new'), chat('w1:p3', 'sess-first'),
+        chat('w1:pA', 'sess-second'), chat('w1:p4', 'sess-unknown', 'working')],
+    });
+    const written = (session: string, at: number) => {
+      const file = join(config.paths.claudeProjects, '-repo-my-project', `${session}.jsonl`);
+      writeFileSync(file, prompt('合成任务') + '\n');
+      utimesSync(file, at / 1000, at / 1000);
+    };
+    written('sess-old', clock.now - 50_000);
+    written('sess-new', clock.now - 10_000);
+    written('sess-first', clock.now - 60_000);
+    written('sess-second', clock.now - 60_000);
+    written('sess-unknown', clock.now);
+    const order = async () => (await svc.list()).groups[0]!.agents.map((a) => a.paneId);
+    await order();
+    // p3 starts first, pA a second later; p4 was already running before the gateway saw it
+    clock.now += 1000;
+    state.agents = state.agents.map((a) => (a.pane_id === 'w1:p3' ? { ...a, agent_status: 'working', state_change_seq: 2 } : a));
+    await order();
+    clock.now += 1000;
+    state.agents = state.agents.map((a) => (a.pane_id === 'w1:pA' ? { ...a, agent_status: 'working', state_change_seq: 2 } : a));
+    await order();
+    // p3 keeps writing: its activity is now the newest, but it started earlier than pA
+    written('sess-first', clock.now + 5000);
+    expect(await order()).toEqual(['w1:pA', 'w1:p3', 'w1:p4', 'w1:p2', 'w1:p1']);
+  });
+
+  it('breaks ties by pane creation order, reading herdr pane numbers as base 36', async () => {
+    const { svc } = await setup({
+      agents: ['w1:pB', 'w1:p10', 'w1:p2', 'w1:pA'].map((pane_id) => agent({ pane_id })),
+    });
+    expect((await svc.list()).groups[0]!.agents.map((a) => a.paneId)).toEqual(['w1:p2', 'w1:pA', 'w1:pB', 'w1:p10']);
   });
 
   it('title and cwdName', async () => {

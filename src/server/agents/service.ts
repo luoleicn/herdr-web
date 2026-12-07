@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import { paneOrdinal } from '../herdr/pane-order.js';
 import type { AgentStatus, AgentSummary, AgentsSnapshot, Dialog, WorkspaceGroup } from '../../shared/types.js';
 import type { Config } from '../config.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
@@ -43,11 +44,6 @@ function firstNonEmptyLine(text: string): string {
 
 function clip(s: string): string {
   return s.length > PREVIEW_MAX ? `${s.slice(0, PREVIEW_MAX)}…` : s;
-}
-
-function paneNumber(paneId: string): number {
-  const m = /:p(\d+)$/.exec(paneId);
-  return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER;
 }
 
 export class AgentService {
@@ -125,7 +121,8 @@ export class AgentService {
         .map((w) => ({
           workspaceId: w.workspace_id,
           label: w.label,
-          agents: summaries.filter((s) => s.workspaceId === w.workspace_id).sort(compareAgents),
+          agents: summaries.filter((s) => s.workspaceId === w.workspace_id)
+            .sort((a, b) => compareAgents(a, b, (s) => this.changes.get(s.paneId)?.at ?? null)),
         }));
       return { herdr: 'ok', displayName, groups };
     } catch (e) {
@@ -303,8 +300,24 @@ export class AgentService {
 
 const RANK: Record<AgentStatus, number> = { blocked: 0, working: 2, done: 3, idle: 3, unknown: 3 };
 
-function compareAgents(a: AgentSummary, b: AgentSummary): number {
-  const ra = a.unseen && a.status !== 'blocked' ? 1 : RANK[a.status];
-  const rb = b.unseen && b.status !== 'blocked' ? 1 : RANK[b.status];
-  return ra - rb || paneNumber(a.paneId) - paneNumber(b.paneId);
+function tier(s: AgentSummary): number {
+  return s.unseen && s.status !== 'blocked' ? 1 : RANK[s.status];
+}
+
+/**
+ * 先按级别（等你处理、完成未读、运行中、其他），级别内新的在前：
+ * 运行中的按这一轮开始的时间（运行时不停写记录，按最后活动排会来回跳），其余按卡片上的最后活动时间。
+ * 时间未知的排在后面，再按窗格创建顺序。
+ */
+function compareAgents(a: AgentSummary, b: AgentSummary, startedAt: (s: AgentSummary) => number | null): number {
+  const byTier = tier(a) - tier(b);
+  if (byTier !== 0) return byTier;
+  const ta = a.status === 'working' ? startedAt(a) : a.lastActivityAt;
+  const tb = b.status === 'working' ? startedAt(b) : b.lastActivityAt;
+  if (ta !== tb) {
+    if (ta === null) return 1;
+    if (tb === null) return -1;
+    return tb - ta;
+  }
+  return paneOrdinal(a.paneId) - paneOrdinal(b.paneId);
 }
