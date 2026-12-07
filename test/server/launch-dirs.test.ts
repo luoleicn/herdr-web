@@ -59,6 +59,9 @@ describe('directory helpers', () => {
     expect(mainDirectory([p('w1:p1', '/a'), p('w1:p2', '/b'), p('w1:p3', '/b'), p('w2:p1', '/a', false, 'w2'), p('w2:p2', '/a', false, 'w2')], 'w1')).toBe('/b');
     expect(mainDirectory([p('w1:p1', '/a'), p('w1:p2', '/b', true)], 'w1')).toBe('/b');
     expect(mainDirectory([p('w1:p12', '/b'), p('w1:p3', '/a')], 'w1')).toBe('/a');
+    // herdr 从 10 起用字母写窗格号（36 进制）：pB 比 pA 新，p10 比 pZ 新
+    expect(mainDirectory([p('w1:pB', '/b'), p('w1:pA', '/a')], 'w1')).toBe('/a');
+    expect(mainDirectory([p('w1:p10', '/b'), p('w1:pZ', '/a')], 'w1')).toBe('/a');
     expect(mainDirectory([p('w1:p1', '')], 'w1')).toBeNull();
     expect(mainDirectory([], 'w1')).toBeNull();
   });

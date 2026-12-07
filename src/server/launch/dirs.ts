@@ -1,4 +1,5 @@
 import { opendir, realpath, stat } from 'node:fs/promises';
+import { paneOrdinal } from '../herdr/pane-order.js';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import type { DirInfo, DirListing, DirWarning } from '../../shared/types.js';
 import type { RawPane } from '../herdr/types.js';
@@ -79,8 +80,6 @@ export async function browseDir(input: string, home: string): Promise<DirListing
   return { ...(await describe(path, realHome)), parent, entries, truncated: names.length > BROWSE_MAX };
 }
 
-const paneNumber = (id: string) => Number(/:p(\d+)$/.exec(id)?.[1] ?? Number.MAX_SAFE_INTEGER);
-
 /** 工作区最常用的目录：窗格 cwd 出现最多的；并列时取焦点窗格的，再并列取窗格号最小的。 */
 export function mainDirectory(panes: RawPane[], workspaceId: string): string | null {
   const own = panes.filter((p) => p.workspace_id === workspaceId && p.cwd);
@@ -91,5 +90,5 @@ export function mainDirectory(panes: RawPane[], workspaceId: string): string | n
   const tied = own.filter((p) => counts.get(p.cwd) === best);
   const focused = tied.find((p) => p.focused);
   if (focused) return focused.cwd;
-  return tied.reduce((a, b) => (paneNumber(b.pane_id) < paneNumber(a.pane_id) ? b : a)).cwd;
+  return tied.reduce((a, b) => (paneOrdinal(b.pane_id) < paneOrdinal(a.pane_id) ? b : a)).cwd;
 }
