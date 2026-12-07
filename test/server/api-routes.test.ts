@@ -946,12 +946,20 @@ describe('agent api', () => {
    * 模拟 Claude 的选择题：按键改变状态，画面在下一次读取时才重绘。
    * stuck：按键不起作用（画面一直不变）。
    */
-  function claudeQuestion(kind: 'plain' | 'multi', opts: { stuck?: boolean } = {}) {
-    const q = { focus: '1', typed: '', checked: new Set<string>(), done: false, enterOn: '' };
+  function claudeQuestion(kind: 'plain' | 'multi', opts: { stuck?: boolean; afterSubmit?: 'review' | 'next' } = {}) {
+    // 和 Claude Code 2.1.337 实测一致：单选题按数字移动光标；多选题按数字只切换勾选、光标不动，
+    // 打的字只进光标所在的「Type something」行（并自动勾上）；Submit 行回车后出现确认步骤
+    const q = { focus: '1', typed: '', checked: new Set<string>(), stage: 'question' as 'question' | 'review' | 'next' | 'done', enterOn: '', log: [] as string[] };
+    const fruit: Record<string, string> = { '1': 'Apple', '2': 'Pear' };
     const render = () => {
-      if (q.done) return kind === 'plain' ? `● Answered: ${q.typed}\n` : reviewFixture;
+      if (q.stage === 'done') return `● Answered: ${kind === 'plain' ? q.typed : [...q.checked].sort().map((k) => fruit[k] ?? q.typed).join(', ')}\n`;
+      if (q.stage === 'next') return plainFixture;
+      if (q.stage === 'review') {
+        const answers = [...q.checked].sort().map((k) => fruit[k] ?? q.typed).join(', ');
+        return reviewFixture.replace('→ Apple', `→ ${answers}`);
+      }
       let text = (kind === 'plain' ? plainFixture : multiFixture).replace('❯ 1.', '  1.');
-      if (q.typed) text = text.replace('3. Type something.', `3. ${q.typed}`);
+      if (q.typed) text = text.replace(kind === 'plain' ? '3. Type something.' : '3. [ ] Type something', kind === 'plain' ? `3. ${q.typed}` : `3. [ ] ${q.typed}`);
       for (const k of q.checked) text = text.replace(`${k}. [ ]`, `${k}. [✔]`);
       if (q.checked.size) text = text.replace('☐ Fruit', '☒ Fruit');
       return q.focus === 'submit' ? text.replace('     Submit', '❯    Submit') : text.replace(`  ${q.focus}.`, `❯ ${q.focus}.`);
@@ -965,30 +973,41 @@ describe('agent api', () => {
         'pane.read': (p: { source: string }) => ({ type: 'pane_read', read: { text: p.source === 'visible' ? shown : 'x', revision: 1, truncated: false } }),
         'agent.send_keys': (p: { keys: string[] }) => {
           const [key] = p.keys;
+          q.log.push(key!);
           if (opts.stuck) return { type: 'agent_send_keys' };
-          if (key === 'enter') {
+          if (q.stage === 'review') {
+            if (key === '1') q.stage = 'done';
+          } else if (key === 'enter') {
             q.enterOn = shown;
-            if (kind === 'plain' || q.focus === 'submit') q.done = true;
+            if (kind === 'plain') q.stage = 'done';
+            else if (q.focus === 'submit') q.stage = opts.afterSubmit ?? 'review';
           } else if (key === 'down' || key === 'up') {
             q.focus = rows[Math.max(0, Math.min(rows.length - 1, rows.indexOf(q.focus) + (key === 'down' ? 1 : -1)))]!;
           } else if (key && /^[1-9]$/.test(key)) {
-            if (kind === 'multi' && key !== '4') {
+            if (kind === 'plain') q.focus = key;
+            else if (key !== '4') {
               if (q.checked.has(key)) q.checked.delete(key);
               else q.checked.add(key);
             }
-            q.focus = key;
           }
           later();
           return { type: 'agent_send_keys' };
         },
         'pane.send_text': (p: { text: string }) => {
-          if (!opts.stuck && q.focus === '3') q.typed += p.text;
+          q.log.push(`text:${p.text}`);
+          if (!opts.stuck && q.focus === '3') {
+            q.typed += p.text;
+            if (kind === 'multi') q.checked.add('3');
+          }
           later();
           return { type: 'pane_send_text' };
         },
       },
     };
   }
+
+  /** 多选题提交后 Claude 收到的回答。 */
+  const render = (q: { checked: Set<string>; typed: string }) => [...q.checked].sort().map((k) => ({ '1': 'Apple', '2': 'Pear' } as Record<string, string>)[k] ?? q.typed).join(', ');
 
   const blockedClaude = () => [agent({ pane_id: 'w1:p1', agent_status: 'blocked' })];
   const keysSent = () => sent('agent.send_keys').map((call) => call.params.keys);
@@ -1044,14 +1063,48 @@ describe('agent api', () => {
     expect(r.json()).toEqual({ error: 'dialog_choice_incomplete' });
   });
 
-  it('submits a multi-select question by moving to its Submit row', async () => {
+  it('submits a multi-select question and confirms its review step for you', async () => {
     const { q, handlers } = claudeQuestion('multi');
     q.checked.add('1');
     const { app, cookie } = await setup(blockedClaude(), handlers);
     const r = await app.inject({ method: 'POST', url: `${P}/submit`, headers: await writeHeaders(app, cookie), payload: { dialog: FRUIT } });
     expect(r.json()).toEqual({ ok: true });
-    expect(keysSent()).toEqual([['down'], ['down'], ['down'], ['enter']]);
+    expect(q.log).toEqual(['down', 'down', 'down', 'enter', '1']);
     expect(q.enterOn).toContain('❯    Submit');
+    expect(q.stage).toBe('done');
+  });
+
+  it('adds typed text to a multi-select answer through its Type something row', async () => {
+    const { q, handlers } = claudeQuestion('multi');
+    q.checked.add('1');
+    const { app, cookie } = await setup(blockedClaude(), handlers);
+    const r = await app.inject({
+      method: 'POST', url: `${P}/submit`, headers: await writeHeaders(app, cookie), payload: { dialog: FRUIT, text: 'Kiwi too' },
+    });
+    expect(r.json()).toEqual({ ok: true });
+    expect(q.log).toEqual(['down', 'down', 'text:Kiwi too', 'down', 'enter', '1']);
+    expect(q.stage).toBe('done');
+    expect(render(q)).toBe('Apple, Kiwi too');
+  });
+
+  it('does not confirm a screen after Submit that is not the review step', async () => {
+    const { q, handlers } = claudeQuestion('multi', { afterSubmit: 'next' });
+    q.checked.add('2');
+    const { app, cookie } = await setup(blockedClaude(), handlers);
+    const r = await app.inject({ method: 'POST', url: `${P}/submit`, headers: await writeHeaders(app, cookie), payload: { dialog: FRUIT } });
+    expect(r.json()).toEqual({ ok: true });
+    expect(q.log).toEqual(['down', 'down', 'down', 'enter']);
+    expect(q.stage).toBe('next');
+  });
+
+  it('refuses typed text over several lines in a multi-select answer', async () => {
+    const { q, handlers } = claudeQuestion('multi');
+    const { app, cookie } = await setup(blockedClaude(), handlers);
+    const r = await app.inject({
+      method: 'POST', url: `${P}/submit`, headers: await writeHeaders(app, cookie), payload: { dialog: FRUIT, text: 'Kiwi\ntoo' },
+    });
+    expect(r.statusCode).toBe(400);
+    expect(q.log).toEqual([]);
   });
 
   it('submit only applies to a multi-select question', async () => {

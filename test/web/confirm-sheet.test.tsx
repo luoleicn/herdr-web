@@ -118,19 +118,36 @@ describe('ConfirmSheet', () => {
 
   it('a multi-select question ticks boxes and submits separately', async () => {
     const chosen: string[] = [];
-    let submitted = 0;
+    const submitted: Array<string | undefined> = [];
     const { container, getByText, findByText } = render(
-      <ConfirmSheet dialog={fruit} agentKind="claude" onChoose={async (k) => void chosen.push(k)} onSubmit={async () => void submitted++}
+      <ConfirmSheet dialog={fruit} agentKind="claude" onChoose={async (k) => void chosen.push(k)} onSubmit={async (t) => void submitted.push(t)}
         onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
     );
     expect([...container.querySelectorAll('.btns .btn')].map((b) => b.textContent)).toEqual(['☐ Apple', '☑ Pear', 'Chat about this', '提交']);
     fireEvent.click(getByText('☐ Apple'));
     await waitFor(() => expect(chosen).toEqual(['1']));
     expect(container.querySelectorAll('.btns .btn')).toHaveLength(4);
-    expect(container.querySelector('textarea')!.getAttribute('placeholder')).toBe('或者告诉 Claude 换个做法…');
+    expect(container.querySelector('textarea')!.getAttribute('placeholder')).toBe('补充其他答案（可选）…');
     fireEvent.click(getByText('提交'));
     await findByText('已发送，等待 agent 继续…');
-    expect(submitted).toBe(1);
+    expect(submitted).toEqual([undefined]);
+  });
+
+  it('text under a multi-select question is submitted with the ticks, from Submit or the send arrow', async () => {
+    for (const button of ['提交', 'send']) {
+      const submitted: Array<string | undefined> = [];
+      let rejected = 0;
+      const { container, getByText, findByText, unmount } = render(
+        <ConfirmSheet dialog={fruit} agentKind="claude" onChoose={noop} onSubmit={async (t) => void submitted.push(t)}
+          onRejectWithMessage={async () => void rejected++} onOpenTerminal={() => {}} />,
+      );
+      fireEvent.input(container.querySelector('textarea')!, { target: { value: ' 补充\n123 ' } });
+      fireEvent.click(button === 'send' ? container.querySelector('.send')! : getByText('提交'));
+      await findByText('已发送，等待 agent 继续…');
+      expect(submitted).toEqual(['补充 123']);
+      expect(rejected).toBe(0);
+      unmount();
+    }
   });
 
   it('a choice that did not take keeps the options and offers the terminal', async () => {
