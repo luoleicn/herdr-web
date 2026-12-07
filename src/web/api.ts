@@ -234,8 +234,8 @@ export const api = {
     post<Ok>(`${pane(paneId)}/reject`, { text, dialog }, agentId),
   answer: (paneId: string, key: string, text: string, agentId: string, dialog: { title: string; detail: string }) =>
     post<Ok>(`${pane(paneId)}/answer`, { key, text, dialog }, agentId),
-  submit: (paneId: string, agentId: string, dialog: { title: string; detail: string }) =>
-    post<Ok>(`${pane(paneId)}/submit`, { dialog }, agentId),
+  submit: (paneId: string, agentId: string, dialog: { title: string; detail: string }, text?: string) =>
+    post<Ok>(`${pane(paneId)}/submit`, text ? { dialog, text } : { dialog }, agentId),
   enrollOptions: (code: string, deviceName: string) =>
     post<{ options: unknown; challengeId: string }>('/auth/enroll/options', { code, deviceName }),
   enrollVerify: (code: string, challengeId: string, response: unknown) => post<Ok>('/auth/enroll/verify', { code, challengeId, response }),

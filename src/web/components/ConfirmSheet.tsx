@@ -31,8 +31,8 @@ export function ConfirmSheet(props: {
   onChoose(key: string): Promise<void>;
   /** 用自己的话回答（填进选择题的「Type something.」）。 */
   onAnswer?(key: string, text: string): Promise<void>;
-  /** 提交多选题。 */
-  onSubmit?(): Promise<void>;
+  /** 提交多选题；text 是补充的回答，填进题目自带的「Type something」，和勾选一起提交。 */
+  onSubmit?(text?: string): Promise<void>;
   onRejectWithMessage(text: string): Promise<void>;
   onOpenTerminal(): void;
   onReconfirm?(): void;
@@ -49,6 +49,16 @@ export function ConfirmSheet(props: {
   // 有「Type something.」的单选题：下面输入框里写的就是回答。多选题的自填项先不支持，交给终端
   const typed = !d.multiSelect && props.onAnswer ? d.options.find((o) => o.role === 'input') : undefined;
   const shown = d.multiSelect ? d.options.filter((o) => o.role !== 'input') : d.options;
+  const multi = d.multiSelect && props.onSubmit ? props.onSubmit : undefined;
+  // 选择题的输入框只有一行：换行并成空格
+  const oneLine = () => text.replace(/\s*\n\s*/g, ' ').trim();
+  function submitMulti() {
+    const extra = oneLine();
+    void run(async () => {
+      await multi!(extra || undefined);
+      setText('');
+    }, () => setSent(true));
+  }
   const sentTimeoutMs = props.sentTimeoutMs ?? SENT_TIMEOUT_MS;
 
   useEffect(() => {
@@ -115,8 +125,8 @@ export function ConfirmSheet(props: {
               {optionLabel(o)}
             </button>
           ))}
-          {d.multiSelect && props.onSubmit && (
-            <button class="btn pri wide" disabled={busy} onClick={() => void run(props.onSubmit!, () => setSent(true))}>
+          {multi && (
+            <button class="btn pri wide" disabled={busy} onClick={submitMulti}>
               {t('submitChoices')}
             </button>
           )}
@@ -147,7 +157,7 @@ export function ConfirmSheet(props: {
             ref={input}
             class="field-in"
             rows={1}
-            placeholder={typed ? t('typeAnswer') : t('askAlternative', { name: kindName(props.agentKind || 'agent') })}
+            placeholder={multi ? t('extraAnswer') : typed ? t('typeAnswer') : t('askAlternative', { name: kindName(props.agentKind || 'agent') })}
             value={text}
             onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
           />
@@ -156,9 +166,10 @@ export function ConfirmSheet(props: {
             aria-label={t('send')}
             disabled={busy || !text.trim()}
             onClick={() => {
+              // 多选题：补充的文字和勾选一起提交，不单独发
+              if (multi) return submitMulti();
               if (typed) {
-                // 选择题的输入框只有一行：换行并成空格
-                const answer = text.replace(/\s*\n\s*/g, ' ').trim();
+                const answer = oneLine();
                 return void run(async () => {
                   await props.onAnswer!(typed.key, answer);
                   setText('');

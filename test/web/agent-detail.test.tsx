@@ -586,6 +586,12 @@ describe('AgentDetail', () => {
     fireEvent.click(await page.findByRole('button', { name: '提交' }));
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1]).toEqual({ url: '/herdr/api/agents/w1%3Ap1/submit', body: { dialog: { title: fruit.title, detail: fruit.detail } } });
+    handleServerMsg({ type: 'screen', snapshot: { paneId, text: 'question 3', revision: 3, dialog: { ...fruit, title: 'Which more fruits do you want?' } as never } });
+    await page.findByText('Which more fruits do you want?');
+    fireEvent.input(page.getByPlaceholderText('补充其他答案（可选）…'), { target: { value: 'Kiwi too' } });
+    fireEvent.click(page.getByRole('button', { name: '提交' }));
+    await waitFor(() => expect(posts).toHaveLength(3));
+    expect(posts[2]!.body).toEqual({ dialog: { title: 'Which more fruits do you want?', detail: fruit.detail }, text: 'Kiwi too' });
   });
 
   it('uses the launch draft only once, even when the composer comes back after an approval', async () => {

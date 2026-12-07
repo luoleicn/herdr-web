@@ -207,21 +207,59 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       if (!await watchDialog(paneId, (now) => !sameDialog(now, before.dialog) || undefined)) throw incomplete();
     }
 
-    /** 提交多选题：把光标一步步移到选项下面的 Submit 行（每一步等画面确认），再按回车。 */
-    async function submit(markTouched: () => void, paneId: string, before: ScreenDialog) {
-      let now: ScreenDialog = before;
-      for (let step = 0; step < MAX_SUBMIT_STEPS && !now.submitFocused; step++) {
-        // Submit 行在勾选框选项下面：光标在勾选框选项上就往下，否则（例如在 Chat about this 上）往上
-        const from = now.focused;
-        const onBox = now.dialog.options.find((o) => o.key === from)?.checked !== undefined;
-        await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: [onBox ? 'down' : 'up'] });
-        const moved = await watchDialog(paneId, (s) => !sameDialog(s, before.dialog) ? null : (s!.focused !== from || s!.submitFocused) ? s : undefined);
+    /** 多选题里光标所在的行：选项编号，或 Submit 行。 */
+    const rowAt = (s: ScreenDialog) => (s.submitFocused ? 'submit' : s.focused);
+
+    /**
+     * 在多选题里把光标一步步移到某一行（选项编号或 'submit'），每一步等画面确认。
+     * 行的顺序：勾选框选项、Submit 行、其余选项（如 Chat about this）。多选题按数字只切换勾选、光标不动，所以只能用方向键。
+     */
+    async function moveTo(markTouched: () => void, paneId: string, before: ScreenDialog, from: ScreenDialog, target: string): Promise<ScreenDialog> {
+      const boxes = before.dialog.options.filter((o) => o.checked !== undefined).map((o) => o.key);
+      const rest = before.dialog.options.filter((o) => o.checked === undefined).map((o) => o.key);
+      const order = [...boxes, 'submit', ...rest];
+      let now = from;
+      for (let step = 0; step < MAX_SUBMIT_STEPS && rowAt(now) !== target; step++) {
+        const at = rowAt(now);
+        const i = order.indexOf(at ?? '');
+        await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: [i < order.indexOf(target) ? 'down' : 'up'] });
+        const moved = await watchDialog(paneId, (s) => !sameDialog(s, before.dialog) ? null : rowAt(s!) !== at ? s : undefined);
         if (!moved) throw incomplete();
         now = moved;
       }
-      if (!now.submitFocused) throw incomplete();
+      if (rowAt(now) !== target) throw incomplete();
+      return now;
+    }
+
+    /**
+     * 提交多选题，跟在电脑上一样：有补充的文字就先把光标移到「Type something」行打进去（会自动勾上），
+     * 再移到 Submit 行按回车。接着出现的「Review your answers」替用户点「Submit answers」，手机上不用再确认一次。
+     */
+    async function submit(markTouched: () => void, paneId: string, before: ScreenDialog, text: string | null) {
+      let now = before;
+      if (text !== null) {
+        const input = before.dialog.options.find((o) => o.role === 'input' && o.checked !== undefined);
+        if (!input) throw new PolicyError('bad_request');
+        now = await moveTo(markTouched, paneId, before, now, input.key);
+        await dispatch(markTouched, 'pane.send_text', { pane_id: paneId, text });
+        const typed = await watchDialog(paneId, (s) => {
+          if (!sameDialog(s, before.dialog)) return null;
+          const o = s!.dialog.options.find((x) => x.key === input.key);
+          return o?.checked && o.label !== input.label ? s : undefined;
+        });
+        if (!typed) throw incomplete();
+        now = typed;
+      }
+      now = await moveTo(markTouched, paneId, before, now, 'submit');
       await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: ['enter'] });
-      if (!await watchDialog(paneId, (s) => !sameDialog(s, before.dialog) || undefined)) throw incomplete();
+      const after = await watchDialog(paneId, (s) => (!sameDialog(s, before.dialog) ? { s } : undefined));
+      if (!after) throw incomplete();
+      const review = after.s?.dialog.options.find((o) => /^Submit answers$/i.test(o.label));
+      if (after.s && review) {
+        const shown = after.s.dialog;
+        await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: [review.key] });
+        if (!await watchDialog(paneId, (s) => !sameDialog(s, shown) || undefined)) throw incomplete();
+      }
     }
 
     async function checkDialog(paneId: string, seen: { title?: unknown; detail?: unknown } | undefined) {
@@ -366,14 +404,16 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       }),
     );
 
-    app.post<PaneParams & { Body: { dialog?: { title?: unknown; detail?: unknown } } }>(
+    app.post<PaneParams & { Body: { text?: unknown; dialog?: { title?: unknown; detail?: unknown } } }>(
       '/api/agents/:paneId/submit',
       (req) => write(req, 'submit', async (markTouched) => {
         if (req.body?.dialog === undefined) throw new PolicyError('bad_request');
+        // 可选的补充回答：填进「Type something」行，和勾选一起提交；那一行只有一行
+        const text = req.body.text === undefined ? null : textParam(req.body.text, ANSWER_MAX, { multiline: false });
         const raw = await assertAgentTarget(d.agents, req.params.paneId, req.headers['x-herdr-agent']);
         const now = (await checkDialog(raw.pane_id, req.body.dialog))!;
         if (!now.dialog.multiSelect) throw new PolicyError('bad_request');
-        await submit(markTouched, raw.pane_id, now);
+        await submit(markTouched, raw.pane_id, now, text);
       }),
     );
 
