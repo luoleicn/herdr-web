@@ -119,6 +119,7 @@ export const messages = {
   agentNotReady: ['agent 还没准备好，稍后再试', 'The agent isn\'t ready yet. Try again shortly.'],
   sendFailed: ['发送失败，请重试', 'Couldn\'t send. Try again.'],
   stop: ['中断', 'Stop'],
+  unread: ['未读', 'Unread'],
   approvalChanged: ['确认内容已经变了，请看清新的内容再选', 'The request changed. Review it before choosing.'],
   actionFailed: ['操作失败，请重试', 'The action failed. Try again.'],
   approvalSent: ['已发送，等待 agent 继续…', 'Sent. Waiting for the agent…'],

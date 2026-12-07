@@ -28,9 +28,14 @@ describe('agent list ui', () => {
     expect(location.hash).toBe('#/agent/w1%3Ap1');
   });
 
-  it('unseen dot', () => {
-    const { container } = render(<AgentCard agent={summary({ paneId: 'w1:p4', status: 'done', unseen: true })} now={0} />);
-    expect(container.querySelector('.item')!.classList.contains('unseen')).toBe(true);
+  it('marks an unread result with a tag before its status', () => {
+    const { container, getByText } = render(<AgentCard agent={summary({ paneId: 'w1:p4', status: 'idle', unseen: true })} now={0} />);
+    expect(getByText('未读').classList.contains('unread-tag')).toBe(true);
+    expect(container.querySelector('.p')!.textContent).toMatch(/^未读\s*空闲/);
+    cleanup();
+    const read = render(<AgentCard agent={summary({ paneId: 'w1:p5', status: 'idle', unseen: false })} now={0} />);
+    expect(read.queryByText('未读')).toBeNull();
+    expect(read.container.querySelector('.p')!.textContent).toMatch(/^空闲/);
   });
 
   it('renders the Antigravity CLI icon for agy', () => {

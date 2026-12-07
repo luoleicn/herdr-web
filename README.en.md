@@ -215,7 +215,7 @@ The gear at the top right of the home screen opens settings, where you can choos
 
 ### Home screen order
 
-Workspaces follow their Herdr numbers. Within each workspace, agents are grouped by status: needs your input, finished but not yet viewed, running, and everything else. Within a group, the newest come first: running agents by when the current run started, and the rest by the last activity time shown on the card, so running agents don't swap places as they write. Ties and unknown times fall back to the order the panes were created. Opening an agent's chat marks it as viewed.
+Workspaces follow their Herdr numbers. Within each workspace, agents are grouped by status: needs your input, finished but not yet viewed, running, and everything else. Within a group, the newest come first: running agents by when the current run started, and the rest by the last activity time shown on the card, so running agents don't swap places as they write. Ties and unknown times fall back to the order the panes were created. Agents that finished but haven't been viewed show an Unread tag on their card, which clears when you open the agent's chat.
 
 ### Create workspaces and agents
 

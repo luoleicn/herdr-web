@@ -1,5 +1,6 @@
 import type { AgentSummary } from '../../shared/types';
 import { relativeTime, statusLabel } from '../agents-view';
+import { t } from '../locale';
 import { agentHash, navigate } from '../router';
 import { AgentIcon } from './AgentIcon';
 
@@ -15,6 +16,8 @@ export function AgentCard(props: { agent: AgentSummary; now: number }) {
           <span class="time">{relativeTime(a.lastActivityAt, props.now)}</span>
         </div>
         <div class="p">
+          {/* 完成后还没打开看过：排在运行中前面，标出来才知道为什么 */}
+          {a.unseen && <span class="unread-tag">{t('unread')}</span>}
           <span class={`st ${a.status}`}>{statusLabel(a.status)}</span>
           {a.preview ? ` · ${a.preview}` : ''}
         </div>
