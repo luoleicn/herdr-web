@@ -23,7 +23,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 ## Features
 
 - **Chat view with a terminal fallback.** Agent transcripts appear as chat bubbles. When a conversation can't be confirmed, the phone shows the terminal, where you can still type.
-- **Confirmation prompts and questions.** Agent prompts and questions appear as large buttons you can tap. The phone tells you when a choice did not take. Answer a question that needs typed text in the box under the card, and use the terminal for questions with several choices.
+- **Confirmation prompts and questions.** Agent prompts and questions appear as large buttons you can tap. The phone tells you when a choice did not take. To answer a question in your own words, type in the box under the card. For a question with several choices, tap options to tick them, then tap Submit.
 - **Messages and interrupts.** Continue a conversation or interrupt a running agent.
 - **New workspaces and agents.** Start a new task, or continue a recent Claude or Codex session.
 - **Images.** View screenshots and generated images from agent replies and tool results.

@@ -1,0 +1,11 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Fruit  ✔ Submit  →
+
+Review your answers
+
+ ● Which fruits do you want?
+   → Apple
+
+❯ 1. Submit answers
+  2. Cancel
+

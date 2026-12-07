@@ -81,6 +81,47 @@ describe('parseDialog', () => {
     ]);
   });
 
+  it('claude plain question: descriptions stay with their option and the typed-answer option is marked', () => {
+    const r = readDialog(screen('question-plain.txt'))!;
+    expect(r.dialog.title).toBe('Which color do you want?');
+    expect(r.dialog.detail).toBe('☐ Color');
+    expect(r.dialog.options.map((o) => [o.key, o.label, o.role])).toEqual([
+      ['1', 'Red Choose red', 'other'],
+      ['2', 'Blue Choose blue', 'other'],
+      ['3', 'Type something.', 'input'],
+      ['4', 'Chat about this', 'other'],
+    ]);
+    expect(r.dialog.multiSelect).toBeUndefined();
+    expect(r).toMatchObject({ focused: '1', submitFocused: false, digitOnlyFocuses: false });
+  });
+
+  const multi = screen('question-multi.txt');
+  const ticked = multi.replace('[ ] Apple', '[✔] Apple').replace('☐ Fruit', '☒ Fruit');
+  const onSubmit = ticked.replace('❯ 1.', '  1.').replace('     Submit', '❯    Submit');
+
+  it('claude multi-select question: checkboxes, the Submit row and a header that does not change when ticking', () => {
+    const r = readDialog(multi)!;
+    expect(r.dialog.multiSelect).toBe(true);
+    expect(r.dialog.title).toBe('Which fruits do you want?');
+    expect(r.dialog.options.map((o) => [o.key, o.label, o.role, o.checked])).toEqual([
+      ['1', 'Apple Choose apple', 'other', false],
+      ['2', 'Pear Choose pear', 'other', false],
+      ['3', 'Type something', 'input', false],
+      ['4', 'Chat about this', 'other', undefined],
+    ]);
+    expect(r).toMatchObject({ focused: '1', submitFocused: false });
+    const t = readDialog(ticked)!;
+    expect(t.dialog.detail).toBe(r.dialog.detail);
+    expect(t.dialog.options[0]).toMatchObject({ label: 'Apple Choose apple', checked: true });
+    expect(readDialog(onSubmit)).toMatchObject({ focused: null, submitFocused: true });
+  });
+
+  it('the review step of a question form is an ordinary choice', () => {
+    const d = parseDialog(screen('question-review.txt'))!;
+    expect(d.options.map((o) => [o.key, o.label])).toEqual([['1', 'Submit answers'], ['2', 'Cancel']]);
+    expect(d.multiSelect).toBeUndefined();
+  });
+
   it('options without a question fall back to the default title', () => {
     const d = parseDialog('  1. Yes\n  2. No\n')!;
     expect(d.title).toBe('需要你确认');

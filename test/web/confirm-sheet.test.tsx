@@ -79,13 +79,58 @@ describe('ConfirmSheet', () => {
   it('the typed-answer option opens the text box instead of choosing', async () => {
     const chosen: string[] = [];
     const { container, getByText } = render(
-      <ConfirmSheet dialog={question} agentKind="claude" onChoose={async (k) => void chosen.push(k)} onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+      <ConfirmSheet dialog={question} agentKind="claude" onChoose={async (k) => void chosen.push(k)} onAnswer={noop} onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
     );
     fireEvent.click(getByText('自己输入回答'));
     const input = container.querySelector('textarea')!;
     expect(document.activeElement).toBe(input);
     expect(input.getAttribute('placeholder')).toBe('输入你的回答…');
     expect(chosen).toEqual([]);
+  });
+
+  it('text typed under a question answers it through the typed-answer option, on one line', async () => {
+    const answered: Array<[string, string]> = [];
+    let rejected = 0;
+    const { container, findByText } = render(
+      <ConfirmSheet dialog={question} agentKind="claude" onChoose={noop} onAnswer={async (k, t) => void answered.push([k, t])}
+        onRejectWithMessage={async () => void rejected++} onOpenTerminal={() => {}} />,
+    );
+    const input = container.querySelector('textarea')!;
+    expect(input.getAttribute('placeholder')).toBe('输入你的回答…');
+    fireEvent.input(input, { target: { value: ' Green\n please ' } });
+    fireEvent.click(container.querySelector('.send')!);
+    await findByText('已发送，等待 agent 继续…');
+    expect(answered).toEqual([['2', 'Green please']]);
+    expect(rejected).toBe(0);
+  });
+
+  const fruit: Dialog = {
+    title: 'Which fruits do you want?',
+    detail: '←  ☐ Fruit  ✔ Submit  →',
+    multiSelect: true,
+    options: [
+      { key: '1', label: 'Apple', labelZh: null, role: 'other', checked: false },
+      { key: '2', label: 'Pear', labelZh: null, role: 'other', checked: true },
+      { key: '3', label: 'Type something', labelZh: '自己输入回答', role: 'input', checked: false },
+      { key: '4', label: 'Chat about this', labelZh: null, role: 'other' },
+    ],
+  };
+
+  it('a multi-select question ticks boxes and submits separately', async () => {
+    const chosen: string[] = [];
+    let submitted = 0;
+    const { container, getByText, findByText } = render(
+      <ConfirmSheet dialog={fruit} agentKind="claude" onChoose={async (k) => void chosen.push(k)} onSubmit={async () => void submitted++}
+        onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+    );
+    expect([...container.querySelectorAll('.btns .btn')].map((b) => b.textContent)).toEqual(['☐ Apple', '☑ Pear', 'Chat about this', '提交']);
+    fireEvent.click(getByText('☐ Apple'));
+    await waitFor(() => expect(chosen).toEqual(['1']));
+    expect(container.querySelectorAll('.btns .btn')).toHaveLength(4);
+    expect(container.querySelector('textarea')!.getAttribute('placeholder')).toBe('或者告诉 Claude 换个做法…');
+    fireEvent.click(getByText('提交'));
+    await findByText('已发送，等待 agent 继续…');
+    expect(submitted).toBe(1);
   });
 
   it('a choice that did not take keeps the options and offers the terminal', async () => {

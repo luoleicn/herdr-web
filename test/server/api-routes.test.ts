@@ -924,12 +924,9 @@ describe('agent api', () => {
     expect(sent('agent.send_keys').map((call) => call.params.keys)).toEqual([['2']]);
   });
 
-  it.each([
-    ['the cursor moved into the text box', ' Which database should the app use?\n   1. Postgres\n   2. SQLite\n ❯ 3. Type something.\n'],
-    ['a checkbox was ticked', ' Which database should the app use?\n ❯ 1. [✔] Postgres\n   2. [ ] SQLite\n'],
-  ])('reports a choice that left the question on screen (%s)', async (_case, after) => {
-    const screen = after.includes('[') ? after.replace('[✔]', '[ ]') : QUESTION;
-    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], plainQuestion(screen, () => after));
+  it('reports a choice that left the question on screen (the cursor moved into the text box)', async () => {
+    const after = ' Which database should the app use?\n   1. Postgres\n   2. SQLite\n ❯ 3. Type something.\n';
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], plainQuestion(QUESTION, () => after));
     const r = await app.inject({
       method: 'POST', url: `${P}/keys`, headers: await writeHeaders(app, cookie),
       payload: { keys: ['1'], dialog: { title: 'Which database should the app use?', detail: '' } },
@@ -937,6 +934,132 @@ describe('agent api', () => {
     expect(r.statusCode).toBe(409);
     expect(r.json()).toEqual({ error: 'dialog_choice_incomplete' });
     expect(sent('agent.send_keys').map((call) => call.params.keys)).toEqual([['1']]);
+  });
+
+  const plainFixture = readFileSync(resolve(import.meta.dirname, '../fixtures/screens/question-plain.txt'), 'utf8');
+  const multiFixture = readFileSync(resolve(import.meta.dirname, '../fixtures/screens/question-multi.txt'), 'utf8');
+  const reviewFixture = readFileSync(resolve(import.meta.dirname, '../fixtures/screens/question-review.txt'), 'utf8');
+  const COLOR = { title: 'Which color do you want?', detail: '☐ Color' };
+  const FRUIT = { title: 'Which fruits do you want?', detail: '←  ☐ Fruit  ✔ Submit  →' };
+
+  /**
+   * 模拟 Claude 的选择题：按键改变状态，画面在下一次读取时才重绘。
+   * stuck：按键不起作用（画面一直不变）。
+   */
+  function claudeQuestion(kind: 'plain' | 'multi', opts: { stuck?: boolean } = {}) {
+    const q = { focus: '1', typed: '', checked: new Set<string>(), done: false, enterOn: '' };
+    const render = () => {
+      if (q.done) return kind === 'plain' ? `● Answered: ${q.typed}\n` : reviewFixture;
+      let text = (kind === 'plain' ? plainFixture : multiFixture).replace('❯ 1.', '  1.');
+      if (q.typed) text = text.replace('3. Type something.', `3. ${q.typed}`);
+      for (const k of q.checked) text = text.replace(`${k}. [ ]`, `${k}. [✔]`);
+      if (q.checked.size) text = text.replace('☐ Fruit', '☒ Fruit');
+      return q.focus === 'submit' ? text.replace('     Submit', '❯    Submit') : text.replace(`  ${q.focus}.`, `❯ ${q.focus}.`);
+    };
+    let shown = render();
+    const later = () => { if (!opts.stuck) setImmediate(() => { shown = render(); }); };
+    const rows = ['1', '2', '3', 'submit', '4'];
+    return {
+      q,
+      handlers: {
+        'pane.read': (p: { source: string }) => ({ type: 'pane_read', read: { text: p.source === 'visible' ? shown : 'x', revision: 1, truncated: false } }),
+        'agent.send_keys': (p: { keys: string[] }) => {
+          const [key] = p.keys;
+          if (opts.stuck) return { type: 'agent_send_keys' };
+          if (key === 'enter') {
+            q.enterOn = shown;
+            if (kind === 'plain' || q.focus === 'submit') q.done = true;
+          } else if (key === 'down' || key === 'up') {
+            q.focus = rows[Math.max(0, Math.min(rows.length - 1, rows.indexOf(q.focus) + (key === 'down' ? 1 : -1)))]!;
+          } else if (key && /^[1-9]$/.test(key)) {
+            if (kind === 'multi' && key !== '4') {
+              if (q.checked.has(key)) q.checked.delete(key);
+              else q.checked.add(key);
+            }
+            q.focus = key;
+          }
+          later();
+          return { type: 'agent_send_keys' };
+        },
+        'pane.send_text': (p: { text: string }) => {
+          if (!opts.stuck && q.focus === '3') q.typed += p.text;
+          later();
+          return { type: 'pane_send_text' };
+        },
+      },
+    };
+  }
+
+  const blockedClaude = () => [agent({ pane_id: 'w1:p1', agent_status: 'blocked' })];
+  const keysSent = () => sent('agent.send_keys').map((call) => call.params.keys);
+
+  it('answers a question in the user\'s own words through its typed-answer option', async () => {
+    const { q, handlers } = claudeQuestion('plain');
+    const { app, cookie } = await setup(blockedClaude(), handlers);
+    const r = await app.inject({
+      method: 'POST', url: `${P}/answer`, headers: await writeHeaders(app, cookie), payload: { key: '3', text: 'Green please', dialog: COLOR },
+    });
+    expect(r.json()).toEqual({ ok: true });
+    expect(keysSent()).toEqual([['3'], ['enter']]);
+    expect(sent('pane.send_text').map((call) => call.params.text)).toEqual(['Green please']);
+    expect(q.enterOn).toContain('❯ 3. Green please');
+  });
+
+  it('does not type the answer when the cursor never reaches the typed-answer option', async () => {
+    const { handlers } = claudeQuestion('plain', { stuck: true });
+    const { app, cookie } = await setup(blockedClaude(), handlers);
+    const r = await app.inject({
+      method: 'POST', url: `${P}/answer`, headers: await writeHeaders(app, cookie), payload: { key: '3', text: 'Green please', dialog: COLOR },
+    });
+    expect(r.statusCode).toBe(409);
+    expect(r.json()).toEqual({ error: 'dialog_choice_incomplete' });
+    expect(sent('pane.send_text')).toHaveLength(0);
+  });
+
+  it.each([
+    ['an option that takes no text', { key: '1', text: 'Green please' }],
+    ['text over several lines', { key: '3', text: 'Green\nplease' }],
+  ])('refuses to answer with %s', async (_case, body) => {
+    const { handlers } = claudeQuestion('plain');
+    const { app, cookie } = await setup(blockedClaude(), handlers);
+    const r = await app.inject({ method: 'POST', url: `${P}/answer`, headers: await writeHeaders(app, cookie), payload: { ...body, dialog: COLOR } });
+    expect(r.statusCode).toBe(400);
+    expect(keysSent()).toEqual([]);
+  });
+
+  it('ticks a box in a multi-select question without submitting it', async () => {
+    const { q, handlers } = claudeQuestion('multi');
+    const { app, cookie } = await setup(blockedClaude(), handlers);
+    const r = await app.inject({ method: 'POST', url: `${P}/keys`, headers: await writeHeaders(app, cookie), payload: { keys: ['2'], dialog: FRUIT } });
+    expect(r.json()).toEqual({ ok: true });
+    expect(keysSent()).toEqual([['2']]);
+    expect([...q.checked]).toEqual(['2']);
+  });
+
+  it('reports a tick that did not show on screen', async () => {
+    const { handlers } = claudeQuestion('multi', { stuck: true });
+    const { app, cookie } = await setup(blockedClaude(), handlers);
+    const r = await app.inject({ method: 'POST', url: `${P}/keys`, headers: await writeHeaders(app, cookie), payload: { keys: ['2'], dialog: FRUIT } });
+    expect(r.statusCode).toBe(409);
+    expect(r.json()).toEqual({ error: 'dialog_choice_incomplete' });
+  });
+
+  it('submits a multi-select question by moving to its Submit row', async () => {
+    const { q, handlers } = claudeQuestion('multi');
+    q.checked.add('1');
+    const { app, cookie } = await setup(blockedClaude(), handlers);
+    const r = await app.inject({ method: 'POST', url: `${P}/submit`, headers: await writeHeaders(app, cookie), payload: { dialog: FRUIT } });
+    expect(r.json()).toEqual({ ok: true });
+    expect(keysSent()).toEqual([['down'], ['down'], ['down'], ['enter']]);
+    expect(q.enterOn).toContain('❯    Submit');
+  });
+
+  it('submit only applies to a multi-select question', async () => {
+    const { handlers } = claudeQuestion('plain');
+    const { app, cookie } = await setup(blockedClaude(), handlers);
+    const r = await app.inject({ method: 'POST', url: `${P}/submit`, headers: await writeHeaders(app, cookie), payload: { dialog: COLOR } });
+    expect(r.statusCode).toBe(400);
+    expect(keysSent()).toEqual([]);
   });
 
   it('terminal keys without a pinned dialog are sent as they are', async () => {

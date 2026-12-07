@@ -6,6 +6,7 @@ import { kindName } from '../agents-view';
 import { agentTargetError, ApiError, isStaleAgentError } from '../api';
 
 function optionLabel(option: DialogOption): string {
+  if (option.checked !== undefined) return `${option.checked ? '☑' : '☐'} ${option.label}`;
   if (option.role === 'input') return t('ownAnswer');
   if (language.value === 'zh') return option.labelZh ?? option.label;
   if (option.role === 'allow' && /^yes[.!]?$/i.test(option.label)) return t('allow');
@@ -28,6 +29,10 @@ export function ConfirmSheet(props: {
   dialog: Dialog;
   agentKind: string;
   onChoose(key: string): Promise<void>;
+  /** 用自己的话回答（填进选择题的「Type something.」）。 */
+  onAnswer?(key: string, text: string): Promise<void>;
+  /** 提交多选题。 */
+  onSubmit?(): Promise<void>;
   onRejectWithMessage(text: string): Promise<void>;
   onOpenTerminal(): void;
   onReconfirm?(): void;
@@ -39,9 +44,11 @@ export function ConfirmSheet(props: {
   const [stale, setStale] = useState(false);
   const [sent, setSent] = useState(false);
   const [incomplete, setIncomplete] = useState(false);
-  const [answering, setAnswering] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const d = props.dialog;
+  // 有「Type something.」的单选题：下面输入框里写的就是回答。多选题的自填项先不支持，交给终端
+  const typed = !d.multiSelect && props.onAnswer ? d.options.find((o) => o.role === 'input') : undefined;
+  const shown = d.multiSelect ? d.options.filter((o) => o.role !== 'input') : d.options;
   const sentTimeoutMs = props.sentTimeoutMs ?? SENT_TIMEOUT_MS;
 
   useEffect(() => {
@@ -89,24 +96,30 @@ export function ConfirmSheet(props: {
       {d.detail && <pre class="cmd">{d.detail}</pre>}
       {d.options.length > 0 ? (
         <div class="btns">
-          {d.options.map((o) => (
+          {shown.map((o) => (
             <button
               class={`${ROLE_CLASS[o.role]} ${o.role === 'allow' ? 'wide' : ''}`}
               disabled={busy}
               title={o.label}
               onClick={() => {
-                // 「自己输入」按数字只会把光标移进终端里的文本框：改为在下面的输入框里写
+                // 「自己输入回答」：在下面的输入框里写，发出时替你选中这一项并填进去
                 if (o.role === 'input') {
-                  setAnswering(true);
                   input.current?.focus();
                   return;
                 }
+                // 多选题点一下只切换勾选，选项留在卡片上，最后点「提交」
+                if (o.checked !== undefined) return void run(() => props.onChoose(o.key));
                 void run(() => props.onChoose(o.key), () => setSent(true));
               }}
             >
               {optionLabel(o)}
             </button>
           ))}
+          {d.multiSelect && props.onSubmit && (
+            <button class="btn pri wide" disabled={busy} onClick={() => void run(props.onSubmit!, () => setSent(true))}>
+              {t('submitChoices')}
+            </button>
+          )}
         </div>
       ) : (
         <button class="btn sec" onClick={props.onOpenTerminal}>
@@ -134,7 +147,7 @@ export function ConfirmSheet(props: {
             ref={input}
             class="field-in"
             rows={1}
-            placeholder={answering ? t('typeAnswer') : t('askAlternative', { name: kindName(props.agentKind || 'agent') })}
+            placeholder={typed ? t('typeAnswer') : t('askAlternative', { name: kindName(props.agentKind || 'agent') })}
             value={text}
             onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
           />
@@ -142,12 +155,20 @@ export function ConfirmSheet(props: {
             class="send"
             aria-label={t('send')}
             disabled={busy || !text.trim()}
-            onClick={() =>
+            onClick={() => {
+              if (typed) {
+                // 选择题的输入框只有一行：换行并成空格
+                const answer = text.replace(/\s*\n\s*/g, ' ').trim();
+                return void run(async () => {
+                  await props.onAnswer!(typed.key, answer);
+                  setText('');
+                }, () => setSent(true));
+              }
               void run(async () => {
                 await props.onRejectWithMessage(text.trim());
                 setText('');
-              })
-            }
+              });
+            }}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
               <path d="M12 19V5M5 12l7-7 7 7" />

@@ -162,12 +162,16 @@ export interface DialogOption {
   labelZh: string | null;
   /** input：要自己输入文字的选项（Claude 选择题的 Type something.），按数字只会把光标移进文本框。 */
   role: 'allow' | 'allow_session' | 'deny' | 'input' | 'other';
+  /** 多选题选项是否已勾上；不是多选题的选项没有这一项。 */
+  checked?: boolean;
 }
 
 export interface Dialog {
   title: string;
   detail: string;
   options: DialogOption[];
+  /** Claude 的多选题：按数字只切换勾选，另有「提交」。 */
+  multiSelect?: true;
 }
 
 export interface ScreenSnapshot {
