@@ -112,6 +112,8 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .attach-file { background: var(--card); box-shadow: var(--shadow); border-radius: 12px; padding: 6px 10px; font-size: 13px; word-break: break-all; }
 .me { align-self: flex-end; max-width: 85%; background: var(--me); color: var(--me-fg); padding: 9px 13px; border-radius: 18px 18px 5px 18px; white-space: pre-wrap; word-break: break-word; }
 .ai { word-break: break-word; }
+.msgs span:has(> math[display="block"]) { display: block; overflow-x: auto; overflow-y: hidden; margin: 6px 0; }
+.msgs math[display="block"] { width: max-content; margin-inline: auto; }
 .chat-images { display: grid; gap: 8px; margin: 6px 0; max-width: 480px; }
 .chat-image { margin: 0; padding: 6px; min-width: 0; border-radius: 14px; background: var(--card2); }
 .image-trigger { display: block; width: 100%; padding: 0; border-radius: 9px; }

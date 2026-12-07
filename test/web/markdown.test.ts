@@ -19,4 +19,42 @@ describe('renderMarkdown', () => {
     expect(link).toContain('target="_blank"');
     expect(renderMarkdown('`rm -rf dist`')).toContain('<code>rm -rf dist</code>');
   });
+
+  it('renders inline and standalone TeX with both delimiter styles', () => {
+    const html = renderMarkdown([
+      String.raw`**行内** $x_1^2$ 和 \(\sqrt{y}\)。`,
+      '$$',
+      String.raw`\begin{aligned} a &= \frac{1}{2} \\ b &= 3 \end{aligned}`,
+      '$$',
+      String.raw`\[z = x + y\]`,
+      '公式之后',
+    ].join('\n'));
+    const message = document.createElement('div');
+    message.innerHTML = html;
+    expect(message.querySelectorAll('p math:not([display])')).toHaveLength(2);
+    expect(message.querySelector('msubsup')).toBeTruthy();
+    expect(message.querySelector('msqrt')).toBeTruthy();
+    expect(message.querySelectorAll('math[display="block"]')).toHaveLength(2);
+    expect(message.querySelectorAll('mtable mtr')).toHaveLength(2);
+    expect(message.querySelector('mfrac')).toBeTruthy();
+    expect(message.lastElementChild?.textContent).toBe('公式之后');
+  });
+
+  it('keeps code, escaped dollars, prices, and incomplete or invalid TeX readable', () => {
+    const code = renderMarkdown(['`$x$`', '', '```sh', '$$y$$', String.raw`\(z\)`, '```'].join('\n'));
+    expect(code).toContain('<code>$x$</code>');
+    expect(code).toContain('$$y$$');
+    expect(code).toContain(String.raw`\(z\)`);
+    expect(code).not.toContain('<math');
+    const text = renderMarkdown(String.raw`\$x\$，$5–$10，$\frac{x$，\(y`);
+    expect(text).toContain(String.raw`$x$，$5–$10，$\frac{x$，\(y`);
+    expect(text).not.toContain('<math');
+  });
+
+  it('keeps unsafe markup and TeX resource commands inert', () => {
+    const html = renderMarkdown(String.raw`$\includegraphics{https://example.com/image.png}$
+
+<math href="https://example.com/" style="color: red"><annotation-xml encoding="text/html"><img src=x onerror=alert(1)></annotation-xml><mi>x</mi></math>`);
+    expect(html).not.toMatch(/<img|<annotation-xml|\b(?:src|href|style|onerror)=/);
+  });
 });
