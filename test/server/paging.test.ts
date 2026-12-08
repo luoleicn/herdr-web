@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { appendFileSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FORMATS, readPage, readSince, lastAssistantLine } from '../../src/server/transcripts/paging.js';
+import { FORMATS, readPage, readSince, lastAssistantLine, lastActionLine } from '../../src/server/transcripts/paging.js';
 import { prompt, reply, toolUse, toolResult, turns } from '../helpers/claudeGen.js';
 import type { ChatItem } from '../../src/shared/types.js';
 
@@ -187,5 +187,21 @@ describe('transcript paging', () => {
     expect(await lastAssistantLine(f, fmt)).toBe('结论');
     const g = file(turns(1) + reply('- **214** 个测试全部通过，见 [报告](https://example.com/r)') + '\n');
     expect(await lastAssistantLine(g, fmt)).toBe('214 个测试全部通过，见 报告');
+  });
+
+  const lines = (...records: string[]) => file(records.join('\n') + '\n');
+
+  it('lastActionLine prefers the newest step', async () => {
+    const f = lines(prompt('跑测试'), reply('先看一下'), toolUse('t1', 'npm test'));
+    expect(await lastActionLine(f, fmt)).toBe('Bash · npm test');
+  });
+
+  it('lastActionLine shows a reply that came after the last tool', async () => {
+    const f = lines(prompt('跑测试'), toolUse('t1', 'npm test'), toolResult('t1', 'ok'), reply('**测试**通过'));
+    expect(await lastActionLine(f, fmt)).toBe('测试通过');
+  });
+
+  it('lastActionLine is null without replies or tools', async () => {
+    expect(await lastActionLine(lines(prompt('跑测试')), fmt)).toBeNull();
   });
 });
