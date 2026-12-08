@@ -63,6 +63,43 @@ export function codexToolRefs(rec: unknown): { calls: string[]; results: string[
   }
 }
 
+const SCRIPT_CALL = /tools\.([A-Za-z_]\w*)\(/g;
+const PATCH_FILE = /\*\*\* (?:Update|Add|Delete) File: ([^\n\\]+)/;
+
+function quoted(key: string, text: string): string | undefined {
+  const raw = new RegExp(`\\b${key}"?\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(text)?.[1];
+  if (raw === undefined) return undefined;
+  try {
+    return JSON.parse(`"${raw}"`) as string;
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * Codex 把命令包在一段脚本里（`tools.exec_command({cmd:"…"})` 等），工具名总是 exec。
+ * 取脚本里的第一个调用说明它在做什么，其余调用只计数；认不出时仍显示工具名。
+ */
+export function codexScriptSummary(name: string, input: string): string {
+  const calls = [...input.matchAll(SCRIPT_CALL)];
+  const first = calls[0];
+  if (!first) return name;
+  const inner = first[1]!;
+  const body = input.slice(first.index + first[0].length, calls[1]?.index ?? input.length);
+  let summary = inner;
+  if (inner === 'exec_command') {
+    const cmd = quoted('cmd', body);
+    if (cmd !== undefined) summary = toolSummary(inner, { cmd });
+  } else if (inner === 'apply_patch') {
+    const file = PATCH_FILE.exec(body)?.[1]?.trim();
+    if (file) summary = `${inner} · ${basename(file)}`;
+  } else if (inner === 'view_image') {
+    const path = quoted('path', body);
+    if (path) summary = `${inner} · ${basename(path)}`;
+  }
+  return calls.length > 1 ? `${summary} +${calls.length - 1}` : summary;
+}
+
 function parseArgs(raw: unknown): Record<string, unknown> {
   if (typeof raw !== 'string') return {};
   try {
@@ -124,7 +161,7 @@ export function parseCodexRecords(records: unknown[], offsets?: number[], includ
           id: callId,
           ts,
           name,
-          summary: toolSummary(name, args),
+          summary: p.type === 'function_call' ? toolSummary(name, args) : codexScriptSummary(name, rawInput),
           status: 'pending',
           input: truncate(rawInput, INPUT_LIMIT),
           output: null,
