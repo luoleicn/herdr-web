@@ -339,6 +339,8 @@ async function lastLine(source: TranscriptFile, fmt: TranscriptFormat, withTools
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i]!;
       if (withTools && it.kind === 'tool' && !it.resultOnly) return it.summary;
+      // 运行中只看这一轮：走到用户消息还没有动作，就不拿上一轮的回复充数
+      if (withTools && it.kind === 'user') return null;
       if (it.kind === 'assistant') {
         const line = plainLine(it.markdown);
         if (line) return line;

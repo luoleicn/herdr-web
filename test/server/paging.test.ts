@@ -204,4 +204,8 @@ describe('transcript paging', () => {
   it('lastActionLine is null without replies or tools', async () => {
     expect(await lastActionLine(lines(prompt('跑测试')), fmt)).toBeNull();
   });
+
+  it('lastActionLine does not reach back into the previous turn', async () => {
+    expect(await lastActionLine(lines(prompt('上一轮'), reply('上一轮的结论'), prompt('新任务')), fmt)).toBeNull();
+  });
 });

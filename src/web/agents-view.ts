@@ -19,10 +19,10 @@ export function turnDuration(startedAt: number | null, now: number): string {
   return t('turnHours', { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
 }
 
-/** 运行中的 agent：第几步 · 最新动作（步数不知道时只有动作）。 */
+/** 运行中的 agent：第几步 · 最新动作（步数不知道或还没有第一步时只有动作）。 */
 export function turnLine(a: AgentSummary): string {
   const steps = a.turn?.steps;
-  return [typeof steps === 'number' ? t('turnStep', { n: steps }) : '', a.preview].filter(Boolean).join(' · ');
+  return [typeof steps === 'number' && steps > 0 ? t('turnStep', { n: steps }) : '', a.preview].filter(Boolean).join(' · ');
 }
 
 export function applyFilter(groups: WorkspaceGroup[], f: Filter): WorkspaceGroup[] {

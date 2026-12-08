@@ -22,6 +22,11 @@ describe('this turn of a running agent', () => {
     expect(turnLine({ ...running(4), preview: '' })).toBe('第 4 步');
   });
 
+  it('says nothing about steps before the first one', () => {
+    expect(turnLine({ ...running(0), preview: '' })).toBe('');
+    expect(turnLine({ ...running(0), preview: '我先看一下' })).toBe('我先看一下');
+  });
+
   it('speaks English too', () => {
     language.value = 'en';
     expect(turnLine(running(23))).toBe('Step 23 · Bash · npm test');
