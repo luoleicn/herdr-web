@@ -123,6 +123,18 @@ describe('AgentDetail', () => {
     expect(live.resume).toHaveBeenCalled();
   });
 
+  it('pins this turn under the header while the agent runs', async () => {
+    stubFetch();
+    const turn = { steps: 23, startedAt: Date.now() - 12 * 60_000 };
+    const page = render(
+      <AgentDetail paneId="w1:p1" live={liveStub()} agent={summary({ paneId: 'w1:p1', status: 'working', preview: 'Bash · npm test', turn })} />,
+    );
+    expect(page.container.querySelector('.turn-line')!.textContent).toBe('第 23 步 · Bash · npm test · 12 分钟');
+    cleanup();
+    const idle = render(<AgentDetail paneId="w1:p1" live={liveStub()} agent={summary({ paneId: 'w1:p1' })} />);
+    expect(idle.container.querySelector('.turn-line')).toBeNull();
+  });
+
   it('shows offline state', async () => {
     stubFetch();
     liveState.value = 'offline';

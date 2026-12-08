@@ -28,6 +28,22 @@ describe('agent list ui', () => {
     expect(location.hash).toBe('#/agent/w1%3Ap1');
   });
 
+  it('shows this turn for a running agent', () => {
+    const now = 1_800_000_000_000;
+    const turn = { steps: 23, startedAt: now - 12 * 60_000 };
+    const { container } = render(
+      <AgentCard agent={summary({ paneId: 'w1:p3', status: 'working', preview: 'Bash · npm test', lastActivityAt: now, turn })} now={now} />,
+    );
+    expect(container.querySelector('.time')!.textContent).toBe('12 分钟');
+    expect(container.querySelector('.p')!.textContent).toBe('进行中 · 第 23 步 · Bash · npm test');
+    cleanup();
+    const plain = render(
+      <AgentCard agent={summary({ paneId: 'w1:p3', status: 'working', preview: '先看一下', lastActivityAt: now - 4 * 60_000 })} now={now} />,
+    );
+    expect(plain.container.querySelector('.time')!.textContent).toBe('4 分钟前');
+    expect(plain.container.querySelector('.p')!.textContent).toBe('进行中 · 先看一下');
+  });
+
   it('marks an unread result with a tag before its status', () => {
     const { container, getByText } = render(<AgentCard agent={summary({ paneId: 'w1:p4', status: 'idle', unseen: true })} now={0} />);
     expect(getByText('未读').classList.contains('unread-tag')).toBe(true);
