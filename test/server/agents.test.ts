@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, mkdirSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AgentService } from '../../src/server/agents/service.js';
@@ -8,7 +8,7 @@ import { HerdrClient } from '../../src/server/herdr/client.js';
 import type { RawAgent } from '../../src/server/herdr/types.js';
 import { startFakeHerdr, type FakeHerdr } from '../helpers/fakeHerdr.js';
 import { testConfig } from '../helpers/config.js';
-import { prompt, reply } from '../helpers/claudeGen.js';
+import { prompt, reply, toolResult, toolUse } from '../helpers/claudeGen.js';
 
 let fake: FakeHerdr | null = null;
 afterEach(async () => {
@@ -159,6 +159,48 @@ describe('AgentService', () => {
     expect(a!.title).toBe('修复登录页布局错位');
     expect(b!.title).toBe('claude');
     expect(a!.cwdName).toBe('my-project');
+  });
+
+  describe('this turn of a running agent', () => {
+    const transcript = (config: { paths: { claudeProjects: string } }, name: string, records: string[]) => {
+      const f = join(config.paths.claudeProjects, '-repo-my-project', `${name}.jsonl`);
+      writeFileSync(f, records.map((r) => `${r}\n`).join(''));
+      return f;
+    };
+    const card = async (svc: AgentService) => (await svc.list()).groups[0]!.agents[0]!;
+
+    it('running agents report this turn', async () => {
+      const { svc, config } = await setup({ agents: [agent({ pane_id: 'w1:p1', agent_status: 'working', agent_session: sess('sess-run') })] });
+      const p = prompt('跑测试');
+      transcript(config, 'sess-run', [p, toolUse('t1', 'npm test'), toolResult('t1', 'ok'), toolUse('t2', 'npm run build')]);
+      const c = await card(svc);
+      expect(c.turn).toEqual({ steps: 2, startedAt: Date.parse((JSON.parse(p) as { timestamp: string }).timestamp) });
+      expect(c.preview).toBe('Bash · npm run build');
+    });
+
+    it('steps grow as the transcript grows', async () => {
+      const { svc, config } = await setup({ agents: [agent({ pane_id: 'w1:p1', agent_status: 'working', agent_session: sess('sess-run') })] });
+      const f = transcript(config, 'sess-run', [prompt('跑测试'), toolUse('t1', 'npm test'), toolResult('t1', 'ok'), toolUse('t2', 'npm run build')]);
+      expect((await card(svc)).turn?.steps).toBe(2);
+      appendFileSync(f, `${toolUse('t3', 'npm run lint')}\n`);
+      expect((await card(svc)).turn?.steps).toBe(3);
+    });
+
+    it('other agents have no turn', async () => {
+      const { svc } = await setup({ agents: [agent({ pane_id: 'w1:p1', agent_session: sess('sess-chat') })] });
+      const c = await card(svc);
+      expect(c.turn).toBeUndefined();
+      expect(c.preview).toBe('214 个测试全部通过，详见报告');
+    });
+
+    it('falls back to the observed start when the prompt is out of reach', async () => {
+      const { svc, state, config } = await setup({ agents: [agent({ pane_id: 'w1:p1', agent_session: sess('sess-np') })] });
+      transcript(config, 'sess-np', [reply('接着做'), toolUse('t1', 'ls')]);
+      expect((await card(svc)).turn).toBeUndefined();
+      clock.now += 60_000;
+      state.agents = state.agents.map((a) => ({ ...a, agent_status: 'working', state_change_seq: 2 }));
+      expect((await card(svc)).turn).toEqual({ steps: null, startedAt: clock.now });
+    });
   });
 
   it('preview', async () => {
