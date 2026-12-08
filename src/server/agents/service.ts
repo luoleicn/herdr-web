@@ -4,8 +4,9 @@ import type { AgentStatus, AgentSummary, AgentsSnapshot, Dialog, WorkspaceGroup 
 import type { Config } from '../config.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
 import { HerdrShapeError, normalizeAgents, type ProcessInfoResult, type RawAgent, type SnapshotResult, type WorkspaceListResult } from '../herdr/types.js';
-import { FORMATS, lastAssistantLine } from '../transcripts/paging.js';
+import { FORMATS, lastActionLine, lastAssistantLine } from '../transcripts/paging.js';
 import { transcriptState } from '../transcripts/file.js';
+import { readTurn, type TurnState } from '../transcripts/turn.js';
 import { codexTitleThreadId, stripCodexThreadId } from '../transcripts/codex.js';
 import { parseDialog } from '../dialog.js';
 import { readVisible } from '../screen.js';
@@ -53,6 +54,8 @@ export class AgentService {
   private readonly previews = new Map<string, { key: string; text: string }>();
   private readonly changes = new Map<string, { seq: number; at: number | null }>();
   private readonly completions = new Map<string, { seq: number; terminalId?: string }>();
+  /** 运行中的窗格这一轮读到哪了；不再运行就丢掉。 */
+  private readonly turns = new Map<string, { path: string; state: TurnState }>();
   private ready: { ok: boolean; at: number } | null = null;
   private readyProbe: Promise<boolean> | null = null;
   private listing: Promise<AgentsSnapshot> | null = null;
@@ -95,6 +98,7 @@ export class AgentService {
         // herdr 可能已重启或升级：pane id 会复用，缓存一并作废
         this.refs.clear();
         this.previews.clear();
+        this.turns.clear();
       }
       if (!this.protocolOk) return { herdr: 'incompatible', displayName, groups: [] };
 
@@ -105,7 +109,7 @@ export class AgentService {
       if (!Array.isArray(ws?.workspaces)) throw new HerdrShapeError('workspace.list: workspaces is not an array');
       const agents = normalizeAgents(al);
       const liveIds = new Set(agents.map((a) => a.pane_id));
-      for (const cache of [this.refs, this.previews, this.changes, this.completions]) {
+      for (const cache of [this.refs, this.previews, this.changes, this.completions, this.turns]) {
         for (const id of cache.keys()) if (!liveIds.has(id)) cache.delete(id);
       }
       const summaries: AgentSummary[] = [];
@@ -228,6 +232,8 @@ export class AgentService {
     if (ref.format) {
       lastActivityAt = (await transcriptState(ref).catch(() => null))?.mtimeMs ?? observedAt;
     }
+    const turn = a.agent_status === 'working' ? await this.turn(a.pane_id, ref) : null;
+    if (!turn) this.turns.delete(a.pane_id);
     return {
       paneId: a.pane_id,
       workspaceId: a.workspace_id,
@@ -241,7 +247,21 @@ export class AgentService {
       lastActivityAt,
       unseen: seq > seenSeq && (a.agent_status === 'done' || a.agent_status === 'idle'),
       chatMode: ref.format ? 'chat' : 'terminal',
+      ...(turn ? { turn: { steps: turn.steps, startedAt: turn.startedAt ?? observedAt } } : {}),
     };
+  }
+
+  /** 这一轮的步数和开始时间：接着上次读到的位置往后读。读不了就不显示。 */
+  private async turn(paneId: string, ref: TranscriptRef): Promise<TurnState | null> {
+    if (!ref.format) return null;
+    const cached = this.turns.get(paneId);
+    try {
+      const state = await readTurn(ref, FORMATS[ref.format], cached?.path === ref.path ? cached.state : undefined);
+      this.turns.set(paneId, { path: ref.path, state });
+      return state;
+    } catch {
+      return null;
+    }
   }
 
   private observe(a: RawAgent): number | null {
@@ -285,7 +305,9 @@ export class AgentService {
         const dialog = this.dialogParser(screen);
         text = dialog ? firstNonEmptyLine(dialog.detail) || clip(dialog.title) : lastNonEmptyLine(screen);
       } else if (ref.format) {
-        text = (await lastAssistantLine(ref, FORMATS[ref.format])) ?? '';
+        // 运行中看它在做什么（最近的工具调用或回复），其他时候看它最后说了什么
+        const line = a.agent_status === 'working' ? lastActionLine : lastAssistantLine;
+        text = (await line(ref, FORMATS[ref.format])) ?? '';
       } else {
         text = lastNonEmptyLine(await readVisible(this.d.herdr, a.pane_id));
       }

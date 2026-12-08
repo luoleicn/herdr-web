@@ -80,6 +80,8 @@ export interface AgentSummary {
   lastActivityAt: number | null;
   unseen: boolean;
   chatMode: 'chat' | 'terminal';
+  /** 只在运行中且找到对话记录时有：这一轮第几步（开头读不到时为 null）和开始时间。 */
+  turn?: { steps: number | null; startedAt: number | null };
 }
 
 export interface WorkspaceGroup {
