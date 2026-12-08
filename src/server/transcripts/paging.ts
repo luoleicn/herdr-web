@@ -30,7 +30,7 @@ const MAX_RESULT_BYTES = 512 * 1024;
 const ITEM_BUDGET_BYTES = MAX_RESULT_BYTES - 1024;
 const EXCERPT_CHARS = 64 * 1024;
 
-interface RecordLine {
+export interface RecordLine {
   offset: number;
   next: number;
   value: unknown;
@@ -43,7 +43,7 @@ interface Scan {
   bytes: number;
 }
 
-function parseLines(buf: Buffer, base: number): RecordLine[] {
+export function parseLines(buf: Buffer, base: number): RecordLine[] {
   const records: RecordLine[] = [];
   for (let start = 0; start < buf.length;) {
     const nl = buf.indexOf(0x0a, start);
@@ -60,7 +60,7 @@ function parseLines(buf: Buffer, base: number): RecordLine[] {
   return records;
 }
 
-async function scanBackward(
+export async function scanBackward(
   file: FileHandle,
   end: number,
   stop: (scan: Scan) => boolean,
