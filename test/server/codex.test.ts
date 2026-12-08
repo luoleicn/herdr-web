@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { parseCodexRecords, isCodexPromptRecord, codexToolRefs, findCodexThread, resetCodexStateWarning } from '../../src/server/transcripts/codex.js';
+import { parseCodexRecords, isCodexPromptRecord, codexToolRefs, codexScriptSummary, findCodexThread, resetCodexStateWarning } from '../../src/server/transcripts/codex.js';
 
 const records = readFileSync(resolve(import.meta.dirname, '../fixtures/codex/rollout-basic.jsonl'), 'utf8')
   .trim()
@@ -51,5 +51,39 @@ describe('codex transcript', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+describe('codex script summary', () => {
+  const s = (input: string) => codexScriptSummary('exec', input);
+
+  it('names the first command a script runs', () => {
+    expect(s('text(await tools.exec_command({cmd:"npm test -- --run\\nsecond"}))')).toBe('exec_command · npm test -- --run');
+    expect(s('tools.exec_command({workdir:"/repo/x",cmd:"git status"})')).toBe('exec_command · git status');
+    expect(s('tools.exec_command({cmd:"echo \\"hi\\""})')).toBe('exec_command · echo "hi"');
+  });
+
+  it('counts the other calls in one script', () => {
+    expect(s('await Promise.allSettled([tools.exec_command({cmd:"ls docs"}), tools.exec_command({cmd:"cat a.md"}), tools.view_image({path:"/tmp/a.png"})])'))
+      .toBe('exec_command · ls docs +2');
+  });
+
+  it('names files for patches and images', () => {
+    expect(s('tools.apply_patch("*** Begin Patch\\n*** Update File: /repo/my-project/src/app.ts\\n@@\\n-a\\n+b\\n*** End Patch")')).toBe('apply_patch · app.ts');
+    expect(s('tools.view_image({path:"/tmp/shot.png"})')).toBe('view_image · shot.png');
+    expect(s('text(await tools.write_stdin({session_id:3,chars:"y"}))')).toBe('write_stdin');
+  });
+
+  it('falls back to the tool name', () => {
+    expect(s('const x = 1')).toBe('exec');
+    expect(s('tools.exec_command({cmd:"' + 'a'.repeat(80) + '"})')).toBe(`exec_command · ${'a'.repeat(60)}…`);
+  });
+
+  it('parses exec tool rows with the script summary', () => {
+    const rec = {
+      type: 'response_item', timestamp: '2026-12-05T06:00:00.000Z',
+      payload: { type: 'custom_tool_call', call_id: 'c9', name: 'exec', input: 'text(await tools.exec_command({cmd:"ls docs"}))' },
+    };
+    expect(parseCodexRecords([rec])[0]).toMatchObject({ kind: 'tool', summary: 'exec_command · ls docs' });
   });
 });
