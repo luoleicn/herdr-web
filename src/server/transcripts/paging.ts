@@ -330,14 +330,15 @@ function plainLine(md: string): string {
   return text.length > 120 ? `${text.slice(0, 120)}…` : text;
 }
 
-/** 列表预览：最后一条 agent 回复的第一行纯文本，只读文件末尾 64 KiB。 */
-export async function lastAssistantLine(source: TranscriptFile, fmt: TranscriptFormat): Promise<string | null> {
+/** 从文件末尾 64 KiB 里由新到旧找第一行可显示的内容。 */
+async function lastLine(source: TranscriptFile, fmt: TranscriptFormat, withTools: boolean): Promise<string | null> {
   const { file, size } = await openTranscript(source);
   try {
     const { records } = await scanBackward(file, size, () => false, CHUNK);
     const items = parse(fmt, records);
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i]!;
+      if (withTools && it.kind === 'tool' && !it.resultOnly) return it.summary;
       if (it.kind === 'assistant') {
         const line = plainLine(it.markdown);
         if (line) return line;
@@ -347,4 +348,14 @@ export async function lastAssistantLine(source: TranscriptFile, fmt: TranscriptF
   } finally {
     await file.close();
   }
+}
+
+/** 列表预览：最后一条 agent 回复的第一行纯文本，只读文件末尾 64 KiB。 */
+export function lastAssistantLine(source: TranscriptFile, fmt: TranscriptFormat): Promise<string | null> {
+  return lastLine(source, fmt, false);
+}
+
+/** 运行中的预览：最近一次工具调用的摘要和最近一句回复里更新的那个，只读文件末尾 64 KiB。 */
+export function lastActionLine(source: TranscriptFile, fmt: TranscriptFormat): Promise<string | null> {
+  return lastLine(source, fmt, true);
 }
