@@ -96,9 +96,9 @@ export class AgentService {
         this.protocolOk = SUPPORTED_PROTOCOLS.includes(s?.snapshot?.protocol);
         this.protocolCheckedAt = this.now();
         // herdr 可能已重启或升级：pane id 会复用，缓存一并作废
+        // 这一轮读到的位置不用作废：沿用前会核对对话记录的路径和文件身份
         this.refs.clear();
         this.previews.clear();
-        this.turns.clear();
       }
       if (!this.protocolOk) return { herdr: 'incompatible', displayName, groups: [] };
 
@@ -233,7 +233,8 @@ export class AgentService {
       lastActivityAt = (await transcriptState(ref).catch(() => null))?.mtimeMs ?? observedAt;
     }
     const turn = a.agent_status === 'working' ? await this.turn(a.pane_id, ref) : null;
-    if (!turn) this.turns.delete(a.pane_id);
+    // 等你确认时这一轮还没结束：留着读到的位置，回到运行中接着数
+    if (!turn && a.agent_status !== 'blocked') this.turns.delete(a.pane_id);
     return {
       paneId: a.pane_id,
       workspaceId: a.workspace_id,

@@ -193,6 +193,34 @@ describe('AgentService', () => {
       expect(c.preview).toBe('214 个测试全部通过，详见报告');
     });
 
+    /** 一轮里一步一步往后读，直到开头已经不在最近 2 MiB 里。 */
+    async function longTurn(svc: AgentService, f: string) {
+      for (let i = 0; i < 3; i++) {
+        appendFileSync(f, `${reply('x'.repeat(900 * 1024))}\n`);
+        await card(svc);
+      }
+      appendFileSync(f, `${toolUse('t2', 'npm run build')}\n`);
+      expect((await card(svc)).turn?.steps).toBe(2);
+    }
+
+    it('keeps counting a long turn across the periodic herdr check', async () => {
+      const { svc, config } = await setup({ agents: [agent({ pane_id: 'w1:p1', agent_status: 'working', agent_session: sess('sess-run') })] });
+      const f = transcript(config, 'sess-run', [prompt('跑测试'), toolUse('t1', 'npm test')]);
+      await longTurn(svc, f);
+      clock.now += 61_000;
+      expect((await card(svc)).turn?.steps).toBe(2);
+    });
+
+    it('keeps the count of a long turn through a confirmation prompt', async () => {
+      const { svc, state, config } = await setup({ agents: [agent({ pane_id: 'w1:p1', agent_status: 'working', agent_session: sess('sess-run') })] });
+      const f = transcript(config, 'sess-run', [prompt('跑测试'), toolUse('t1', 'npm test')]);
+      await longTurn(svc, f);
+      state.agents = state.agents.map((a) => ({ ...a, agent_status: 'blocked', state_change_seq: 2 }));
+      expect((await card(svc)).turn).toBeUndefined();
+      state.agents = state.agents.map((a) => ({ ...a, agent_status: 'working', state_change_seq: 3 }));
+      expect((await card(svc)).turn?.steps).toBe(2);
+    });
+
     it('falls back to the observed start when the prompt is out of reach', async () => {
       const { svc, state, config } = await setup({ agents: [agent({ pane_id: 'w1:p1', agent_session: sess('sess-np') })] });
       transcript(config, 'sess-np', [reply('接着做'), toolUse('t1', 'ls')]);
