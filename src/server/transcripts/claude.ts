@@ -85,7 +85,8 @@ function userTexts(content: unknown): string[] {
 
 /** 用户真正输入的 prompt 记录（分页以此为界）。 */
 export function isClaudePromptRecord(rec: unknown): boolean {
-  if (!relevant(rec) || rec.type !== 'user') return false;
+  // 自动压缩后的摘要也是一条 user 记录，但不是用户发的，这一轮还在继续
+  if (!relevant(rec) || rec.type !== 'user' || rec.isCompactSummary === true) return false;
   const content = (rec.message as Obj).content;
   if (Array.isArray(content) && content.some((b) => isObj(b) && b.type === 'tool_result')) return false;
   return userTexts(content).some((t) => t.trim().length > 0);

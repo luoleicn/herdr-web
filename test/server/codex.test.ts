@@ -63,6 +63,13 @@ describe('codex script summary', () => {
     expect(s('tools.exec_command({cmd:"echo \\"hi\\""})')).toBe('exec_command · echo "hi"');
   });
 
+  it('reads commands written as template or single-quoted strings', () => {
+    expect(s('text(await tools.exec_command({cmd:`python3 - <<\'PY\'\nprint(1)\nPY`}))')).toBe("exec_command · python3 - <<'PY'");
+    expect(s('tools.exec_command({cmd:`grep -n ${pattern} src`})')).toBe('exec_command · grep -n ${pattern} src');
+    expect(s("tools.exec_command({cmd:'ls \\'a b\\''})")).toBe("exec_command · ls 'a b'");
+    expect(s("tools.view_image({path:'/tmp/shot.png'})")).toBe('view_image · shot.png');
+  });
+
   it('counts the other calls in one script', () => {
     expect(s('await Promise.allSettled([tools.exec_command({cmd:"ls docs"}), tools.exec_command({cmd:"cat a.md"}), tools.view_image({path:"/tmp/a.png"})])'))
       .toBe('exec_command · ls docs +2');
