@@ -10,6 +10,21 @@ const MATCH: Record<Filter, (a: AgentSummary) => boolean> = {
   done: (a) => a.status === 'done' || (a.unseen && a.status !== 'blocked' && a.status !== 'working'),
 };
 
+/** 这一轮跑了多久，精确到分钟；不知道开始时间时为空。 */
+export function turnDuration(startedAt: number | null, now: number): string {
+  if (startedAt === null) return '';
+  const minutes = Math.floor(Math.max(0, now - startedAt) / 60_000);
+  if (minutes < 1) return t('turnUnderMinute');
+  if (minutes < 60) return t('turnMinutes', { minutes });
+  return t('turnHours', { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
+}
+
+/** 运行中的 agent：第几步 · 最新动作（步数不知道时只有动作）。 */
+export function turnLine(a: AgentSummary): string {
+  const steps = a.turn?.steps;
+  return [typeof steps === 'number' ? t('turnStep', { n: steps }) : '', a.preview].filter(Boolean).join(' · ');
+}
+
 export function applyFilter(groups: WorkspaceGroup[], f: Filter): WorkspaceGroup[] {
   if (f === 'all') return groups;
   return groups.map((g) => ({ ...g, agents: g.agents.filter(MATCH[f]) }));

@@ -1,6 +1,35 @@
-import { describe, it, expect } from 'vitest';
-import { applyFilter, counts, relativeTime, statusLabel } from '../../src/web/agents-view.js';
-import { snapshot } from './fixtures.js';
+import { describe, it, expect, afterEach } from 'vitest';
+import { applyFilter, counts, relativeTime, statusLabel, turnDuration, turnLine } from '../../src/web/agents-view.js';
+import { language } from '../../src/web/locale.js';
+import { snapshot, summary } from './fixtures.js';
+
+describe('this turn of a running agent', () => {
+  const now = 1_800_000_000_000;
+  const running = (steps: number | null) =>
+    summary({ paneId: 'w1:p1', status: 'working', preview: 'Bash · npm test', turn: { steps, startedAt: now } });
+  afterEach(() => { language.value = 'zh'; });
+
+  it('says how long the turn has run', () => {
+    expect(turnDuration(null, now)).toBe('');
+    expect(turnDuration(now - 30_000, now)).toBe('不到 1 分钟');
+    expect(turnDuration(now - 12 * 60_000, now)).toBe('12 分钟');
+    expect(turnDuration(now - 65 * 60_000, now)).toBe('1 小时 5 分');
+  });
+
+  it('puts the step before the latest action', () => {
+    expect(turnLine(running(23))).toBe('第 23 步 · Bash · npm test');
+    expect(turnLine(running(null))).toBe('Bash · npm test');
+    expect(turnLine({ ...running(4), preview: '' })).toBe('第 4 步');
+  });
+
+  it('speaks English too', () => {
+    language.value = 'en';
+    expect(turnLine(running(23))).toBe('Step 23 · Bash · npm test');
+    expect(turnDuration(now - 12 * 60_000, now)).toBe('12 min');
+    expect(turnDuration(now - 30_000, now)).toBe('<1 min');
+    expect(turnDuration(now - 65 * 60_000, now)).toBe('1 h 5 min');
+  });
+});
 
 describe('agents view logic', () => {
   it('filters', () => {

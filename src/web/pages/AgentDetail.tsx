@@ -2,7 +2,7 @@ import { t, terminalReasonText } from '../locale';
 import { useEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
 import type { AgentSummary, ClientKey, ScreenSnapshot } from '../../shared/types';
 import { agentTargetError, api, ApiError, isStaleAgentError, OfflineError } from '../api';
-import { kindName, statusLabel } from '../agents-view';
+import { kindName, statusLabel, turnDuration, turnLine } from '../agents-view';
 import { ChatStore } from '../chat-store';
 import type { LiveHandle } from '../live';
 import { navigate } from '../router';
@@ -19,6 +19,17 @@ import { initialPageState, pageReducer, returnsToChat } from '../agent-page-stat
 
 function matchingScreen(snap: ScreenSnapshot | null, paneId: string, viewport: boolean) {
   return snap?.paneId === paneId && (snap.viewport === true) === viewport ? snap : null;
+}
+
+/** 运行中固定在标题栏下面：第几步 · 最新动作 · 用时。翻看历史时也在。 */
+function TurnLine({ agent }: { agent: AgentSummary }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  const text = [turnLine(agent), turnDuration(agent.turn?.startedAt ?? null, now)].filter(Boolean).join(' · ');
+  return text ? <div class="turn-line">{text}</div> : null;
 }
 
 export function AgentDetail(props: { paneId: string; agent: AgentSummary | null; live: LiveHandle }) {
@@ -284,6 +295,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
         </div>
         {agent && <span class={`pill ${agent.status}`}>{statusLabel(agent.status)}</span>}
       </div>
+      {working && agent?.turn && <TurnLine agent={agent} />}
       {notice && (
         <div class="launch-notice" role="status">
           <span>{notice}</span>
