@@ -9,7 +9,8 @@ import type { ReadImages } from './images.js';
 type Obj = Record<string, unknown>;
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
 
-const WRAPPER_PREFIXES = ['<environment_context>', '<user_instructions>', '<permissions'];
+// Codex 自己塞进对话的说明，不是用户写的（新版把 AGENTS.md 的内容作为一条用户消息，任务中途也会再塞）
+const WRAPPER_PREFIXES = ['<environment_context>', '<user_instructions>', '<permissions', '# AGENTS.md instructions'];
 const INPUT_LIMIT = 4000;
 const OUTPUT_LIMIT = 8000;
 
@@ -66,14 +67,26 @@ export function codexToolRefs(rec: unknown): { calls: string[]; results: string[
 const SCRIPT_CALL = /tools\.([A-Za-z_]\w*)\(/g;
 const PATCH_FILE = /\*\*\* (?:Update|Add|Delete) File: ([^\n\\]+)/;
 
-function quoted(key: string, text: string): string | undefined {
-  const raw = new RegExp(`\\b${key}"?\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`).exec(text)?.[1];
-  if (raw === undefined) return undefined;
+const ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0' };
+
+/** 还原 JS 字符串里的转义；模板字符串里的 `${…}` 原样保留。 */
+function unescapeJs(raw: string): string {
   try {
-    return JSON.parse(`"${raw}"`) as string;
+    return raw.replace(/\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|[\s\S])/g, (_, c: string) => {
+      if (c.startsWith('u{')) return String.fromCodePoint(parseInt(c.slice(2, -1), 16));
+      if (c.length > 1) return String.fromCharCode(parseInt(c.slice(1), 16));
+      return ESCAPES[c] ?? c;
+    });
   } catch {
     return raw;
   }
+}
+
+/** 脚本里 `key: "…"` 的值；双引号、单引号和模板字符串都认（Codex 写命令多用模板字符串）。 */
+function quoted(key: string, text: string): string | undefined {
+  const m = new RegExp(`\\b${key}["']?\\s*:\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|'((?:[^'\\\\]|\\\\.)*)'|\`((?:[^\`\\\\]|\\\\.)*)\`)`).exec(text);
+  const raw = m?.[1] ?? m?.[2] ?? m?.[3];
+  return raw === undefined ? undefined : unescapeJs(raw);
 }
 
 /**

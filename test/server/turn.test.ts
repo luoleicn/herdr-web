@@ -97,6 +97,28 @@ describe('turn tracker', () => {
     expect(await readTurn(f, fmt, still)).toMatchObject({ steps: 1, startedAt: timeOf(p) });
   });
 
+  it('does not restart at an automatic compact summary', async () => {
+    const p = prompt('跑测试');
+    const compact = JSON.stringify({
+      type: 'user', uuid: 'u-compact', timestamp: '2026-12-05T08:00:00.000Z', isSidechain: false, isCompactSummary: true,
+      message: { role: 'user', content: 'This session is being continued from a previous conversation. Summary: …' },
+    });
+    const f = file(p, toolUse('t1', 'npm test'), toolResult('t1', 'ok'), compact, toolUse('t2', 'npm run build'));
+    expect(await readTurn(f, fmt)).toMatchObject({ steps: 2, startedAt: timeOf(p) });
+  });
+
+  it('does not restart at instructions Codex injects mid-task', async () => {
+    const at = (s: number) => `2026-12-05T06:00:0${s}.000Z`;
+    const message = (s: number, text: string) => JSON.stringify({
+      timestamp: at(s), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] },
+    });
+    const call = (s: number, id: string) => JSON.stringify({
+      timestamp: at(s), type: 'response_item', payload: { type: 'function_call', name: 'exec_command', call_id: id, arguments: '{"cmd":"ls"}' },
+    });
+    const f = file(message(1, '整理文档'), call(2, 'c1'), message(3, '# AGENTS.md instructions\n\n<INSTRUCTIONS>…</INSTRUCTIONS>'), call(4, 'c2'));
+    expect(await readTurn(f, FORMATS.codex)).toMatchObject({ steps: 2, startedAt: Date.parse(at(1)) });
+  });
+
   it('counts Codex calls', async () => {
     const fixture = resolve(import.meta.dirname, '../fixtures/codex/rollout-basic.jsonl');
     const f = file(...readFileSync(fixture, 'utf8').trim().split('\n'));
