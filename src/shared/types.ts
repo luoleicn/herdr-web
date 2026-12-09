@@ -109,6 +109,61 @@ export interface ChatFile {
   name: string;
 }
 
+/** 一处改动：每行以 ' '、'+'、'-' 开头，同 unified diff。Codex 的补丁格式不带行号，这时为 null。 */
+export interface DiffHunk {
+  oldStart: number | null;
+  newStart: number | null;
+  lines: string[];
+}
+
+/**
+ * agent 用编辑工具改的一个文件。path 是对话记录里的路径（通常是绝对路径）。
+ * 增删行数按完整改动算；cut 表示因长度上限，hunks 没有给全。
+ */
+export interface FileDiff {
+  path: string;
+  op: 'edit' | 'add' | 'delete' | 'move';
+  to?: string;
+  added: number;
+  removed: number;
+  hunks: DiffHunk[];
+  cut?: true;
+}
+
+export const CHANGE_RISKS = ['delete', 'outside', 'deps', 'secretFile', 'ops', 'secret', 'tests'] as const;
+export type ChangeRisk = (typeof CHANGE_RISKS)[number];
+
+/** 「一件事」：agent 写一段说明后接着做的编辑；why 是那段说明的第一句。 */
+export interface ChangeGroup {
+  why: string | null;
+  edits: Array<FileDiff & { risks: ChangeRisk[] }>;
+}
+
+/** 这一轮最后一次测试或构建：命令、是否成功，以及从输出里认出的通过和失败数。 */
+export interface CheckRun {
+  kind: 'test' | 'build';
+  command: string;
+  ok: boolean;
+  passed: number | null;
+  failed: number | null;
+}
+
+export interface TurnChanges {
+  mode: 'changes';
+  /** 读到了这一轮的开头；为 false 时只含读到的后半部分。 */
+  complete: boolean;
+  groups: ChangeGroup[];
+  checks: CheckRun[];
+  /** 改到的文件数（不重复）和总增删行数。 */
+  files: number;
+  added: number;
+  removed: number;
+  /** 改动太多，部分 diff 没有给出。 */
+  cut: boolean;
+}
+
+export type ChangesResponse = TurnChanges | { mode: 'unsupported' };
+
 export type ChatItem = (
   | { kind: 'user'; id: string; ts: number | null; text: string; excerpt?: true }
   | { kind: 'assistant'; id: string; ts: number | null; markdown: string; excerpt?: true }
@@ -122,6 +177,8 @@ export type ChatItem = (
       input: string;
       output: string | null;
       resultOnly?: true;
+      /** 编辑工具改的文件；有它时不再显示原始输入。 */
+      diff?: FileDiff[];
     }
 ) & { images?: ChatImage[]; files?: ChatFile[] };
 

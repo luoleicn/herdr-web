@@ -5,6 +5,7 @@ import type { ChatItem } from '../../shared/types.js';
 import { toolSummary } from './claude.js';
 import { openTranscript, resolveTranscriptFile } from './file.js';
 import type { ReadImages } from './images.js';
+import { applyPatchDiffs, clipDiffs, INLINE_DIFF_CHARS } from './diffs.js';
 
 type Obj = Record<string, unknown>;
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
@@ -122,6 +123,35 @@ export function codexScriptSummary(name: string, input: string): string {
   return calls.length > 1 ? `${summary} +${calls.length - 1}` : summary;
 }
 
+const QUOTES = new Set(['`', '"', "'"]);
+
+/** exec 脚本里每个 `tools.apply_patch(…)` 的补丁文本（参数是一个字符串字面量时）。 */
+export function scriptPatches(script: string): string[] {
+  const out: string[] = [];
+  for (const call of script.matchAll(/tools\.apply_patch\(\s*/g)) {
+    const start = call.index + call[0].length;
+    const quote = script[start];
+    if (!quote || !QUOTES.has(quote)) continue;
+    for (let i = start + 1; i < script.length; i++) {
+      if (script[i] === '\\') i++;
+      else if (script[i] === quote) {
+        out.push(unescapeJs(script.slice(start + 1, i)));
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** 补丁调用改的文件；只有补丁的脚本连原始输入也不用显示。 */
+function patchDiff(name: string, input: string): { diff: ToolItem['diff']; onlyPatches: boolean } | null {
+  const patches = name === 'apply_patch' ? [input] : name === 'exec' ? scriptPatches(input) : [];
+  const diffs = patches.flatMap(applyPatchDiffs);
+  if (!diffs.length) return null;
+  const onlyPatches = name === 'apply_patch' || [...input.matchAll(SCRIPT_CALL)].every((m) => m[1] === 'apply_patch');
+  return { diff: clipDiffs(diffs, INLINE_DIFF_CHARS), onlyPatches };
+}
+
 function parseArgs(raw: unknown): Record<string, unknown> {
   if (typeof raw !== 'string') return {};
   try {
@@ -188,6 +218,11 @@ export function parseCodexRecords(records: unknown[], offsets?: number[], includ
           input: truncate(rawInput, INPUT_LIMIT),
           output: null,
         };
+        const patch = patchDiff(name, p.type === 'function_call' && typeof args.input === 'string' ? args.input : rawInput);
+        if (patch) {
+          tool.diff = patch.diff;
+          if (patch.onlyPatches) tool.input = '';
+        }
         tools.set(callId, tool);
         items.push(tool);
         return;

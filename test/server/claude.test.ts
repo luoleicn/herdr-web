@@ -60,4 +60,31 @@ describe('claude transcript', () => {
     expect(await findClaudeTranscript('nope', root)).toBeNull();
     expect(await findClaudeTranscript('../evil', root)).toBeNull();
   });
+
+  it('shows an edit as its diff instead of the raw input', () => {
+    const use = { type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [
+      { type: 'tool_use', id: 'e1', name: 'Edit', input: { file_path: '/repo/my-project/src/app.ts', old_string: 'a', new_string: 'b' } },
+    ] } };
+    const result = { type: 'user', uuid: 'u1', toolUseResult: {
+      filePath: '/repo/my-project/src/app.ts', oldString: 'a', newString: 'b', structuredPatch: [{ oldStart: 4, oldLines: 1, newStart: 4, newLines: 1, lines: ['-a', '+b'] }],
+    }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'e1', content: 'The file has been updated.' }] } };
+    const [tool] = parseClaudeRecords([use, result]);
+    expect(tool).toMatchObject({ kind: 'tool', summary: 'Edit · app.ts', status: 'ok', input: '', diff: [
+      { path: '/repo/my-project/src/app.ts', op: 'edit', added: 1, removed: 1, hunks: [{ oldStart: 4, newStart: 4, lines: ['-a', '+b'] }] },
+    ] });
+  });
+
+  it('keeps the raw input when a result record answers several calls at once', () => {
+    const use = { type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [
+      { type: 'tool_use', id: 'e1', name: 'Edit', input: { file_path: '/repo/my-project/a.ts' } },
+      { type: 'tool_use', id: 'e2', name: 'Edit', input: { file_path: '/repo/my-project/b.ts' } },
+    ] } };
+    const result = { type: 'user', uuid: 'u1', toolUseResult: { filePath: '/repo/my-project/a.ts', structuredPatch: [{ oldStart: 1, newStart: 1, lines: ['+x'] }] },
+      message: { role: 'user', content: [
+        { type: 'tool_result', tool_use_id: 'e1', content: 'ok' },
+        { type: 'tool_result', tool_use_id: 'e2', content: 'ok' },
+      ] } };
+    const tools = parseClaudeRecords([use, result]);
+    expect(tools.every((t) => t.kind === 'tool' && !t.diff && t.input.includes('file_path'))).toBe(true);
+  });
 });

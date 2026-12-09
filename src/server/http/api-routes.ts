@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { homedir } from 'node:os';
 import { attachmentLine, MAX_ATTACHMENTS, type UploadStore } from '../uploads/store.js';
 import type { AuditEntry } from '../audit.js';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -17,6 +18,7 @@ import { readDialog, type ScreenDialog } from '../dialog.js';
 import { readScreen, readVisible } from '../screen.js';
 import { FORMATS, TranscriptChangedError, readPage } from '../transcripts/paging.js';
 import { openImage } from '../transcripts/image-files.js';
+import { readChanges } from '../transcripts/changes.js';
 import { isIdentity, opaqueIdentity } from '../identity.js';
 import { requireSameOrigin, requireSession } from './guard.js';
 import { OperationError, OperationReceipts } from './operations.js';
@@ -322,6 +324,15 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       const images = { paneId: r.raw.pane_id, cwd: r.raw.cwd, format: r.transcript.format, uploadRoot: d.config.paths.uploadDir };
       const page = await readPage(r.transcript, FORMATS[r.transcript.format], { before, transcriptId, images });
       return { ...page, agentId: r.agentId };
+    });
+
+    // 这一轮用编辑工具改了什么：只读对话记录，不读项目文件
+    app.get<PaneParams>('/api/agents/:paneId/changes', async (req) => {
+      const r = await d.agents.resolve(req.params.paneId);
+      if (!r) throw new PolicyError('not_agent_pane');
+      const { transcript } = r;
+      if (transcript.format !== 'claude' && transcript.format !== 'codex') return { mode: 'unsupported' };
+      return readChanges(transcript, transcript.format, { cwd: r.raw.cwd, home: homedir() });
     });
 
     app.get<{ Params: { paneId: string; imageId: string }; Querystring: { preview?: string } }>('/api/agents/:paneId/images/:imageId', async (req, reply) => {
