@@ -49,6 +49,15 @@ export function isCodexPromptRecord(rec: unknown): boolean {
   return p !== null && userText(p) !== null;
 }
 
+// 中断标记，以及用户对 agent 中途提问的回答：都在原来那一轮里，不是新一轮的开头。
+const NOT_TURN_START = ['<turn_aborted>', '<send_user_message_question_reply>'];
+
+export function isCodexTurnStart(rec: unknown): boolean {
+  const p = payloadOf(rec);
+  const text = p === null ? null : userText(p);
+  return text !== null && !NOT_TURN_START.some((tag) => text.trimStart().startsWith(tag));
+}
+
 export function codexToolRefs(rec: unknown): { calls: string[]; results: string[] } {
   const p = payloadOf(rec);
   if (typeof p?.call_id !== 'string') return { calls: [], results: [] };
