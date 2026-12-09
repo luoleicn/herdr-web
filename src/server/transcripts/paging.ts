@@ -29,6 +29,11 @@ const PAGE_SCAN_BYTES = 2 * 1024 * 1024;
 const MAX_RESULT_BYTES = 512 * 1024;
 const ITEM_BUDGET_BYTES = MAX_RESULT_BYTES - 1024;
 const EXCERPT_CHARS = 64 * 1024;
+// 打开对话时整轮显示的上限：低于单次响应上限和客户端窗口（120 项、约 512K 字符），给之后的实时消息留余量。
+const TURN_PAGE_BYTES = 384 * 1024;
+const TURN_PAGE_MAX_ITEMS = 100;
+// 第一页往回找这一轮提问时最多读的原始记录。
+const TURN_SCAN_BYTES = 8 * 1024 * 1024;
 
 export interface RecordLine {
   offset: number;
@@ -185,6 +190,25 @@ function pageCut(scan: Scan, fmt: TranscriptFormat, minItems: number, maxBytes: 
   return scan.atStart || relaxed ? cuts[0] : undefined;
 }
 
+/** 最近一次提问处或更早的最近合法截断点：这一轮的页面从这里开始。 */
+function turnCut(scan: Scan, fmt: TranscriptFormat): number | undefined {
+  const prompt = scan.records.findLastIndex((r) => fmt.isPromptRecord(r.value));
+  if (prompt < 0) return undefined;
+  return legalCuts(scan, fmt, scan.bytes >= LOOKBACK_BYTES).findLast((c) => c <= prompt);
+}
+
+function turnFits(items: ChatItem[]): boolean {
+  return items.length <= TURN_PAGE_MAX_ITEMS && shownBytes(items) <= TURN_PAGE_BYTES;
+}
+
+/** 第一页：整轮放得下就从提问开始；这一轮很短时照常补足页面；放不下时只显示最新的一部分。 */
+function firstPageCut(scan: Scan, fmt: TranscriptFormat, minItems: number, maxBytes: number): number | undefined {
+  const fill = pageCut(scan, fmt, minItems, maxBytes);
+  const turn = turnCut(scan, fmt);
+  if (turn === undefined || (fill !== undefined && fill <= turn)) return fill;
+  return turnFits(parse(fmt, scan.records.slice(turn))) ? turn : fill;
+}
+
 export class TranscriptChangedError extends Error {}
 
 function fitsResponse(items: ChatItem[]): boolean {
@@ -257,11 +281,18 @@ export async function readPage(
     const boundary = Math.min(size, opts.before ?? size);
     const minItems = opts.minItems ?? 30;
     const maxBytes = opts.maxBytes ?? PAGE_BYTES;
-    let cut: number | undefined;
+    const first = opts.before === undefined;
+    // 判断够不够要解析已读的记录，所以只在读取量翻倍时检查一次（64 KiB、128 KiB……）。
+    let nextCheck = 0;
     const scan = await scanBackward(file, boundary, (s) => {
-      cut = pageCut(s, fmt, minItems, maxBytes);
-      return cut !== undefined;
-    }, PAGE_SCAN_BYTES);
+      if (!s.atStart && s.bytes < nextCheck) return false;
+      nextCheck = s.bytes * 2;
+      if (pageCut(s, fmt, minItems, maxBytes) === undefined) return false;
+      if (!first || s.atStart || turnCut(s, fmt) !== undefined) return true;
+      // 还没找到这一轮的提问：已读的部分都属于这一轮，放不下整轮时就不必再往前找。
+      return !turnFits(parse(fmt, s.records));
+    }, first ? TURN_SCAN_BYTES : PAGE_SCAN_BYTES);
+    const cut = first ? firstPageCut(scan, fmt, minItems, maxBytes) : pageCut(scan, fmt, minItems, maxBytes);
     const forced = cut === undefined && !scan.atStart;
     const start = cut ?? (forced ? pageCut(scan, fmt, minItems, maxBytes, true) : undefined) ?? 0;
     const records = scan.records.slice(start);

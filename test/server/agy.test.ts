@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { parseAgyRecords } from '../../src/server/transcripts/agy.js';
@@ -41,7 +41,9 @@ describe('AGY transcript', () => {
         { kind: 'assistant', markdown: '检查完毕。' },
       ] });
 
-      const newest = await readPage(file, FORMATS.agy, { minItems: 2 });
+      // 打开对话时从这一轮的提问开始；分页本身用更早一页的读法检查。
+      expect((await readPage(file, FORMATS.agy, { minItems: 2 })).items[0]).toMatchObject({ kind: 'user', text: '检查合成文件' });
+      const newest = await readPage(file, FORMATS.agy, { minItems: 2, before: statSync(file).size });
       expect(newest.items).toMatchObject([{ kind: 'assistant', markdown: '检查完毕。' }]);
       const older = await readPage(file, FORMATS.agy, { before: newest.before!, transcriptId: newest.transcriptId });
       expect(older.items.map((item) => item.id)).toEqual(page.items.map((item) => item.id));
