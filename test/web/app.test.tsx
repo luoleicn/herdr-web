@@ -3,11 +3,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/preact';
 import { App } from '../../src/web/app.js';
 import { stopLive } from '../../src/web/state.js';
+import { loadDraft, saveDraft } from '../../src/web/drafts.js';
 
 afterEach(() => {
   cleanup();
   stopLive();
   sessionStorage.clear();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -31,4 +33,22 @@ it('keeps control locked after a failed logout and offers a retry', async () => 
   fireEvent.click(retry);
   await findByRole('heading', { name: 'herdr' });
   expect(attempts).toBe(2);
+});
+
+it('forgets unsent drafts on this phone when you sign out', async () => {
+  class Socket {
+    readyState = 0;
+    close() {}
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const body = url.endsWith('/me') ? { authenticated: true, displayName: 'Fixture' } : { ok: true };
+    return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+  }));
+  saveDraft('w1:p1', '合成草稿');
+  const { findByRole } = render(<App />);
+  fireEvent.click(await findByRole('button', { name: '设置' }));
+  fireEvent.click(await findByRole('button', { name: '退出登录' }));
+  await findByRole('heading', { name: 'herdr' });
+  expect(loadDraft('w1:p1')).toBe('');
 });

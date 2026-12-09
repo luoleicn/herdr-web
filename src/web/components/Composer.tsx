@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { agentTargetError, ApiError, AuthError, isStaleAgentError, type UploadOptions, type Uploaded } from '../api';
 import { slashCommand } from '../../shared/slash-command';
 import { AttachmentTooLarge, MAX_ATTACHMENTS, prepareAttachment, type PreparedAttachment } from '../attachments';
+import { loadDraft, saveDraft } from '../drafts';
 
 // 网关同时只收两个上传，多出来的在手机上排队
 const PARALLEL_UPLOADS = 2;
@@ -50,15 +51,20 @@ export function Composer(props: {
   initialText?: string;
   /** 用过 initialText 后调用一次，调用方据此清掉它，输入框重新挂载时不会再出现。 */
   onInitialTextUsed?(): void;
+  /** 有它才把没发出的文字存在这台手机上：确认卡片、换页或页面被回收后回来还在。 */
+  draftKey?: string;
   /** 有它才显示加号：把文件交给网关保存，返回附件 id。 */
   onUpload?(blob: Blob, opts: UploadOptions): Promise<Uploaded>;
   /** 上传前处理文件（压缩图片、检查大小）；测试可以替换。 */
   prepareFile?(file: File): Promise<PreparedAttachment>;
 }) {
-  const [text, setText] = useState(props.initialText ?? '');
+  const [text, setText] = useState(() => props.initialText ?? (props.draftKey ? loadDraft(props.draftKey) : ''));
   useEffect(() => {
     if (props.initialText) props.onInitialTextUsed?.();
   }, []);
+  useEffect(() => {
+    if (props.draftKey) saveDraft(props.draftKey, text);
+  }, [text]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
@@ -176,6 +182,8 @@ export function Composer(props: {
     try {
       if (attached.length) await props.onSend(typed, attached.map((item) => item.id!));
       else await props.onSend(typed);
+      // 发送期间输入框可能已经关掉（换页、弹出确认卡片），直接删，不等下面的 setText
+      if (props.draftKey) saveDraft(props.draftKey, '');
       setText('');
       for (const item of attached) release(item);
       update([]);
