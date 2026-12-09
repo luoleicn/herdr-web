@@ -16,6 +16,9 @@ const UserMessage = memo(({ id, text }: { id?: string; text: string }) => (
   <div class="me" data-item-id={id} dangerouslySetInnerHTML={{ __html: renderMessageText(text) }} />
 ));
 
+/** 每次打开对话最多自动加载几页更早的内容。 */
+const AUTO_LOADS = 3;
+
 interface ScrollAnchor {
   id: string | null;
   visualTop: number;
@@ -96,6 +99,7 @@ export function ChatView(props: {
   const anchor = useRef<ScrollAnchor | null>(null);
   const stick = useRef(true);
   const first = useRef(true);
+  const autoLoads = useRef(0);
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -141,6 +145,15 @@ export function ChatView(props: {
       setLoading(false);
     }
   }
+
+  // 内容不足一屏时没法往上滚动触发加载：自动补几页，之后仍可手动加载。
+  useEffect(() => {
+    const el = box.current;
+    if (!el || props.before === null || pending.current || loadError || autoLoads.current >= AUTO_LOADS) return;
+    if (el.clientHeight === 0 || el.scrollHeight > el.clientHeight) return;
+    autoLoads.current++;
+    void loadOlder();
+  }, [props.items, props.before, loading]);
 
   function onScroll() {
     const el = box.current;
