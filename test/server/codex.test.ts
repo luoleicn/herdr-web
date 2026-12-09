@@ -93,4 +93,22 @@ describe('codex script summary', () => {
     };
     expect(parseCodexRecords([rec])[0]).toMatchObject({ kind: 'tool', summary: 'exec_command · ls docs' });
   });
+
+  it('shows a patch inside an exec script as its diff', () => {
+    const patch = '*** Begin Patch\\n*** Update File: /repo/my-project/src/app.ts\\n@@\\n-a\\n+b\\n*** End Patch';
+    const only = { type: 'response_item', payload: { type: 'custom_tool_call', call_id: 'c1', name: 'exec', input: `text(await tools.apply_patch("${patch}"))` } };
+    const mixed = { type: 'response_item', payload: { type: 'custom_tool_call', call_id: 'c2', name: 'exec',
+      input: `text(await tools.apply_patch(\`${patch.replaceAll('\\n', '\n')}\`)); text(await tools.exec_command({cmd:"npm test"}))` } };
+    const [a, b] = parseCodexRecords([only, mixed]);
+    const diff = [{ path: '/repo/my-project/src/app.ts', op: 'edit', added: 1, removed: 1, hunks: [{ oldStart: null, newStart: null, lines: ['-a', '+b'] }] }];
+    expect(a).toMatchObject({ kind: 'tool', input: '', diff });
+    expect(b).toMatchObject({ kind: 'tool', diff });
+    expect(b!.kind === 'tool' && b!.input).toContain('exec_command');
+  });
+
+  it('shows a direct apply_patch call as its diff', () => {
+    const rec = { type: 'response_item', payload: { type: 'custom_tool_call', call_id: 'c3', name: 'apply_patch',
+      input: '*** Begin Patch\n*** Add File: /repo/my-project/n.md\n+新\n*** End Patch' } };
+    expect(parseCodexRecords([rec])[0]).toMatchObject({ input: '', diff: [{ path: '/repo/my-project/n.md', op: 'add', added: 1 }] });
+  });
 });

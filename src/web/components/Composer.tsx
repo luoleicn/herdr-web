@@ -53,6 +53,10 @@ export function Composer(props: {
   onInitialTextUsed?(): void;
   /** 有它才把没发出的文字存在这台手机上：确认卡片、换页或页面被回收后回来还在。 */
   draftKey?: string;
+  /** 从「改动」页放进来的文字，接在已输入的内容后面；n 变了才再放一次。 */
+  insert?: { text: string; n: number };
+  /** 放进去后调用一次，调用方据此清掉 insert，输入框重新挂载时不会再放。 */
+  onInserted?(): void;
   /** 有它才显示加号：把文件交给网关保存，返回附件 id。 */
   onUpload?(blob: Blob, opts: UploadOptions): Promise<Uploaded>;
   /** 上传前处理文件（压缩图片、检查大小）；测试可以替换。 */
@@ -65,6 +69,16 @@ export function Composer(props: {
   useEffect(() => {
     if (props.draftKey) saveDraft(props.draftKey, text);
   }, [text]);
+  useEffect(() => {
+    const add = props.insert?.text;
+    if (!add) return;
+    setText((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')}\n\n${add}` : add));
+    props.onInserted?.();
+    setTimeout(() => {
+      grow();
+      ref.current?.focus();
+    }, 0);
+  }, [props.insert?.n]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);

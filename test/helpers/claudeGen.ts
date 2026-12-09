@@ -23,12 +23,28 @@ export function toolUse(id: string, command: string): string {
   });
 }
 
-export function toolResult(id: string, output: string): string {
+export function toolResult(id: string, output: string, isError = false): string {
   n++;
   return JSON.stringify({
     type: 'user', uuid: `u-${n}`, timestamp: ts(), isSidechain: false,
-    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: output }] },
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: output, ...(isError ? { is_error: true } : {}) }] },
   });
+}
+
+/** 一次 Edit：调用和带补丁的结果两行。lines 是 diff 行（' '、'+'、'-' 开头）。 */
+export function edit(id: string, path: string, lines: string[], start = 1): string[] {
+  n++;
+  const use = JSON.stringify({
+    type: 'assistant', uuid: `a-${n}`, timestamp: ts(), isSidechain: false,
+    message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Edit', input: { file_path: path, old_string: 'x', new_string: 'y' } }] },
+  });
+  n++;
+  const result = JSON.stringify({
+    type: 'user', uuid: `u-${n}`, timestamp: ts(), isSidechain: false,
+    toolUseResult: { filePath: path, oldString: 'x', newString: 'y', structuredPatch: [{ oldStart: start, oldLines: 1, newStart: start, newLines: 1, lines }] },
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'The file has been updated.' }] },
+  });
+  return [use, result];
 }
 
 /** 对话页不显示的记录（如 API 请求副本），占用指定字节数。 */

@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import type { ChatItem } from '../../shared/types.js';
 import { resolveTranscriptFile } from './file.js';
 import type { ReadImages } from './images.js';
+import { claudeFileDiff, clipDiffs, INLINE_DIFF_CHARS } from './diffs.js';
 
 type Obj = Record<string, unknown>;
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
@@ -141,6 +142,8 @@ export function parseClaudeRecords(records: unknown[], offsets?: number[], inclu
         continue;
       }
       if (!Array.isArray(content)) continue;
+      // toolUseResult 属于整条记录；一条记录回答几个调用时分不清是谁的，就不用它
+      const single = content.filter((b) => isObj(b) && b.type === 'tool_result').length === 1;
       content.forEach((b, idx) => {
         if (!isObj(b)) return;
         if (b.type === 'tool_result' && typeof b.tool_use_id === 'string') {
@@ -158,6 +161,11 @@ export function parseClaudeRecords(records: unknown[], offsets?: number[], inclu
             tool.output = truncate(resultText(b.content), OUTPUT_LIMIT);
             const images = readImages?.(rec, offsets?.[index], idx);
             if (images?.length) tool.images = images;
+            const diff = single ? claudeFileDiff(rec.toolUseResult) : null;
+            if (diff) {
+              tool.diff = clipDiffs([diff], INLINE_DIFF_CHARS);
+              tool.input = '';
+            }
           }
         } else if (b.type === 'text' && typeof b.text === 'string' && !isWrapper(b.text) && b.text.trim()) {
           items.push({ kind: 'user', id: `${uuid}#${idx}`, ts: when, text: b.text });

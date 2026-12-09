@@ -12,7 +12,7 @@ import type { RawAgent } from '../../src/server/herdr/types.js';
 import { startFakeHerdr, type FakeHerdr } from '../helpers/fakeHerdr.js';
 import { testConfig } from '../helpers/config.js';
 import { authDeps, loginCookie, staticDir, ORIGIN } from '../helpers/auth.js';
-import { prompt, reply } from '../helpers/claudeGen.js';
+import { edit, prompt, reply } from '../helpers/claudeGen.js';
 import { agyLog, agyReply } from '../helpers/agyGen.js';
 import { Readable } from 'node:stream';
 import { UploadStore } from '../../src/server/uploads/store.js';
@@ -599,6 +599,25 @@ describe('agent api', () => {
     expect(older.statusCode).toBe(200);
     const stale = await app.inject({ url: `${P}/chat?before=1&transcriptId=${'a'.repeat(64)}`, headers: W(cookie) });
     expect(stale.json()).toEqual({ error: 'transcript_changed' });
+  });
+
+  it('lists this turn\'s changes from the transcript, and nothing for a pane without one', async () => {
+    const { app, cookie, config } = await setup([
+      agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind: 'id', value: 'sess-1' } }),
+      agent({ pane_id: 'w1:p2', agent: 'codex' }),
+    ]);
+    writeFileSync(join(config.paths.claudeProjects, '-repo-p', 'sess-1.jsonl'),
+      [prompt('改一下'), reply('先改配置。'), ...edit('e1', '/repo/p/src/app.ts', [' a', '-b', '+B']), ...edit('e2', '/etc/hosts', ['+x'])].join('\n') + '\n');
+    const r = await app.inject({ url: `${P}/changes`, headers: W(cookie) });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({
+      mode: 'changes', complete: true, files: 2, added: 2, removed: 1, checks: [],
+      groups: [{ why: '先改配置。', edits: [{ path: '/repo/p/src/app.ts', risks: [] }, { path: '/etc/hosts', risks: ['outside'] }] }],
+    });
+    expect((await app.inject({ url: '/herdr/api/agents/w1%3Ap2/changes', headers: W(cookie) })).json()).toEqual({ mode: 'unsupported' });
+    const missing = await app.inject({ url: '/herdr/api/agents/w9%3Ap9/changes', headers: W(cookie) });
+    expect(missing.statusCode).toBe((await app.inject({ url: '/herdr/api/agents/w9%3Ap9/chat', headers: W(cookie) })).statusCode);
+    expect((await app.inject({ url: `${P}/changes`, headers: ORIGIN })).statusCode).toBe(401);
   });
 
   it('returns a readable chat page when a single record exceeds the response budget', async () => {

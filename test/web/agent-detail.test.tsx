@@ -607,6 +607,42 @@ describe('AgentDetail', () => {
     expect(posts[2]!.body).toEqual({ dialog: { title: 'Which more fruits do you want?', detail: fruit.detail }, text: 'Kiwi too' });
   });
 
+  it('opens this turn\'s changes from the chat and puts a question about one into the input box', async () => {
+    const paneId = 'w1:p1';
+    const edit = { path: '/repo/my-project/src/a.ts', op: 'edit', added: 2, removed: 1, hunks: [{ oldStart: 3, newStart: 3, lines: [' a', '-b', '+B', '+C'] }] };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const body = url.endsWith('/chat') ? { mode: 'chat', before: null, end: 42, transcriptId: 'fixture', agentId: 'agent', items: [
+        { kind: 'user', id: 'u1', ts: null, text: '改一下' },
+        { kind: 'tool', id: 't1', ts: null, name: 'Edit', summary: 'Edit · a.ts', status: 'ok', input: '', output: 'ok', diff: [edit] },
+      ] }
+        : url.endsWith('/changes') ? { mode: 'changes', complete: true, cut: false, checks: [], files: 1, added: 2, removed: 1,
+          groups: [{ why: '改一下 a', edits: [{ ...edit, risks: [] }] }] }
+        : { ok: true };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    }));
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'idle', cwd: '/repo/my-project' })} live={liveStub()} />);
+    await page.findByText('Edit · a.ts');
+    const entry = page.container.querySelector('.changes-entry') as HTMLButtonElement;
+    expect(entry.textContent).toContain('本轮改动 · 1 个文件');
+    expect(entry.textContent).toContain('+2 −1');
+    expect(page.container.querySelector('.changes-card')?.textContent).toContain('本轮改动 · 1 个文件');
+    fireEvent.click(entry);
+    fireEvent.click(await page.findByRole('button', { name: '问 agent' }));
+    expect(page.queryByRole('dialog', { name: '本轮改动' })).toBeNull();
+    expect(((await page.findByRole('textbox')) as HTMLTextAreaElement).value).toBe('关于 src/a.ts 第 3 行的这处改动：\n```diff\n-b\n+B\n+C\n```\n');
+  });
+
+  it('hides the changes entry when this turn edited nothing', async () => {
+    const paneId = 'w1:p1';
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith('/chat')
+      ? { mode: 'chat', before: null, end: 42, transcriptId: 'fixture', agentId: 'agent', items: [{ kind: 'user', id: 'u1', ts: null, text: '问个问题' }, { kind: 'assistant', id: 'a1', ts: null, markdown: '合成回答' }] }
+      : { ok: true }), { headers: { 'content-type': 'application/json' } })));
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'idle' })} live={liveStub()} />);
+    await page.findByText('合成回答');
+    expect(page.container.querySelector('.changes-entry')).toBeNull();
+    expect(page.container.querySelector('.changes-card')).toBeNull();
+  });
+
   it('brings back the text you were typing after an approval card', async () => {
     const paneId = 'w1:p1';
     const dialog = { title: '需要你确认', detail: 'rm -rf dist', options: [

@@ -64,6 +64,20 @@ describe('Composer', () => {
     expect((getByRole('textbox') as HTMLTextAreaElement).value).toBe('合成草稿');
   });
 
+  it('adds quoted text after what you already typed, once', () => {
+    let used = 0;
+    const props = { placeholder: 'x', working: false, onSend: async () => {}, onInterrupt: async () => {}, onInserted: () => void used++ };
+    const page = render(<Composer {...props} />);
+    const input = page.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.input(input, { target: { value: '我的问题' } });
+    page.rerender(<Composer {...props} insert={{ text: '关于 a.ts 的这处改动：', n: 1 }} />);
+    expect(input.value).toBe('我的问题\n\n关于 a.ts 的这处改动：');
+    expect(used).toBe(1);
+    page.rerender(<Composer {...props} />);
+    page.rerender(<Composer {...props} insert={{ text: '上线，提交，推送', n: 1 }} />);
+    expect(input.value).toBe('我的问题\n\n关于 a.ts 的这处改动：\n\n上线，提交，推送');
+  });
+
   describe('unsent drafts', () => {
     it('restores the unsent text for its agent and saves what you type', () => {
       saveDraft('w1:p1', '上次没发的合成草稿');

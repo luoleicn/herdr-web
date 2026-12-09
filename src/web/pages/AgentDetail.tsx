@@ -11,6 +11,8 @@ import { activity, liveState, onChat, screen, snapshot } from '../state';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { ChatView } from '../components/ChatView';
 import { Composer } from '../components/Composer';
+import { ChangesSheet } from '../components/ChangesSheet';
+import { editCounts } from '../changes';
 import { ConfirmSheet } from '../components/ConfirmSheet';
 import { TerminalView } from '../components/TerminalView';
 import { WorkingBubble } from '../components/WorkingBubble';
@@ -38,6 +40,8 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const [notice, setNotice] = useState(handoff?.notice ?? null);
   // 草稿只用一次：输入框会随审批框、命令面板卸载再挂载，不能让已经发过的草稿再出现
   const [draft, setDraft] = useState(handoff?.draft ?? null);
+  const [changesOpen, setChangesOpen] = useState(false);
+  const [insert, setInsert] = useState<{ text: string; n: number } | null>(null);
   const { paneId, agent } = props;
   const store = useMemo(() => new ChatStore(), [paneId]);
   // 加载状态和对话/终端视图的切换规则见 agent-page-state.ts
@@ -279,7 +283,22 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
   const working = agent?.status === 'working';
   const currentActivity = activity.value;
   const details = currentActivity?.paneId === paneId ? currentActivity.activity : null;
-  const footer = useMemo(() => working ? <WorkingBubble activity={details} /> : null, [working, details]);
+  // 「改动」入口：这一轮用编辑工具改过文件，或这一轮的开头还没加载、不知道有没有改
+  const counts = editCounts(store.items.value, store.before.value);
+  const canShowChanges = (agent?.kind === 'claude' || agent?.kind === 'codex') && !reason && loadState === 'ready';
+  const showChanges = canShowChanges && (counts === null || counts.files > 0);
+  const edited = showChanges && counts ? counts : null;
+  const footer = useMemo(() => {
+    if (working) return <WorkingBubble activity={details} />;
+    if (!edited) return null;
+    return (
+      <button type="button" class="changes-card" onClick={() => setChangesOpen(true)}>
+        <span>{t('changesEntry', { files: edited.files })}</span>
+        <span class="n mono">{`+${edited.added} −${edited.removed}`}</span>
+        <span class="go">{t('changesView')}</span>
+      </button>
+    );
+  }, [working, details, edited?.files, edited?.added, edited?.removed]);
 
   return (
     <div class="detail">
@@ -326,6 +345,13 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
           {t('terminal')}
         </button>
       </div>
+      {view === 'chat' && showChanges && (
+        <button type="button" class="changes-entry" onClick={() => setChangesOpen(true)}>
+          <span>{counts ? t('changesEntry', { files: counts.files }) : t('changesEntryUnknown')}</span>
+          {counts && <span class="n mono">{`+${counts.added} −${counts.removed}`}</span>}
+          <span class="go" aria-hidden="true">›</span>
+        </button>
+      )}
       {view === 'chat' ? (
         reason ? (
           <div class="msgs">
@@ -424,8 +450,21 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
             initialText={draft ?? undefined}
             onInitialTextUsed={() => setDraft(null)}
             draftKey={paneId}
+            insert={insert ?? undefined}
+            onInserted={() => setInsert(null)}
           />
         ))}
+      {changesOpen && (
+        <ChangesSheet
+          paneId={paneId}
+          cwd={agent?.cwd ?? ''}
+          onClose={() => setChangesOpen(false)}
+          onQuote={(text) => {
+            setChangesOpen(false);
+            setInsert((prev) => ({ text, n: (prev?.n ?? 0) + 1 }));
+          }}
+        />
+      )}
     </div>
   );
 }

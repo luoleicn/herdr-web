@@ -2,6 +2,7 @@ import { language, t, type MessageKey } from './locale';
 import type {
   AgentsSnapshot,
   AgentPage,
+  ChangesResponse,
   ChatCursor,
   ClientKey,
   CreatedWorkspace,
@@ -223,6 +224,7 @@ export const api = {
   agents: () => apiFetch<AgentsSnapshot>('/agents'),
   chat: (paneId: string, older?: Pick<ChatCursor, 'transcriptId'> & { before: number }) =>
     apiFetch<AgentPage>(`${pane(paneId)}/chat${older ? `?before=${older.before}&transcriptId=${encodeURIComponent(older.transcriptId)}` : ''}`),
+  changes: (paneId: string) => apiFetch<ChangesResponse>(`${pane(paneId)}/changes`),
   screen: (paneId: string, viewport = false) => apiFetch<ScreenSnapshot>(`${pane(paneId)}/screen${viewport ? '?view=visible' : ''}`),
   prompt: (paneId: string, text: string, agentId: string, attachments?: string[]) =>
     post<Ok>(`${pane(paneId)}/prompt`, attachments?.length ? { text, attachments, lang: language.value } : { text }, agentId),
