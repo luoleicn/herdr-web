@@ -92,6 +92,14 @@ export function isClaudePromptRecord(rec: unknown): boolean {
   return userTexts(content).some((t) => t.trim().length > 0);
 }
 
+const INTERRUPTED = '[Request interrupted by user';
+
+/** 一轮的开头：用户的提问，不含中断后 Claude Code 补的“已中断”标记（被中断的那一轮还算原来的提问）。 */
+export function isClaudeTurnStart(rec: unknown): boolean {
+  if (!isClaudePromptRecord(rec)) return false;
+  return !userTexts(((rec as Obj).message as Obj).content).every((t) => !t.trim() || t.trimStart().startsWith(INTERRUPTED));
+}
+
 export function claudeToolRefs(rec: unknown): { calls: string[]; results: string[] } {
   const calls: string[] = [];
   const results: string[] = [];

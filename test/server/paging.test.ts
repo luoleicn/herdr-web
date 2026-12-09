@@ -266,6 +266,31 @@ describe('transcript paging', () => {
     expect(page.before).not.toBeNull();
   });
 
+  it('first page anchors at the prompt the user interrupted, not the interrupt marker', async () => {
+    const records = [...turns(2).trim().split('\n'), prompt('长任务')];
+    for (let i = 0; i < 40; i++) records.push(toolUse(`i${i}`, 'ls'), toolResult(`i${i}`, 'ok'));
+    records.push(prompt('[Request interrupted by user for tool use]'));
+    const page = await readPage(lines(...records), fmt, {});
+    expect(page.items[0]).toMatchObject({ kind: 'user', text: '长任务' });
+  });
+
+  it('Codex first page skips abort markers and answers to the agent’s questions', async () => {
+    const message = (text: string) => JSON.stringify({
+      type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] },
+    });
+    const call = (id: string) => JSON.stringify({
+      type: 'response_item', payload: { type: 'function_call', name: 'exec_command', call_id: id, arguments: '{"cmd":"ls"}' },
+    });
+    const output = (id: string) => JSON.stringify({ type: 'response_item', payload: { type: 'function_call_output', call_id: id, output: 'ok' } });
+    const records = [message('上一轮'), message('长任务')];
+    for (let i = 0; i < 20; i++) records.push(call(`a${i}`), output(`a${i}`));
+    records.push(message('<send_user_message_question_reply>选第二个</send_user_message_question_reply>'));
+    for (let i = 0; i < 20; i++) records.push(call(`b${i}`), output(`b${i}`));
+    records.push(message('<turn_aborted>\n合成的中断说明\n</turn_aborted>'));
+    const page = await readPage(lines(...records), FORMATS.codex, {});
+    expect(page.items[0]).toMatchObject({ kind: 'user', text: '长任务' });
+  });
+
   it('lastActionLine prefers the newest step', async () => {
     const f = lines(prompt('跑测试'), reply('先看一下'), toolUse('t1', 'npm test'));
     expect(await lastActionLine(f, fmt)).toBe('Bash · npm test');

@@ -4,21 +4,23 @@ import type { FileHandle } from 'node:fs/promises';
 import type { ChatItem, ChatPage } from '../../shared/types.js';
 import type { TranscriptRef } from '../agents/locate.js';
 import { agyToolRefs, isAgyPromptRecord, parseAgyRecords } from './agy.js';
-import { claudeToolRefs, isClaudePromptRecord, parseClaudeRecords } from './claude.js';
-import { codexToolRefs, isCodexPromptRecord, parseCodexRecords } from './codex.js';
+import { claudeToolRefs, isClaudePromptRecord, isClaudeTurnStart, parseClaudeRecords } from './claude.js';
+import { codexToolRefs, isCodexPromptRecord, isCodexTurnStart, parseCodexRecords } from './codex.js';
 import { openTranscript, type TranscriptFile } from './file.js';
 import { attachmentView, imageReader, type ImageScope, type ReadImages } from './images.js';
 
 export interface TranscriptFormat {
   parse(records: unknown[], offsets?: number[], includeUnpairedResults?: boolean, readImages?: ReadImages): ChatItem[];
   isPromptRecord(rec: unknown): boolean;
+  /** 打开对话时从哪条提问开始：不算中断标记和对 agent 中途提问的回答。 */
+  startsTurn(rec: unknown): boolean;
   toolRefs(rec: unknown): { calls: string[]; results: string[] };
 }
 
 export const FORMATS: Record<NonNullable<TranscriptRef['format']>, TranscriptFormat> = {
-  claude: { parse: parseClaudeRecords, isPromptRecord: isClaudePromptRecord, toolRefs: claudeToolRefs },
-  codex: { parse: parseCodexRecords, isPromptRecord: isCodexPromptRecord, toolRefs: codexToolRefs },
-  agy: { parse: parseAgyRecords, isPromptRecord: isAgyPromptRecord, toolRefs: agyToolRefs },
+  claude: { parse: parseClaudeRecords, isPromptRecord: isClaudePromptRecord, startsTurn: isClaudeTurnStart, toolRefs: claudeToolRefs },
+  codex: { parse: parseCodexRecords, isPromptRecord: isCodexPromptRecord, startsTurn: isCodexTurnStart, toolRefs: codexToolRefs },
+  agy: { parse: parseAgyRecords, isPromptRecord: isAgyPromptRecord, startsTurn: isAgyPromptRecord, toolRefs: agyToolRefs },
 };
 
 const CHUNK = 64 * 1024;
@@ -192,7 +194,7 @@ function pageCut(scan: Scan, fmt: TranscriptFormat, minItems: number, maxBytes: 
 
 /** 最近一次提问处或更早的最近合法截断点：这一轮的页面从这里开始。 */
 function turnCut(scan: Scan, fmt: TranscriptFormat): number | undefined {
-  const prompt = scan.records.findLastIndex((r) => fmt.isPromptRecord(r.value));
+  const prompt = scan.records.findLastIndex((r) => fmt.startsTurn(r.value));
   if (prompt < 0) return undefined;
   return legalCuts(scan, fmt, scan.bytes >= LOOKBACK_BYTES).findLast((c) => c <= prompt);
 }
