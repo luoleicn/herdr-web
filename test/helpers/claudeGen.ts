@@ -31,6 +31,11 @@ export function toolResult(id: string, output: string): string {
   });
 }
 
+/** 对话页不显示的记录（如 API 请求副本），占用指定字节数。 */
+export function hidden(bytes: number): string {
+  return JSON.stringify({ type: 'api-request-blob', blob: 'x'.repeat(bytes) });
+}
+
 /** n 轮“提问 + 回答”。 */
 export function turns(count: number, pad = ''): string {
   const out: string[] = [];
