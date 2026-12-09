@@ -110,7 +110,9 @@ describe('transcript paging', () => {
 
   it('keeps a pending call with the newest page while within the lookback', async () => {
     const f = file([prompt('问题'), toolUse('pending', 'ls'), ...Array.from({ length: 40 }, () => reply('继续'))].join('\n') + '\n');
-    expect((await readPage(f, fmt, {})).items[0]).toMatchObject({ id: 'pending', status: 'pending' });
+    const page = await readPage(f, fmt, {});
+    expect(page.items[0]).toMatchObject({ kind: 'user', text: '问题' });
+    expect(page.items.find((i) => i.id === 'pending')).toMatchObject({ status: 'pending' });
   });
 
   it('sends only new and changed items after a position', async () => {
@@ -149,7 +151,12 @@ describe('transcript paging', () => {
     const after = statSync(long).size;
     appendFileSync(long, toolResult('old', 'ok') + '\n');
     expect(await readSince(long, fmt, after)).toEqual({ reset: true });
-    const page = await readPage(long, fmt, {});
+    // 打开对话时读得更远，能看到整次调用和回复的节选；以下按更早一页的读法检查 2 MiB 窗口的分页。
+    expect((await readPage(long, fmt, {})).items).toEqual([
+      expect.objectContaining({ id: 'old', status: 'ok', output: 'ok' }),
+      expect.objectContaining({ kind: 'assistant', excerpt: true }),
+    ]);
+    const page = await readPage(long, fmt, { before: statSync(long).size });
     expect(page.limited).toBe(true);
     expect(page.before).toBe(after);
     expect(page.end).toBe(statSync(long).size);
@@ -217,6 +224,46 @@ describe('transcript paging', () => {
     const f = lines(...turns(2).trim().split('\n'), batchCall, batchResult, hidden(100), hidden(100));
     const page = await readPage(f, fmt, {});
     expect(page.items.length).toBeGreaterThanOrEqual(35);
+  });
+
+  it('first page starts at the turn prompt past hidden records', async () => {
+    const records = [...turns(3).trim().split('\n'), prompt('新任务')];
+    for (let i = 0; i < 20; i++) records.push(toolUse(`n${i}`, 'ls'), toolResult(`n${i}`, 'a'));
+    records.push(hidden(600 * 1024));
+    for (let i = 0; i < 15; i++) records.push(toolUse(`m${i}`, 'pwd'), toolResult(`m${i}`, 'b'));
+    records.push(hidden(600 * 1024), reply('完成'));
+    const page = await readPage(lines(...records), fmt, {});
+    expect(page.items[0]).toMatchObject({ kind: 'user', text: '新任务' });
+    expect(page.items.at(-1)).toMatchObject({ kind: 'assistant', markdown: '完成' });
+  });
+
+  it('first page shows a long turn whole when it fits', async () => {
+    const records = [prompt('上一轮'), reply('好'), prompt('重构')];
+    for (let i = 0; i < 60; i++) records.push(toolUse(`r${i}`, 'ls'), toolResult(`r${i}`, 'ok'));
+    const page = await readPage(lines(...records, reply('重构完成')), fmt, {});
+    expect(page.items).toHaveLength(62);
+    expect(page.items[0]).toMatchObject({ kind: 'user', text: '重构' });
+  });
+
+  it('first page falls back to the newest part when the turn has too many items', async () => {
+    const records = [prompt('大任务')];
+    for (let i = 0; i < 110; i++) records.push(toolUse(`m${i}`, 'ls'), toolResult(`m${i}`, 'ok'));
+    const page = await readPage(lines(...records), fmt, {});
+    expect(page.items).toHaveLength(30);
+    expect(page.items.some((i) => i.kind === 'user')).toBe(false);
+    expect(page.before).not.toBeNull();
+  });
+
+  it('first page looks back up to 8 MiB for the prompt', async () => {
+    const near = [prompt('近的提问')];
+    for (let i = 0; i < 6; i++) near.push(toolUse(`h${i}`, 'ls'), hidden(1024 * 1024), toolResult(`h${i}`, 'ok'));
+    expect((await readPage(lines(...near, reply('好了')), fmt, {})).items[0]).toMatchObject({ text: '近的提问' });
+
+    const far = [prompt('远的提问'), ...Array.from({ length: 9 }, () => hidden(1024 * 1024)), reply('最新回复')];
+    const page = await readPage(lines(...far), fmt, {});
+    expect(page.items.some((i) => i.kind === 'user')).toBe(false);
+    expect(page.items.at(-1)).toMatchObject({ markdown: '最新回复' });
+    expect(page.before).not.toBeNull();
   });
 
   it('lastActionLine prefers the newest step', async () => {
