@@ -152,26 +152,33 @@ function legalCuts(scan: Scan, fmt: TranscriptFormat, ignorePending = false): nu
   return cuts;
 }
 
+/** 页面大小按对话页实际显示的内容算（超长消息按截短后计），不按对话记录的原始字节。 */
+function shownBytes(items: ChatItem[]): number {
+  return Buffer.byteLength(JSON.stringify(items.map(clipMessage)));
+}
+
 function pageCut(scan: Scan, fmt: TranscriptFormat, minItems: number, maxBytes: number, allowSplit = false): number | undefined {
   // Prefer keeping tool interactions together. When the scan cannot find a safe boundary,
   // choose a page from the complete records it has rather than rejecting the conversation.
   const relaxed = scan.bytes >= LOOKBACK_BYTES;
   const records = scan.records;
   const cuts = allowSplit ? records.map((_, i) => i) : legalCuts(scan, fmt, relaxed);
+  const shown = (cut: number) => parse(fmt, records.slice(cut));
   let low = 0;
   let high = cuts.length;
   while (low < high) {
     const mid = Math.floor((low + high) / 2);
-    const cut = cuts[mid]!;
-    const bytes = scan.end! - records[cut]!.offset;
-    if (bytes >= maxBytes || parse(fmt, records.slice(cut)).length >= minItems) low = mid + 1;
+    const items = shown(cuts[mid]!);
+    if (items.length >= minItems || shownBytes(items) >= maxBytes) low = mid + 1;
     else high = mid;
   }
   if (low > 0) {
     const cut = cuts[low - 1]!;
     const smaller = cuts[low];
-    if (smaller !== undefined && (scan.end! - records[cut]!.offset > maxBytes || parse(fmt, records.slice(cut)).length > minItems)) {
-      return smaller;
+    if (smaller !== undefined) {
+      const items = shown(cut);
+      // 较小的一页只有在确实有内容可显示时才优先：只剩隐藏记录的空页不如稍大的一页。
+      if ((items.length > minItems || shownBytes(items) > maxBytes) && shown(smaller).length > 0) return smaller;
     }
     return cut;
   }

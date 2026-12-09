@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FORMATS, readPage, readSince, lastAssistantLine, lastActionLine } from '../../src/server/transcripts/paging.js';
-import { prompt, reply, toolUse, toolResult, turns } from '../helpers/claudeGen.js';
+import { hidden, prompt, reply, toolUse, toolResult, turns } from '../helpers/claudeGen.js';
 import type { ChatItem } from '../../src/shared/types.js';
 
 const fmt = FORMATS.claude;
@@ -13,6 +13,8 @@ function file(content: string): string {
   writeFileSync(f, content);
   return f;
 }
+
+const lines = (...records: string[]) => file(records.join('\n') + '\n');
 
 describe('transcript paging', () => {
   it('first page from end', async () => {
@@ -164,9 +166,12 @@ describe('transcript paging', () => {
     const f = file([prompt('更早的提问'), reply('开头\n' + '字'.repeat(260_000))].join('\n') + '\n');
     const page = await readPage(f, fmt, {});
     expect(page.limited).toBe(true);
-    expect(page.items).toEqual([expect.objectContaining({ markdown: expect.stringContaining('这条消息已截断') })]);
+    expect(page.items).toEqual([
+      expect.objectContaining({ text: '更早的提问' }),
+      expect.objectContaining({ markdown: expect.stringContaining('这条消息已截断') }),
+    ]);
     expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(512 * 1024);
-    expect((await readPage(f, fmt, { before: page.before! })).items[0]).toMatchObject({ text: '更早的提问' });
+    expect(page.before).toBeNull();
   });
 
   it('pages when a group of tool interactions would exceed the response budget', async () => {
@@ -189,7 +194,30 @@ describe('transcript paging', () => {
     expect(await lastAssistantLine(g, fmt)).toBe('214 个测试全部通过，见 报告');
   });
 
-  const lines = (...records: string[]) => file(records.join('\n') + '\n');
+  it('fills a page by what is shown, not by hidden records', async () => {
+    const records: string[] = [];
+    for (let i = 1; i <= 40; i++) records.push(prompt(`问题 ${i}`), reply(`回答 ${i}`), hidden(50 * 1024));
+    const f = lines(...records);
+    const page = await readPage(f, fmt, {});
+    expect(page.items).toHaveLength(30);
+    const older = await readPage(f, fmt, { before: page.before! });
+    expect(older.items).toHaveLength(30);
+  });
+
+  it('never settles on a page with nothing to show', async () => {
+    const ids = Array.from({ length: 35 }, (_, i) => `b${i}`);
+    const batchCall = JSON.stringify({
+      type: 'assistant', uuid: 'a-batch', timestamp: '2026-12-05T06:00:00.000Z', isSidechain: false,
+      message: { role: 'assistant', content: ids.map((id) => ({ type: 'tool_use', id, name: 'Bash', input: { command: 'ls' } })) },
+    });
+    const batchResult = JSON.stringify({
+      type: 'user', uuid: 'u-batch', timestamp: '2026-12-05T06:00:01.000Z', isSidechain: false,
+      message: { role: 'user', content: ids.map((id) => ({ type: 'tool_result', tool_use_id: id, content: 'ok' })) },
+    });
+    const f = lines(...turns(2).trim().split('\n'), batchCall, batchResult, hidden(100), hidden(100));
+    const page = await readPage(f, fmt, {});
+    expect(page.items.length).toBeGreaterThanOrEqual(35);
+  });
 
   it('lastActionLine prefers the newest step', async () => {
     const f = lines(prompt('跑测试'), reply('先看一下'), toolUse('t1', 'npm test'));

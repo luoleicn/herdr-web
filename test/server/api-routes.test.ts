@@ -609,7 +609,9 @@ describe('agent api', () => {
     writeFileSync(path, [prompt('合成问题'), reply('合成回复 ' + '字'.repeat(260_000))].join('\n') + '\n');
     const response = await app.inject({ url: `${P}/chat`, headers: W(cookie) });
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({ mode: 'chat', limited: true, items: [{ markdown: expect.stringContaining('合成回复') }] });
+    expect(response.json()).toMatchObject({
+      mode: 'chat', limited: true, items: [{ kind: 'user', text: '合成问题' }, { markdown: expect.stringContaining('合成回复') }],
+    });
     expect(Buffer.byteLength(response.body)).toBeLessThan(512 * 1024);
   });
 
