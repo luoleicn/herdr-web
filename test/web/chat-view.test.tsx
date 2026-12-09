@@ -1,12 +1,54 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent } from '@testing-library/preact';
+import { useState } from 'preact/hooks';
 import { ChatView } from '../../src/web/components/ChatView.js';
 import type { ChatItem } from '../../src/shared/types.js';
 
 afterEach(cleanup);
 
 const items: ChatItem[] = Array.from({ length: 5 }, (_, i) => ({ kind: 'user', id: `m${i}`, ts: null, text: `合成消息 ${i}` }));
+
+describe('ChatView when the page is shorter than the screen', () => {
+  let sizes = { clientHeight: 0, scrollHeight: 0 };
+  const stub = (name: 'clientHeight' | 'scrollHeight') => Object.defineProperty(HTMLElement.prototype, name, {
+    configurable: true,
+    get(this: HTMLElement) { return this.classList.contains('msgs') ? sizes[name] : 0; },
+  });
+  afterEach(() => {
+    delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientHeight;
+    delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollHeight;
+  });
+  const one: ChatItem[] = [{ kind: 'assistant', id: 'a1', ts: null, markdown: '只有一句' }];
+
+  it('loads earlier messages by itself while they do not fill the screen, at most three times', async () => {
+    sizes = { clientHeight: 600, scrollHeight: 200 };
+    stub('clientHeight');
+    stub('scrollHeight');
+    const onLoadOlder = vi.fn();
+    function Host() {
+      const [before, setBefore] = useState(1000);
+      return <ChatView paneId="fixture" items={one} before={before} onLoadOlder={async () => {
+        onLoadOlder();
+        setBefore((b) => b - 100);
+      }} />;
+    }
+    render(<Host />);
+    await vi.waitFor(() => expect(onLoadOlder).toHaveBeenCalledTimes(3));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(onLoadOlder).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not load by itself once the page fills the screen', async () => {
+    sizes = { clientHeight: 600, scrollHeight: 900 };
+    stub('clientHeight');
+    stub('scrollHeight');
+    const onLoadOlder = vi.fn(async () => {});
+    render(<ChatView paneId="fixture" items={one} before={1000} onLoadOlder={onLoadOlder} />);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(onLoadOlder).not.toHaveBeenCalled();
+  });
+});
 
 describe('ChatView', () => {
   it('renders formulas in replies and user bubbles while keeping user text literal', () => {
