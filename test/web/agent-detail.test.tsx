@@ -10,6 +10,7 @@ import { setHandoff } from '../../src/web/launch-handoff.js';
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  localStorage.clear();
   liveState.value = 'connecting';
   activity.value = null;
   screen.value = null;
@@ -606,7 +607,28 @@ describe('AgentDetail', () => {
     expect(posts[2]!.body).toEqual({ dialog: { title: 'Which more fruits do you want?', detail: fruit.detail }, text: 'Kiwi too' });
   });
 
-  it('uses the launch draft only once, even when the composer comes back after an approval', async () => {
+  it('brings back the text you were typing after an approval card', async () => {
+    const paneId = 'w1:p1';
+    const dialog = { title: '需要你确认', detail: 'rm -rf dist', options: [
+      { key: '1', label: 'Yes', labelZh: '允许', role: 'allow' },
+      { key: '3', label: 'No', labelZh: '拒绝', role: 'deny' },
+    ] };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const body = url.endsWith('/chat') ? { mode: 'chat', items: [], before: null, end: 42, transcriptId: 'fixture', agentId: 'agent' }
+        : url.includes('/screen') ? { paneId, text: 'Allow?', revision: 2, dialog }
+        : { ok: true };
+      return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    }));
+    const live = liveStub();
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'idle' })} live={live} />);
+    fireEvent.input(await page.findByRole('textbox'), { target: { value: '没打完的合成消息' } });
+    page.rerender(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'blocked' })} live={live} />);
+    await page.findByRole('button', { name: '允许' });
+    page.rerender(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'idle' })} live={live} />);
+    expect(((await page.findByRole('textbox')) as HTMLTextAreaElement).value).toBe('没打完的合成消息');
+  });
+
+  it('does not bring back a launch draft that was already sent, after an approval', async () => {
     const paneId = 'w1:p1';
     const dialog = { title: '需要你确认', detail: 'rm -rf dist', options: [
       { key: '1', label: 'Yes', labelZh: '允许', role: 'allow' },
@@ -621,7 +643,12 @@ describe('AgentDetail', () => {
     setHandoff(paneId, { notice: '已在电脑上「p」工作区新开标签页', draft: '合成草稿' });
     const live = liveStub();
     const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'idle' })} live={live} />);
-    expect(((await page.findByRole('textbox')) as HTMLTextAreaElement).value).toBe('合成草稿');
+    const box = (await page.findByRole('textbox')) as HTMLTextAreaElement;
+    expect(box.value).toBe('合成草稿');
+    const send = page.getByRole('button', { name: '发送' }) as HTMLButtonElement;
+    await waitFor(() => expect(send.disabled).toBe(false));
+    fireEvent.click(send);
+    await waitFor(() => expect(box.value).toBe(''));
     page.rerender(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'blocked' })} live={live} />);
     await page.findByRole('button', { name: '允许' });
     page.rerender(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'idle' })} live={live} />);

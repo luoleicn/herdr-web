@@ -423,6 +423,7 @@ export function AgentDetail(props: { paneId: string; agent: AgentSummary | null;
             onReconfirm={reconfirm}
             initialText={draft ?? undefined}
             onInitialTextUsed={() => setDraft(null)}
+            draftKey={paneId}
           />
         ))}
     </div>

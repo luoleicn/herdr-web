@@ -3,8 +3,12 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { render, fireEvent, cleanup, waitFor } from '@testing-library/preact';
 import { Composer } from '../../src/web/components/Composer.js';
 import { ApiError } from '../../src/web/api.js';
+import { loadDraft, saveDraft } from '../../src/web/drafts.js';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 describe('Composer', () => {
   it('shows interrupt while working', async () => {
@@ -58,6 +62,52 @@ describe('Composer', () => {
       <Composer placeholder="x" working={false} onSend={async () => {}} onInterrupt={async () => {}} initialText="合成草稿" />,
     );
     expect((getByRole('textbox') as HTMLTextAreaElement).value).toBe('合成草稿');
+  });
+
+  describe('unsent drafts', () => {
+    it('restores the unsent text for its agent and saves what you type', () => {
+      saveDraft('w1:p1', '上次没发的合成草稿');
+      const first = render(<Composer placeholder="x" working={false} draftKey="w1:p1" onSend={async () => {}} onInterrupt={async () => {}} />);
+      const input = first.getByRole('textbox') as HTMLTextAreaElement;
+      expect(input.value).toBe('上次没发的合成草稿');
+      fireEvent.input(input, { target: { value: '改过的合成草稿' } });
+      first.unmount();
+      const again = render(<Composer placeholder="x" working={false} draftKey="w1:p1" onSend={async () => {}} onInterrupt={async () => {}} />);
+      expect((again.getByRole('textbox') as HTMLTextAreaElement).value).toBe('改过的合成草稿');
+      expect(loadDraft('w1:p2')).toBe('');
+    });
+
+    it('forgets the draft once the message is sent, even if the box closed while sending', async () => {
+      let finish!: () => void;
+      const page = render(
+        <Composer placeholder="x" working={false} draftKey="w1:p1" onSend={() => new Promise<void>((r) => { finish = r; })} onInterrupt={async () => {}} />,
+      );
+      fireEvent.input(page.getByRole('textbox'), { target: { value: '合成消息' } });
+      fireEvent.click(page.container.querySelector('.send')!);
+      page.unmount();
+      expect(loadDraft('w1:p1')).toBe('合成消息');
+      finish();
+      await waitFor(() => expect(loadDraft('w1:p1')).toBe(''));
+    });
+
+    it('keeps the draft when sending fails', async () => {
+      const page = render(
+        <Composer placeholder="x" working={false} draftKey="w1:p1" onSend={async () => { throw new ApiError(409, 'agent_blocked'); }} onInterrupt={async () => {}} />,
+      );
+      fireEvent.input(page.getByRole('textbox'), { target: { value: '合成消息' } });
+      fireEvent.click(page.container.querySelector('.send')!);
+      await page.findByRole('alert');
+      expect(loadDraft('w1:p1')).toBe('合成消息');
+    });
+
+    it('shows the launch text instead of a saved draft and saves it in its place', () => {
+      saveDraft('w1:p1', '旧的合成草稿');
+      const page = render(
+        <Composer placeholder="x" working={false} draftKey="w1:p1" initialText="启动时的合成消息" onSend={async () => {}} onInterrupt={async () => {}} />,
+      );
+      expect((page.getByRole('textbox') as HTMLTextAreaElement).value).toBe('启动时的合成消息');
+      expect(loadDraft('w1:p1')).toBe('启动时的合成消息');
+    });
   });
 
   describe('attachments', () => {

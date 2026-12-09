@@ -9,6 +9,7 @@ import { AgentDetail } from './pages/AgentDetail';
 import { ensureLive, liveState, snapshot, stopLive } from './state';
 import { NewAgent } from './pages/NewAgent';
 import { NewWorkspace } from './pages/NewWorkspace';
+import { clearAllDrafts } from './drafts';
 
 type MeState = { status: 'loading' } | { status: 'offline' } | { status: 'ready'; me: Me };
 const LOGOUT_PENDING = 'herdr-web:logout-pending';
@@ -90,6 +91,7 @@ export function App() {
     logoutInFlight.current = true;
     meRequest.current++;
     saveLogout(true);
+    clearAllDrafts();
     setLogoutState('pending');
     stopLive();
     try {
