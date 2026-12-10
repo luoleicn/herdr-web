@@ -5,7 +5,7 @@ export const MAX_CHAT_ITEMS = 120;
 const MAX_CHAT_CHARS = 512 * 1024;
 
 function itemChars(item: ChatItem) {
-  if (item.kind === 'user') return item.text.length;
+  if (item.kind === 'user' || item.kind === 'compact') return item.text.length;
   if (item.kind === 'assistant') return item.markdown.length;
   return item.input.length + (item.output?.length ?? 0) + item.summary.length;
 }

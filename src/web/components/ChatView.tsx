@@ -16,6 +16,19 @@ const UserMessage = memo(({ id, text }: { id?: string; text: string }) => (
   <div class="me" data-item-id={id} dangerouslySetInnerHTML={{ __html: renderMessageText(text) }} />
 ));
 
+/** 压缩上下文留下的摘要很长：只占一行，点开才显示。 */
+function CompactNote({ id, text }: { id: string; text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div class="compact" data-item-id={id}>
+      <button class="div" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {t('compacted')}<span aria-hidden="true">{open ? ' ▾' : ' ▸'}</span>
+      </button>
+      {open && <div class="ai compact-body" dangerouslySetInnerHTML={{ __html: renderMarkdown(text) }} />}
+    </div>
+  );
+}
+
 /** 每次打开对话最多自动加载几页更早的内容。 */
 const AUTO_LOADS = 3;
 
@@ -195,6 +208,7 @@ export function ChatView(props: {
                 <ChatImages images={it.images} paneId={props.paneId} />
               </div> : <AssistantMessage id={it.id} markdown={messageExcerpt(it.markdown, it.excerpt)} />
             )}
+            {it.kind === 'compact' && <CompactNote id={it.id} text={it.text} />}
             {it.kind === 'tool' && <ToolRow item={it} paneId={props.paneId} />}
           </Fragment>
         );

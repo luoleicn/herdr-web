@@ -103,4 +103,10 @@ describe('ChatStore', () => {
     s.upsert([u('live-after-gap')], 950);
     expect(s.newer.value).toBe(true);
   });
+
+  it('keeps a compact summary', () => {
+    const s = new ChatStore();
+    s.setInitial({ mode: 'chat', transcriptId: 'transcript', items: [u('a'), { kind: 'compact', id: 'c', ts: null, text: '合成摘要' }], before: null, end: 100 });
+    expect(s.items.value.map((i) => i.id)).toEqual(['a', 'c']);
+  });
 });

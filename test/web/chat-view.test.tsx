@@ -177,3 +177,20 @@ describe('ChatView', () => {
     expect(view.getByRole('img', { name: '合成预览' }).getAttribute('src')).toBe('/herdr/api/agents/w1%3Ap1/images/0.0.fixture');
   });
 });
+
+describe('ChatView compact summary', () => {
+  it('shows a compact summary as one line that opens on tap', () => {
+    const view = render(<ChatView paneId="fixture" before={null} onLoadOlder={async () => {}} items={[
+      { kind: 'user', id: 'u1', ts: null, text: '合成提问' },
+      { kind: 'compact', id: 'c1', ts: null, text: '## 合成摘要\n\n之前做了这些事' },
+    ]} />);
+    const line = view.getByRole('button', { name: '上下文已压缩' });
+    expect(line.getAttribute('aria-expanded')).toBe('false');
+    expect(view.queryByText('之前做了这些事')).toBeNull();
+    fireEvent.click(line);
+    expect(line.getAttribute('aria-expanded')).toBe('true');
+    expect(view.getByText('之前做了这些事')).toBeTruthy();
+    fireEvent.click(line);
+    expect(view.queryByText('之前做了这些事')).toBeNull();
+  });
+});
