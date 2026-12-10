@@ -87,4 +87,15 @@ describe('claude transcript', () => {
     const tools = parseClaudeRecords([use, result]);
     expect(tools.every((t) => t.kind === 'tool' && !t.diff && t.input.includes('file_path'))).toBe(true);
   });
+
+  it('marks a compact summary instead of showing it as a prompt', () => {
+    const rec = {
+      type: 'user', uuid: 'u-compact', timestamp: '2026-12-05T08:00:00.000Z', isSidechain: false,
+      isCompactSummary: true, isVisibleInTranscriptOnly: true,
+      message: { role: 'user', content: '合成摘要：之前做了这些事。' },
+    };
+    expect(parseClaudeRecords([rec])).toEqual([
+      { kind: 'compact', id: 'u-compact', ts: Date.parse('2026-12-05T08:00:00.000Z'), text: '合成摘要：之前做了这些事。' },
+    ]);
+  });
 });

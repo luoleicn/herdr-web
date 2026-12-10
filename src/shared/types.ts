@@ -167,6 +167,8 @@ export type ChangesResponse = TurnChanges | { mode: 'unsupported' };
 export type ChatItem = (
   | { kind: 'user'; id: string; ts: number | null; text: string; excerpt?: true }
   | { kind: 'assistant'; id: string; ts: number | null; markdown: string; excerpt?: true }
+  /** 上下文压缩后写进记录的摘要：不是用户发的，默认收起。 */
+  | { kind: 'compact'; id: string; ts: number | null; text: string }
   | {
       kind: 'tool';
       id: string;

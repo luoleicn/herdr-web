@@ -136,6 +136,7 @@ export const messages = {
   loadHistoryFailed: ['加载历史失败，点上方按钮重试', 'Couldn\'t load history. Tap the button above to retry.'],
   loadEarlier: ['加载更早的内容', 'Load earlier'],
   transcriptLimited: ['部分较长的记录已截断、分开显示或跳过', 'Some large entries were shortened, split, or skipped.'],
+  compacted: ['上下文已压缩', 'Context compacted'],
   chatTrimmed: ['当前仅显示部分对话 · 重新加载最新一页', 'Partial chat · Reload latest'],
   emptyPage: ['本页没有可显示的消息', 'No messages to display on this page.'],
   emptyChat: ['还没有对话', 'No messages yet'],

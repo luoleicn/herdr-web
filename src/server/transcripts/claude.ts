@@ -137,6 +137,11 @@ export function parseClaudeRecords(records: unknown[], offsets?: number[], inclu
     const content = (rec.message as Obj).content;
 
     if (rec.type === 'user') {
+      if (rec.isCompactSummary === true) {
+        const text = typeof content === 'string' ? content : resultText(content);
+        if (text.trim()) items.push({ kind: 'compact', id: uuid, ts: when, text });
+        continue;
+      }
       if (typeof content === 'string') {
         if (!isWrapper(content) && content.trim()) items.push({ kind: 'user', id: uuid, ts: when, text: content });
         continue;

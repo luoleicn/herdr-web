@@ -347,3 +347,9 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .dl.add mark { background: color-mix(in srgb, var(--green) 32%, transparent); }
 .dl.del mark { background: color-mix(in srgb, var(--red) 32%, transparent); }
 .diff-cut { font-size: 11px; color: var(--muted); padding: 0 4px; }
+
+/* 压缩上下文留下的摘要：一行分隔线，点开看 */
+.compact { display: flex; flex-direction: column; }
+.compact > .div { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 0; }
+.compact > .div::before, .compact > .div::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+.compact-body { font-size: 13px; color: var(--muted); border-left: 2px solid var(--line); padding: 2px 0 2px 10px; margin-bottom: 6px; }
