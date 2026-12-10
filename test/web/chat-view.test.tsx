@@ -194,3 +194,34 @@ describe('ChatView compact summary', () => {
     expect(view.queryByText('之前做了这些事')).toBeNull();
   });
 });
+
+describe('ChatView long user message', () => {
+  const lines = (n: number) => Array.from({ length: n }, (_, i) => `合成第 ${i + 1} 行`).join('\n');
+  const show = (text: string) => render(<ChatView paneId="fixture" before={null} onLoadOlder={async () => {}} items={[{ kind: 'user', id: 'u1', ts: null, text }]} />);
+
+  it('folds a message over 12 lines and opens it on tap', () => {
+    const view = show(lines(20));
+    const bubble = view.container.querySelector('.me')!;
+    const more = view.getByRole('button', { name: '展开全文' });
+    expect(bubble.classList.contains('folded')).toBe(true);
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(more);
+    expect(bubble.classList.contains('folded')).toBe(false);
+    const less = view.getByRole('button', { name: '收起' });
+    expect(less.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(less);
+    expect(bubble.classList.contains('folded')).toBe(true);
+  });
+
+  it('folds one very long line too', () => {
+    const view = show('长'.repeat(700));
+    expect(view.getByRole('button', { name: '展开全文' })).toBeTruthy();
+    expect(view.container.querySelector('.me.folded')).not.toBeNull();
+  });
+
+  it('leaves a message of 12 lines alone', () => {
+    const view = show(lines(12));
+    expect(view.queryByRole('button', { name: '展开全文' })).toBeNull();
+    expect(view.container.querySelector('.me.folded')).toBeNull();
+  });
+});

@@ -12,9 +12,32 @@ const AssistantMessage = memo(({ id, markdown }: { id?: string; markdown: string
   <div class="ai" data-item-id={id} dangerouslySetInnerHTML={{ __html: renderMarkdown(markdown) }} />
 ));
 
-const UserMessage = memo(({ id, text }: { id?: string; text: string }) => (
-  <div class="me" data-item-id={id} dangerouslySetInnerHTML={{ __html: renderMessageText(text) }} />
-));
+/** 超过这么多行或字的消息（多半是贴的日志）先折叠，只露出开头几行。 */
+const FOLD_LINES = 12;
+const FOLD_CHARS = 600;
+
+const UserMessage = memo(({ id, text }: { id?: string; text: string }) => {
+  const long = text.length > FOLD_CHARS || text.split('\n').length > FOLD_LINES;
+  const [open, setOpen] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
+  const toggled = useRef(false);
+  // 收起后把按钮留在眼前，不让页面跳到后面去
+  useLayoutEffect(() => {
+    if (!toggled.current) return;
+    toggled.current = false;
+    if (!open) more.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [open]);
+  const bubble = <div class={long && !open ? 'me folded' : 'me'} data-item-id={id} dangerouslySetInnerHTML={{ __html: renderMessageText(text) }} />;
+  if (!long) return bubble;
+  return (
+    <>
+      {bubble}
+      <button ref={more} class="me-more" aria-expanded={open} onClick={() => { toggled.current = true; setOpen(!open); }}>
+        {open ? t('showLess') : t('showAll')}
+      </button>
+    </>
+  );
+});
 
 /** 压缩上下文留下的摘要很长：只占一行，点开才显示。 */
 function CompactNote({ id, text }: { id: string; text: string }) {
