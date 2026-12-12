@@ -1,10 +1,13 @@
 # herdr-web（自动生成）——放在 {{RP_ID}} 的 HTTPS server 块内。
-location = /herdr { return 301 {{PUBLIC_ORIGIN}}/herdr/; }
+location = /herdr { access_log off; return 301 {{PUBLIC_ORIGIN}}/herdr/; }
 
 {{WS_LOCATIONS}}
 
+# 请求地址可能含目录和搜索词。仅在这些 location 停用含请求行的日志，操作审计留在工作站。
 # 手机上传附件：只有这里放宽请求体（网关上限 20 MiB），数据边收边转给网关，不写服务器磁盘
 location = /herdr/api/uploads {
+    access_log off;
+    error_log /dev/null crit;
     if ($scheme = http) { return 301 {{PUBLIC_ORIGIN}}$request_uri; }
     proxy_pass http://127.0.0.1:{{REMOTE_PORT}};
     proxy_http_version 1.1;
@@ -17,10 +20,13 @@ location = /herdr/api/uploads {
     proxy_request_buffering off;
     proxy_intercept_errors off;
     client_max_body_size 21m;
+    error_page 413 =413 @herdr_too_large;
     error_page 502 504 =503 @herdr_offline;
 }
 
 location ^~ /herdr/ {
+    access_log off;
+    error_log /dev/null crit;
     if ($scheme = http) { return 301 {{PUBLIC_ORIGIN}}$request_uri; }
     proxy_pass http://127.0.0.1:{{REMOTE_PORT}};
     proxy_http_version 1.1;
@@ -31,12 +37,26 @@ location ^~ /herdr/ {
     proxy_buffering off;
     proxy_intercept_errors off;
     client_max_body_size 64k;
+    error_page 413 =413 @herdr_too_large;
     error_page 502 504 =503 @herdr_offline;
 }
 
+# 只向发起请求的设备返回固定分类或上游状态码，不记录请求行。
+location @herdr_too_large {
+    access_log off;
+    error_log /dev/null crit;
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    add_header X-Herdr-Proxy-Error body-too-large always;
+    return 413 '{"error":"too_large"}';
+}
+
 location @herdr_offline {
+    access_log off;
+    error_log /dev/null crit;
     root /var/www/herdr-web;
     default_type text/html;
     add_header Cache-Control "no-store" always;
+    add_header X-Herdr-Upstream-Status $upstream_status always;
     try_files /offline.html =503;
 }

@@ -1,5 +1,5 @@
 // 对话页的加载状态和视图切换：什么时候显示对话、什么时候切到终端，全部在这里决定。
-// 只是纯函数；请求、实时订阅和画面读取这些副作用留在页面组件里。
+// 只是纯函数；请求、实时订阅和画面读取这些副作用留在 useAgentChat 和 useAgentTerminal 里。
 
 export type PageView = 'chat' | 'terminal';
 

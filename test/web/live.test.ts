@@ -8,6 +8,7 @@ class FakeWS {
   readyState = 0;
   sent: string[] = [];
   closedByClient = false;
+  autoPong = true;
   onopen: (() => void) | null = null;
   onmessage: ((ev: { data: string }) => void) | null = null;
   onclose: ((ev: { code: number }) => void) | null = null;
@@ -17,6 +18,7 @@ class FakeWS {
   }
   send(s: string) {
     this.sent.push(s);
+    if (this.autoPong && JSON.parse(s).type === 'ping') this.onmessage?.({ data: '{"type":"pong"}' });
   }
   close() {
     this.closedByClient = true;
@@ -165,6 +167,65 @@ describe('live connection', () => {
       delays.push(waited);
     }
     expect(delays).toEqual([1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+  });
+
+  it('abandons a stalled handshake, backs off and pauses even if every attempt fails', () => {
+    make();
+    vi.advanceTimersByTime(12000);
+    expect(state()).toBe('offline');
+    expect(last().closedByClient).toBe(true);
+    vi.advanceTimersByTime(1000);
+    expect(FakeWS.instances).toHaveLength(2);
+    vi.advanceTimersByTime(600000);
+    expect(state()).toBe('paused');
+    const count = FakeWS.instances.length;
+    vi.advanceTimersByTime(60000);
+    expect(FakeWS.instances).toHaveLength(count);
+  });
+
+  it('reconnects on missing pong and cancels the timeout when hidden', () => {
+    make();
+    last().autoPong = false;
+    last().open();
+    vi.advanceTimersByTime(35000);
+    expect(state()).toBe('offline');
+    vi.advanceTimersByTime(1000);
+    last().autoPong = false;
+    last().open();
+    vi.advanceTimersByTime(25000);
+    setVisibility('hidden');
+    vi.advanceTimersByTime(60000);
+    expect(state()).toBe('hidden');
+    expect(FakeWS.instances).toHaveLength(2);
+  });
+
+  it('does not leave old pong deadlines behind if a second ping timer fires early', () => {
+    const intervals = vi.spyOn(globalThis, 'setInterval');
+    try {
+      make();
+      last().autoPong = false;
+      last().open();
+      const tick = intervals.mock.calls.at(-1)![0] as () => void;
+      tick();
+      tick();
+      last().onmessage?.({ data: '{"type":"pong"}' });
+      vi.advanceTimersByTime(11000);
+      expect(state()).toBe('open');
+    } finally {
+      intervals.mockRestore();
+    }
+  });
+
+  it('reconnects with backoff when a delta cannot be applied', () => {
+    live = createLive({ url: 'wss://example.com/', doc: document,
+      onMessage: () => false, onState: (s) => states.push(s), WebSocketImpl: FakeWS as unknown as typeof WebSocket });
+    last().open();
+    last().onmessage?.({ data: '{"type":"agents_delta","changed":[]}' });
+    expect(last().closedByClient).toBe(true);
+    vi.advanceTimersByTime(999);
+    expect(FakeWS.instances).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(FakeWS.instances).toHaveLength(2);
   });
 
   it('pings while open', () => {

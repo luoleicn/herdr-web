@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { directoryEntries, mapLimited } from '../../src/server/bounded-fs.js';
 import { browseDir, gitRoot, inspectDir, mainDirectory } from '../../src/server/launch/dirs.js';
 import type { RawPane } from '../../src/server/herdr/types.js';
 
@@ -52,6 +53,22 @@ describe('directory helpers', () => {
     expect(top.entries.find((e) => e.name === 'link')).toEqual({ name: 'link', path: join(home, 'link'), isGitRepo: true });
     expect(top).toMatchObject({ path: home, warning: 'home', truncated: false, parent: dirname(home) });
     expect((await browseDir('/', home)).parent).toBeNull();
+  });
+
+  it('bounds actual enumeration and concurrent IO, preserving input order', async () => {
+    const dir = await directoryEntries(home, 2);
+    expect(dir.entries).toHaveLength(2);
+    expect(dir.truncated).toBe(true);
+    let active = 0;
+    let peak = 0;
+    const out = await mapLimited([3, 2, 1, 0], 2, async (n) => {
+      peak = Math.max(peak, ++active);
+      await new Promise((r) => setTimeout(r, n));
+      active--;
+      return n;
+    });
+    expect(out).toEqual([3, 2, 1, 0]);
+    expect(peak).toBe(2);
   });
 
   it('picks the most common pane directory of a workspace', () => {

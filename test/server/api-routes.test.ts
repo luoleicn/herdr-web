@@ -1,8 +1,9 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, utimesSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
+import { dialogId, readDialog } from '../../src/server/dialog.js';
 import { buildApp } from '../../src/server/http/app.js';
 import { apiRoutes } from '../../src/server/http/api-routes.js';
 import { AgentService } from '../../src/server/agents/service.js';
@@ -32,7 +33,8 @@ const previewScreen = readFileSync(resolve(import.meta.dirname, '../fixtures/scr
 /** 带预览的 Claude 单选题，光标停在 key 那一项。 */
 const previewFocusedOn = (key: string) =>
   previewScreen.replace('❯ 3.', '  3.').replace(new RegExp(`^  ${key}\\.`, 'm'), `❯ ${key}.`);
-const PREVIEW_DIALOG = { title: 'The app needs somewhere to keep its records. Which database should it use?', detail: '☐ Database' };
+const pin = (text: string) => ({ id: dialogId(readDialog(text)!) });
+const PREVIEW_DIALOG = pin(previewScreen);
 
 function agent(p: Partial<RawAgent> & { pane_id: string }): RawAgent {
   return {
@@ -308,8 +310,11 @@ describe('agent api', () => {
     expect((await image(user.images[0].id)).rawPayload.toString('base64')).toBe(pixelPng);
     const tampered = user.images[0].id.replace(/.$/, (c: string) => (c === '0' ? '1' : '0'));
     expect((await image(tampered)).statusCode).toBe(404);
+    utimesSync(dirname(shotPath), 1, 1);
+    const expired = await app.inject({ method: 'HEAD', url: P + '/images/' + user.images[0].id, headers: W(cookie) });
+    expect(expired.statusCode).toBe(410);
     rmSync(dirname(shotPath), { recursive: true });
-    expect((await image(user.images[0].id)).statusCode).toBe(404);
+    expect((await image(user.images[0].id)).statusCode).toBe(410);
   });
 
   it('refuses attachments that are unknown, belong to another phone, too many, or sent with a command', async () => {
@@ -823,6 +828,23 @@ describe('agent api', () => {
     expect(r.json().dialog).toEqual({ title: '需要你确认', detail: 'something new\nPick a mode:\n[a] fast  [b] slow', options: [] });
   });
 
+  it('rejects reordered options even if the question, description and revision are identical', async () => {
+    let visible = 'Which one?\n1. Alpha\n2. Beta\n';
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], {
+      'pane.read': () => ({ read: { text: visible, revision: 7, truncated: false } }),
+    });
+    const headers = await writeHeaders(app, cookie);
+    const { dialog } = (await app.inject({ url: P + '/screen', headers })).json();
+    expect(dialog.id).toMatch(/^[0-9a-f]{64}$/);
+    visible = 'Which one?\n1. Beta\n2. Alpha\n';
+    for (const pin of [{ id: dialog.id }, { title: dialog.title, detail: dialog.detail }]) {
+      const r = await app.inject({ method: 'POST', url: P + '/keys', headers, payload: { keys: ['1'], dialog: pin } });
+      expect(r.statusCode).toBe(409);
+      expect(r.json().error).toBe('dialog_changed');
+    }
+    expect(sent('agent.send_keys')).toEqual([]);
+  });
+
   it('digit keys can be pinned to the dialog the user saw', async () => {
     let visible = claudeScreen;
     const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], {
@@ -839,7 +861,7 @@ describe('agent api', () => {
     expect(sent('agent.send_keys')).toHaveLength(0);
     const fresh = await app.inject({
       method: 'POST', url: `${P}/keys`, headers,
-      payload: { keys: ['1'], dialog: { title: 'Do you want to proceed?', detail: 'rm -rf dist\nRemove build output' } },
+      payload: { keys: ['1'], dialog: pin(claudeScreen) },
     });
     expect(fresh.json()).toEqual({ ok: true });
     expect(sent('agent.send_keys').map((call) => call.params.keys)).toEqual([['1']]);
@@ -939,7 +961,7 @@ describe('agent api', () => {
     const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], plainQuestion(QUESTION, () => '● Using SQLite.\n'));
     const r = await app.inject({
       method: 'POST', url: `${P}/keys`, headers: await writeHeaders(app, cookie),
-      payload: { keys: ['2'], dialog: { title: 'Which database should the app use?', detail: '' } },
+      payload: { keys: ['2'], dialog: pin(QUESTION) },
     });
     expect(r.json()).toEqual({ ok: true });
     expect(sent('agent.send_keys').map((call) => call.params.keys)).toEqual([['2']]);
@@ -950,7 +972,7 @@ describe('agent api', () => {
     const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })], plainQuestion(QUESTION, () => after));
     const r = await app.inject({
       method: 'POST', url: `${P}/keys`, headers: await writeHeaders(app, cookie),
-      payload: { keys: ['1'], dialog: { title: 'Which database should the app use?', detail: '' } },
+      payload: { keys: ['1'], dialog: pin(QUESTION) },
     });
     expect(r.statusCode).toBe(409);
     expect(r.json()).toEqual({ error: 'dialog_choice_incomplete' });
@@ -960,17 +982,17 @@ describe('agent api', () => {
   const plainFixture = readFileSync(resolve(import.meta.dirname, '../fixtures/screens/question-plain.txt'), 'utf8');
   const multiFixture = readFileSync(resolve(import.meta.dirname, '../fixtures/screens/question-multi.txt'), 'utf8');
   const reviewFixture = readFileSync(resolve(import.meta.dirname, '../fixtures/screens/question-review.txt'), 'utf8');
-  const COLOR = { title: 'Which color do you want?', detail: '☐ Color' };
-  const FRUIT = { title: 'Which fruits do you want?', detail: '←  ☐ Fruit  ✔ Submit  →' };
+  const COLOR = pin(plainFixture);
+  const FRUIT = pin(multiFixture);
 
   /**
    * 模拟 Claude 的选择题：按键改变状态，画面在下一次读取时才重绘。
    * stuck：按键不起作用（画面一直不变）。
    */
-  function claudeQuestion(kind: 'plain' | 'multi', opts: { stuck?: boolean; afterSubmit?: 'review' | 'next' } = {}) {
+  function claudeQuestion(kind: 'plain' | 'multi', opts: { checked?: string; stuck?: boolean; afterSubmit?: 'review' | 'next' } = {}) {
     // 和 Claude Code 2.1.337 实测一致：单选题按数字移动光标；多选题按数字只切换勾选、光标不动，
     // 打的字只进光标所在的「Type something」行（并自动勾上）；Submit 行回车后出现确认步骤
-    const q = { focus: '1', typed: '', checked: new Set<string>(), stage: 'question' as 'question' | 'review' | 'next' | 'done', enterOn: '', log: [] as string[] };
+    const q = { focus: '1', typed: '', checked: new Set<string>(opts.checked ? [opts.checked] : []), stage: 'question' as 'question' | 'review' | 'next' | 'done', enterOn: '', log: [] as string[] };
     const fruit: Record<string, string> = { '1': 'Apple', '2': 'Pear' };
     const render = () => {
       if (q.stage === 'done') return `● Answered: ${kind === 'plain' ? q.typed : [...q.checked].sort().map((k) => fruit[k] ?? q.typed).join(', ')}\n`;
@@ -990,6 +1012,7 @@ describe('agent api', () => {
     const rows = ['1', '2', '3', 'submit', '4'];
     return {
       q,
+      initial: pin(shown),
       handlers: {
         'pane.read': (p: { source: string }) => ({ type: 'pane_read', read: { text: p.source === 'visible' ? shown : 'x', revision: 1, truncated: false } }),
         'agent.send_keys': (p: { keys: string[] }) => {
@@ -1076,6 +1099,13 @@ describe('agent api', () => {
     expect([...q.checked]).toEqual(['2']);
   });
 
+  it('does not submit when the checked answers changed on the workstation', async () => {
+    const { app, cookie } = await setup(blockedClaude(), plainQuestion(multiFixture.replace('2. [ ]', '2. [✔]'), () => ''));
+    const r = await app.inject({ method: 'POST', url: P + '/submit', headers: await writeHeaders(app, cookie), payload: { dialog: FRUIT } });
+    expect(r.json()).toEqual({ error: 'dialog_changed' });
+    expect(keysSent()).toEqual([]);
+  });
+
   it('reports a tick that did not show on screen', async () => {
     const { handlers } = claudeQuestion('multi', { stuck: true });
     const { app, cookie } = await setup(blockedClaude(), handlers);
@@ -1084,11 +1114,20 @@ describe('agent api', () => {
     expect(r.json()).toEqual({ error: 'dialog_choice_incomplete' });
   });
 
-  it('submits a multi-select question and confirms its review step for you', async () => {
-    const { q, handlers } = claudeQuestion('multi');
+  it('stops moving the cursor if an answer changes during submission', async () => {
+    const { q, handlers, initial } = claudeQuestion('multi');
+    // 模拟终端的勾选状态在手机拿到卡片后变化，首次移动光标时才重绘。
     q.checked.add('1');
     const { app, cookie } = await setup(blockedClaude(), handlers);
-    const r = await app.inject({ method: 'POST', url: `${P}/submit`, headers: await writeHeaders(app, cookie), payload: { dialog: FRUIT } });
+    const r = await app.inject({ method: 'POST', url: P + '/submit', headers: await writeHeaders(app, cookie), payload: { dialog: initial } });
+    expect(r.json()).toEqual({ error: 'dialog_changed' });
+    expect(q.log).toEqual(['down']);
+  });
+
+  it('submits a multi-select question and confirms its review step for you', async () => {
+    const { q, handlers, initial } = claudeQuestion('multi', { checked: '1' });
+    const { app, cookie } = await setup(blockedClaude(), handlers);
+    const r = await app.inject({ method: 'POST', url: `${P}/submit`, headers: await writeHeaders(app, cookie), payload: { dialog: initial } });
     expect(r.json()).toEqual({ ok: true });
     expect(q.log).toEqual(['down', 'down', 'down', 'enter', '1']);
     expect(q.enterOn).toContain('❯    Submit');
@@ -1096,11 +1135,10 @@ describe('agent api', () => {
   });
 
   it('adds typed text to a multi-select answer through its Type something row', async () => {
-    const { q, handlers } = claudeQuestion('multi');
-    q.checked.add('1');
+    const { q, handlers, initial } = claudeQuestion('multi', { checked: '1' });
     const { app, cookie } = await setup(blockedClaude(), handlers);
     const r = await app.inject({
-      method: 'POST', url: `${P}/submit`, headers: await writeHeaders(app, cookie), payload: { dialog: FRUIT, text: 'Kiwi too' },
+      method: 'POST', url: `${P}/submit`, headers: await writeHeaders(app, cookie), payload: { dialog: initial, text: 'Kiwi too' },
     });
     expect(r.json()).toEqual({ ok: true });
     expect(q.log).toEqual(['down', 'down', 'text:Kiwi too', 'down', 'enter', '1']);
@@ -1109,10 +1147,9 @@ describe('agent api', () => {
   });
 
   it('does not confirm a screen after Submit that is not the review step', async () => {
-    const { q, handlers } = claudeQuestion('multi', { afterSubmit: 'next' });
-    q.checked.add('2');
+    const { q, handlers, initial } = claudeQuestion('multi', { checked: '2', afterSubmit: 'next' });
     const { app, cookie } = await setup(blockedClaude(), handlers);
-    const r = await app.inject({ method: 'POST', url: `${P}/submit`, headers: await writeHeaders(app, cookie), payload: { dialog: FRUIT } });
+    const r = await app.inject({ method: 'POST', url: `${P}/submit`, headers: await writeHeaders(app, cookie), payload: { dialog: initial } });
     expect(r.json()).toEqual({ ok: true });
     expect(q.log).toEqual(['down', 'down', 'down', 'enter']);
     expect(q.stage).toBe('next');

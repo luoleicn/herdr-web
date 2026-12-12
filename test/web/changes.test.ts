@@ -25,6 +25,12 @@ describe('entry counts', () => {
     expect(editCounts(items, null)).toEqual({ files: 2, added: 6, removed: 1 });
   });
 
+  it('starts a new turn for an attachment-only message', () => {
+    const attached: ChatItem = { kind: 'user', id: 'u2', text: '', ts: null, files: [{ name: 'note.txt' }] };
+    expect(editCounts([user('u1', '之前'), tool('t1', [file('a.ts', 1, 0)]), attached], 100))
+      .toEqual({ files: 0, added: 0, removed: 0 });
+  });
+
   it('keeps counting through an interrupt marker', () => {
     const items = [user('u1', '原来的问题'), tool('t1', [file(`${ROOT}/a.ts`, 1, 0)]), user('u2', '[Request interrupted by user]'), tool('t2', [file(`${ROOT}/b.ts`, 1, 0)])];
     expect(editCounts(items, null)).toEqual({ files: 2, added: 2, removed: 0 });

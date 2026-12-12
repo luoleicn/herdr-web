@@ -9,6 +9,8 @@ server {
     }
 
     location / {
+        access_log off;
+        error_log /dev/null crit;
         return 301 {{PUBLIC_ORIGIN}}$request_uri;
     }
 }

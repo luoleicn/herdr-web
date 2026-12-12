@@ -101,7 +101,9 @@ describe('session catalog', () => {
       const id = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
       claudeFile('-repo-many', id, [user(`任务 ${i}`, dirP)], NOW - (600 - i) * 1000);
     }
-    const list = await listClaudeSessions(projects, NOW);
+    const scan = { truncated: false };
+    const list = await listClaudeSessions(projects, NOW, scan);
+    expect(scan.truncated).toBe(true);
     expect(list).toHaveLength(500);
     expect(list[0]!.title).toBe('任务 519');
     expect(list.at(-1)!.title).toBe('任务 20');

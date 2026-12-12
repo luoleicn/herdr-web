@@ -1,4 +1,5 @@
 // 「改动」页和对话里 diff 显示用到的小工具。
+import { startsTurnText } from '../shared/turn';
 import { t } from './locale';
 import type { ChatItem, DiffHunk } from '../shared/types';
 
@@ -12,15 +13,12 @@ export function baseName(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1) || path;
 }
 
-// 中断标记和回答 agent 中途的提问不算新的一轮，和网关找这一轮开头的规则一致
-const NOT_TURN_START = ['[Request interrupted by user', '<turn_aborted>', '<send_user_message_question_reply>'];
-
 /**
  * 这一轮（最后一条提问之后）编辑工具改到的文件数和增删行数，给入口显示。
  * 提问还没加载进来（before 不为空且没有提问）时不知道，返回 null。
  */
 export function editCounts(items: ChatItem[], before: number | null): { files: number; added: number; removed: number } | null {
-  const start = items.findLastIndex((i) => i.kind === 'user' && !NOT_TURN_START.some((m) => i.text.trimStart().startsWith(m)));
+  const start = items.findLastIndex((i) => i.kind === 'user' && (startsTurnText(i.text) || !!i.images?.length || !!i.files?.length));
   if (start < 0 && before !== null) return null;
   const files = new Set<string>();
   let added = 0;

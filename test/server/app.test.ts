@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { gzipSync, gunzipSync } from 'node:zlib';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -79,6 +80,26 @@ describe('gateway app', () => {
     const r = await app.inject({ url: '/herdr/', headers: { host: 'example.com' } });
     expect(r.statusCode).toBe(200);
     expect(r.body).toContain('INDEX');
+  });
+
+  it('negotiates precompressed bundles and caches only fingerprinted assets indefinitely', async () => {
+    const dir = staticDir();
+    mkdirSync(join(dir, 'assets'));
+    const name = 'assets/main-testHASH.js';
+    writeFileSync(join(dir, name), 'fixture');
+    writeFileSync(join(dir, name + '.gz'), gzipSync('fixture'));
+    app = await buildApp({ config: testConfig(), staticDir: dir });
+    const headers = { host: 'example.com' };
+    const url = '/herdr/' + name;
+    const compressed = await app.inject({ url, headers: { ...headers, 'accept-encoding': 'br, gzip' } });
+    expect(compressed.headers['content-encoding']).toBe('gzip');
+    expect(compressed.headers.vary).toMatch(/accept-encoding/i);
+    expect(compressed.headers['cache-control']).toContain('immutable');
+    expect(gunzipSync(compressed.rawPayload).toString()).toBe('fixture');
+    const plain = await app.inject({ url, headers });
+    expect(plain.body).toBe('fixture');
+    expect(plain.headers['cache-control']).toContain('immutable');
+    expect((await app.inject({ url: '/herdr/', headers })).headers['cache-control']).toBe('no-cache');
   });
 
   it('404 outside base', async () => {

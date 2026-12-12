@@ -92,6 +92,39 @@ describe('cli', () => {
     }
   });
 
+  it('checks the forwarded port and local nginx separately only on explicit request', async () => {
+    await runCli(['init'], memIO());
+    const bin = join(home, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'ssh'), [
+      '#!/bin/sh',
+      'cat > "$HOME/check.sh"',
+      'echo "noise /example/private"',
+      'echo "forward=ok"',
+      'echo "nginx_config=ok"',
+      'echo "nginx_tls=http-503"',
+    ].join('\n'), { mode: 0o700 });
+    vi.stubEnv('PATH', bin + ':' + process.env.PATH);
+    try {
+      const probes = { herdr: async () => 'ok', gateway: async () => 'ok', tunnel: async () => 'ok', public: async () => 'ok' };
+      expect(await runCli(['status'], memIO(), { probes })).toBe(0);
+      expect(existsSync(join(home, 'check.sh'))).toBe(false);
+      const io = memIO();
+      expect(await runCli(['status', '--proxy'], io, { probes })).toBe(1);
+      expect(io.out).toContain('forward: ok');
+      expect(io.out).toContain('nginx_config: ok');
+      expect(io.out).toContain('nginx_tls: http-503');
+      expect(io.out).not.toContain('private');
+      const script = readFileSync(join(home, 'check.sh'), 'utf8');
+      expect(script).toContain('nginx -t');
+      expect(script).toContain('--connect-to');
+      expect(script).toContain('/herdr/healthz');
+      expect(script).not.toContain('reload');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('status prints four probes', async () => {
     await runCli(['init'], memIO());
     const io = memIO();

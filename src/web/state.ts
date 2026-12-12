@@ -1,6 +1,6 @@
 // 登录后的全局状态：一条实时连接 + 列表快照 + 当前画面。
 import { signal } from '@preact/signals';
-import type { AgentsSnapshot, ScreenSnapshot, ServerMsg } from '../shared/types';
+import type { AgentsDelta, AgentsSnapshot, ScreenSnapshot, ServerMsg } from '../shared/types';
 import { createLive, type LiveHandle, type LiveState } from './live';
 
 export const snapshot = signal<AgentsSnapshot | null>(null);
@@ -16,9 +16,57 @@ export function onChat(fn: ChatListener): () => void {
   return () => chatListeners.delete(fn);
 }
 
-export function handleServerMsg(m: ServerMsg): void {
+// 无法完整应用时保留上一份快照。调用方随后按现有退避策略重新连接，获取完整列表。
+export function mergeAgents(base: AgentsSnapshot, delta: AgentsDelta): AgentsSnapshot {
+  if (!Array.isArray(delta.changed) || delta.changed.some((a) => !a || typeof a.paneId !== 'string')) return base;
+  if (delta.layout !== undefined && (!Array.isArray(delta.layout) ||
+      delta.layout.some((g) => !g || typeof g.workspaceId !== 'string' || !Array.isArray(g.panes)))) return base;
+  const updates = new Map(delta.changed.map((agent) => [agent.paneId, agent]));
+  if (updates.size !== delta.changed.length) return base;
+  if (delta.layout) {
+    const available = new Map(updates);
+    for (const group of base.groups) {
+      for (const agent of group.agents) if (!available.has(agent.paneId)) available.set(agent.paneId, agent);
+    }
+    const groups: AgentsSnapshot['groups'] = [];
+    const workspaces = new Set<string>();
+    for (const { workspaceId, label, panes } of delta.layout) {
+      if (workspaces.has(workspaceId)) return base;
+      workspaces.add(workspaceId);
+      const agents = [];
+      for (const id of panes) {
+        const agent = available.get(id);
+        if (!agent || agent.workspaceId !== workspaceId) return base;
+        agents.push(agent);
+        available.delete(id);
+        updates.delete(id);
+      }
+      groups.push({ workspaceId, label, agents });
+    }
+    return updates.size ? base : { ...base, groups };
+  }
+  const groups = base.groups.map((group) => {
+    if (!group.agents.some((a) => updates.has(a.paneId))) return group;
+    const agents = group.agents.map((a) => {
+      const update = updates.get(a.paneId);
+      if (!update || update.workspaceId !== group.workspaceId) return a;
+      updates.delete(a.paneId);
+      return update;
+    });
+    return { ...group, agents };
+  });
+  return updates.size ? base : { ...base, groups };
+}
+
+export function handleServerMsg(m: ServerMsg): false | void {
   if (m.type === 'agents') snapshot.value = m.snapshot;
-  else if (m.type === 'screen') screen.value = m.snapshot;
+  else if (m.type === 'agents_delta') {
+    const base = snapshot.peek();
+    if (!base) return false;
+    const merged = mergeAgents(base, m);
+    if (merged === base) return false;
+    snapshot.value = merged;
+  } else if (m.type === 'screen') screen.value = m.snapshot;
   else if (m.type === 'activity') activity.value = m;
   else if (m.type === 'chat_upsert' || m.type === 'chat_reset') {
     for (const fn of chatListeners) fn(m);
@@ -32,7 +80,7 @@ export function ensureLive(): LiveHandle {
   if (live) return live;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   live = createLive({
-    url: `${proto}//${location.host}/herdr/api/live`,
+    url: `${proto}//${location.host}/herdr/api/live?delta=1`,
     onState: (s) => {
       liveState.value = s;
       if (s !== 'open') activity.value = null;

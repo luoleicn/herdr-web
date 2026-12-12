@@ -1,10 +1,11 @@
+import { memo } from 'preact/compat';
 import type { AgentSummary } from '../../shared/types';
 import { relativeTime, statusLabel, turnDuration, turnLine } from '../agents-view';
 import { t } from '../locale';
 import { agentHash, navigate } from '../router';
 import { AgentIcon } from './AgentIcon';
 
-export function AgentCard(props: { agent: AgentSummary; now: number }) {
+export const AgentCard = memo(function AgentCard(props: { agent: AgentSummary; now: number }) {
   const a = props.agent;
   const cls = ['item', a.status === 'blocked' ? 'blocked' : '', a.unseen ? 'unseen' : ''].filter(Boolean).join(' ');
   // 运行中：时间是这一轮跑了多久，内容是第几步和最新动作（最后活动总是「刚刚」，没有信息量）
@@ -28,4 +29,4 @@ export function AgentCard(props: { agent: AgentSummary; now: number }) {
       </div>
     </div>
   );
-}
+});

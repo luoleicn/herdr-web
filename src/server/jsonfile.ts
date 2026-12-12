@@ -1,4 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmod, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
@@ -40,6 +41,21 @@ export function writeJsonAtomic(file: string, data: unknown): void {
   const tmp = join(dir, `.${randomBytes(6).toString('hex')}.tmp`);
   writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
   renameSync(tmp, file);
+}
+
+// 用于请求链上的异步写入。调用方按目标文件串行化，失败时清掉临时文件。
+export async function writeJsonAtomicAsync(file: string, data: unknown): Promise<void> {
+  const dir = dirname(file);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await chmod(dir, 0o700);
+  const tmp = join(dir, '.' + randomBytes(6).toString('hex') + '.tmp');
+  try {
+    await writeFile(tmp, JSON.stringify(data), { mode: 0o600, flag: 'wx' });
+    await rename(tmp, file);
+  } catch (err) {
+    await unlink(tmp).catch(() => {});
+    throw err;
+  }
 }
 
 /** 文件存在但内容读不懂：拒绝读写，绝不拿空值覆盖它。 */

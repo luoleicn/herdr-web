@@ -1,4 +1,5 @@
-import { readJson, writeJsonAtomic } from '../jsonfile.js';
+import { errorLog } from '../errlog.js';
+import { readJson, writeJsonAtomicAsync } from '../jsonfile.js';
 
 const RETENTION_MS = 5 * 60_000;
 const MAX_RECEIPTS = 2048;
@@ -36,19 +37,31 @@ export class OperationReceipts {
     }
   }
 
-  private persist(): void {
-    if (!this.file) return;
-    try {
-      writeJsonAtomic(this.file, { receipts: Object.fromEntries(this.stored) });
-    } catch {
-      // 回执落盘失败不影响本次操作；只是重启后的去重会退化
-    }
+  private writing = Promise.resolve();
+  private queued: Promise<void> | null = null;
+
+  // 同一批更新只写一次。开始动作前等待 started，响应前等待结论，避免旧快照晚到覆盖新回执。
+  private persist(): Promise<void> {
+    const file = this.file;
+    if (!file) return Promise.resolve();
+    if (this.queued) return this.queued;
+    this.queued = this.writing.then(async () => {
+      this.queued = null;
+      try {
+        await writeJsonAtomicAsync(file, { receipts: Object.fromEntries(this.stored) });
+      } catch (err) {
+        // 和原来一样保留进程内去重，重启后的去重会退化。
+        errorLog.report('operation receipts', err);
+      }
+    });
+    this.writing = this.queued;
+    return this.queued;
   }
 
-  private record(key: string, entry: Omit<Stored, 'expiresAt'> | null): void {
+  private record(key: string, entry: Omit<Stored, 'expiresAt'> | null): Promise<void> {
     if (entry) this.stored.set(key, { ...entry, expiresAt: Date.now() + RETENTION_MS });
     else this.stored.delete(key);
-    this.persist();
+    return this.persist();
   }
 
   /**
@@ -84,28 +97,32 @@ export class OperationReceipts {
       }
     }
     this.inFlight.add(lockKey);
-    if (key) this.record(key, { fingerprint, state: 'started' });
+    const started = key ? this.record(key, { fingerprint, state: 'started' }) : Promise.resolve();
     let entry: { fingerprint: string; result: Promise<unknown>; expiresAt: number } | undefined;
-    const result = Promise.resolve().then(action).then(
-      (value) => {
-        if (key) this.record(key, { fingerprint, state: 'ok', value });
+    let releaseReceipt = false;
+    const result = started.then(action).then(
+      async (value) => {
+        if (key) await this.record(key, { fingerprint, state: 'ok', value });
         return value;
       },
-      (err: unknown) => {
+      async (err: unknown) => {
         if (key) {
           // OperationError 有明确结论（含已发生终端输入后的失败与"结果未知"），保留回执；尚未触达终端的错误释放回执以允许同 ID 重试
           if (err instanceof OperationError) {
-            this.record(key, { fingerprint, state: 'error', code: err.code, status: err.status });
+            await this.record(key, { fingerprint, state: 'error', code: err.code, status: err.status });
           } else {
-            this.receipts.delete(key);
-            this.record(key, null);
+            releaseReceipt = true;
+            await this.record(key, null);
           }
         }
         throw err;
       },
     ).finally(() => {
       this.inFlight.delete(lockKey);
-      if (key && entry && this.receipts.get(key) === entry) entry.expiresAt = Date.now() + RETENTION_MS;
+      if (key && entry && this.receipts.get(key) === entry) {
+        if (releaseReceipt) this.receipts.delete(key);
+        else entry.expiresAt = Date.now() + RETENTION_MS;
+      }
     });
     if (key) {
       entry = { fingerprint, result, expiresAt: Infinity };

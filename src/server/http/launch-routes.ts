@@ -11,6 +11,7 @@ import { HerdrError, HerdrUnavailableError } from '../herdr/client.js';
 import { HerdrShapeError } from '../herdr/types.js';
 import { opaqueIdentity, isIdentity } from '../identity.js';
 import { AgentDetector, LAUNCHABLE } from '../launch/agents.js';
+import { mapLimited, READ_CONCURRENCY } from '../bounded-fs.js';
 import { DirError, browseDir, gitRoot, inspectDir, mainDirectory } from '../launch/dirs.js';
 import { LaunchError, type Launcher } from '../launch/launcher.js';
 import type { SessionCatalog, SessionRecord } from '../launch/sessions.js';
@@ -96,18 +97,18 @@ export function launchRoutes(d: ApiDeps & { launch: LaunchDeps }): FastifyPlugin
     app.get('/api/launch/options', async (): Promise<LaunchOptions> => {
       const [kinds, panes, workspaces] = await Promise.all([detector.available(), launcher.panes(), launcher.workspaces()]);
       const recent = await catalog.recentDirs(panes.map((p) => p.cwd));
-      const recentDirs = (await Promise.all(recent.map(async (r) => {
+      const recentDirs = (await mapLimited(recent, READ_CONCURRENCY, async (r) => {
         const info = await tryInspect(r.path);
         return info && { ...info, lastUsedAt: r.lastUsedAt };
-      }))).filter((r): r is DirInfo & { lastUsedAt: number } => r !== null);
+      })).filter((r): r is DirInfo & { lastUsedAt: number } => r !== null);
       return {
         home: await realHome(),
         agents: kinds.map((kind) => ({ kind, label: LAUNCHABLE[kind].label, resumable: LAUNCHABLE[kind].resumeArgs !== null })),
         recentDirs,
-        workspaces: await Promise.all(workspaces.map(async (w) => {
+        workspaces: await mapLimited(workspaces, READ_CONCURRENCY, async (w) => {
           const main = mainDirectory(panes, w.workspace_id);
           return { workspaceId: w.workspace_id, label: w.label, mainDir: main ? (await tryInspect(main))?.path ?? null : null };
-        })),
+        }),
       };
     });
 
@@ -117,7 +118,7 @@ export function launchRoutes(d: ApiDeps & { launch: LaunchDeps }): FastifyPlugin
       const workspaceId = workspaceParam(req.params.workspaceId);
       const ws = await requireWorkspace(workspaceId);
       const panes = (await launcher.panes()).filter((p) => p.workspace_id === workspaceId);
-      const used = (await Promise.all([...new Set(panes.map((p) => p.cwd).filter(Boolean))].map(tryInspect)))
+      const used = (await mapLimited([...new Set(panes.map((p) => p.cwd).filter(Boolean))], READ_CONCURRENCY, tryInspect))
         .filter((x): x is DirInfo => x !== null);
       const usedDirs = [...new Map(used.map((u) => [u.path, u])).values()];
       const main = mainDirectory(panes, workspaceId);
@@ -138,18 +139,28 @@ export function launchRoutes(d: ApiDeps & { launch: LaunchDeps }): FastifyPlugin
         return roots.get(dir)!;
       };
       const wsDirs = [...new Set(panes.filter((p) => p.workspace_id === workspaceId && p.cwd).map((p) => p.cwd))];
-      const wsReal = new Set(await Promise.all(wsDirs.map((p) => realpath(p).catch(() => p))));
-      const wsRoots = new Set((await Promise.all(wsDirs.map(rootOf))).filter((r): r is string => r !== null));
+      const paths = new Map<string, Promise<string>>();
+      const resolvePath = (p: string) => {
+        if (!paths.has(p)) paths.set(p, realpath(p).catch(() => p));
+        return paths.get(p)!;
+      };
+      const wsReal = new Set(await mapLimited(wsDirs, READ_CONCURRENCY, resolvePath));
+      const wsRoots = new Set((await mapLimited(wsDirs, READ_CONCURRENCY, rootOf)).filter((r): r is string => r !== null));
       const needle = q?.trim().toLowerCase();
       const here: SessionItem[] = [];
       const other: SessionItem[] = [];
+      let truncated = catalog.truncated;
       for (const r of all) {
         const cwdName = basename(r.cwd) || r.cwd;
         if (needle && !r.title.toLowerCase().includes(needle) && !cwdName.toLowerCase().includes(needle) &&
             !(r.untitled && UNTITLED_SESSION_EN.toLowerCase().includes(needle))) continue;
-        const group = wsDirs.includes(r.cwd) || wsReal.has(await realpath(r.cwd).catch(() => r.cwd)) ||
+        const group = wsDirs.includes(r.cwd) || wsReal.has(await resolvePath(r.cwd)) ||
           (wsRoots.size > 0 && wsRoots.has((await rootOf(r.cwd)) ?? '')) ? here : other;
-        if (group.length >= SESSIONS_PER_GROUP) continue;
+        if (group.length >= SESSIONS_PER_GROUP) {
+          truncated = true;
+          if (here.length >= SESSIONS_PER_GROUP && other.length >= SESSIONS_PER_GROUP) break;
+          continue;
+        }
         const runningPaneId = live.running.get(r.path) ?? null;
         const maybe = runningPaneId ? undefined : live.unconfirmed.find((u) => u.kind === r.agent && u.cwd === r.cwd);
         group.push({
@@ -157,7 +168,7 @@ export function launchRoutes(d: ApiDeps & { launch: LaunchDeps }): FastifyPlugin
           runningPaneId, maybeRunningPaneId: maybe?.paneId ?? null,
         });
       }
-      return { here, other };
+      return { here, other, ...(truncated ? { truncated: true } : {}) };
     });
 
     app.get<{ Params: { token: string } }>('/api/launch/sessions/:token', async (req) => {

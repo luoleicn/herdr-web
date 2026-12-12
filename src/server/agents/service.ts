@@ -4,9 +4,10 @@ import type { AgentStatus, AgentSummary, AgentsSnapshot, Dialog, WorkspaceGroup 
 import type { Config } from '../config.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
 import { HerdrShapeError, normalizeAgents, type ProcessInfoResult, type RawAgent, type SnapshotResult, type WorkspaceListResult } from '../herdr/types.js';
-import { FORMATS, lastActionLine, lastAssistantLine } from '../transcripts/paging.js';
-import { transcriptState } from '../transcripts/file.js';
-import { readTurn, type TurnState } from '../transcripts/turn.js';
+import { FORMATS } from '../transcripts/records.js';
+import { readPreview } from '../transcripts/preview.js';
+import { openTranscript, type OpenTranscript } from '../transcripts/file.js';
+import { readOpenedTurn, type TurnState } from '../transcripts/turn.js';
 import { codexTitleThreadId, stripCodexThreadId } from '../transcripts/codex.js';
 import { parseDialog } from '../dialog.js';
 import { readVisible } from '../screen.js';
@@ -228,11 +229,21 @@ export class AgentService {
     this.completions.set(a.pane_id, { seq, terminalId: a.terminal_id });
     const seenSeq = this.d.seen.baseline(a.pane_id, seq, a.terminal_id);
     const observedAt = this.observe(a);
-    let lastActivityAt: number | null = observedAt;
-    if (ref.format) {
-      lastActivityAt = (await transcriptState(ref).catch(() => null))?.mtimeMs ?? observedAt;
+    const opened = ref.format ? await openTranscript(ref).catch(() => null) : null;
+    const lastActivityAt = opened?.mtimeMs ?? observedAt;
+    let turn: TurnState | null = null;
+    let preview: string;
+    try {
+      if (a.agent_status === 'working' && ref.format && opened) {
+        const cached = this.turns.get(a.pane_id);
+        turn = await readOpenedTurn(opened, FORMATS[ref.format], cached?.path === ref.path ? cached.state : undefined)
+          .catch(() => null);
+        if (turn) this.turns.set(a.pane_id, { path: ref.path, state: turn });
+      }
+      preview = turn ? turn.action ?? '' : await this.preview(a, ref, opened);
+    } finally {
+      await opened?.file.close();
     }
-    const turn = a.agent_status === 'working' ? await this.turn(a.pane_id, ref) : null;
     // 等你确认时这一轮还没结束：留着读到的位置，回到运行中接着数
     if (!turn && a.agent_status !== 'blocked') this.turns.delete(a.pane_id);
     return {
@@ -244,25 +255,12 @@ export class AgentService {
       cwd: a.cwd,
       cwdName: basename(a.cwd) || a.cwd,
       status: a.agent_status,
-      preview: await this.preview(a, ref),
+      preview,
       lastActivityAt,
       unseen: seq > seenSeq && (a.agent_status === 'done' || a.agent_status === 'idle'),
       chatMode: ref.format ? 'chat' : 'terminal',
       ...(turn ? { turn: { steps: turn.steps, startedAt: turn.startedAt ?? observedAt } } : {}),
     };
-  }
-
-  /** 这一轮的步数和开始时间：接着上次读到的位置往后读。读不了就不显示。 */
-  private async turn(paneId: string, ref: TranscriptRef): Promise<TurnState | null> {
-    if (!ref.format) return null;
-    const cached = this.turns.get(paneId);
-    try {
-      const state = await readTurn(ref, FORMATS[ref.format], cached?.path === ref.path ? cached.state : undefined);
-      this.turns.set(paneId, { path: ref.path, state });
-      return state;
-    } catch {
-      return null;
-    }
   }
 
   private observe(a: RawAgent): number | null {
@@ -295,8 +293,10 @@ export class AgentService {
     return ref;
   }
 
-  private async preview(a: RawAgent, ref: TranscriptRef): Promise<string> {
-    const key = JSON.stringify([a.revision, a.agent_status, ref.format && ref.path]);
+  private async preview(a: RawAgent, ref: TranscriptRef, opened: OpenTranscript | null): Promise<string> {
+    const key = JSON.stringify(opened && a.agent_status !== 'blocked'
+      ? [a.agent_status, opened.transcriptId, opened.size, opened.mtimeMs]
+      : [a.terminal_id, a.revision, a.agent_status, ref.format && ref.path]);
     const cached = this.previews.get(a.pane_id);
     if (cached && cached.key === key) return cached.text;
     let text = '';
@@ -306,9 +306,8 @@ export class AgentService {
         const dialog = this.dialogParser(screen);
         text = dialog ? firstNonEmptyLine(dialog.detail) || clip(dialog.title) : lastNonEmptyLine(screen);
       } else if (ref.format) {
-        // 运行中看它在做什么（最近的工具调用或回复），其他时候看它最后说了什么
-        const line = a.agent_status === 'working' ? lastActionLine : lastAssistantLine;
-        text = (await line(ref, FORMATS[ref.format])) ?? '';
+        if (!opened) return '';
+        text = (await readPreview(opened, FORMATS[ref.format], a.agent_status === 'working')) ?? '';
       } else {
         text = lastNonEmptyLine(await readVisible(this.d.herdr, a.pane_id));
       }

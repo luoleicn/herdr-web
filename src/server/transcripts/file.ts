@@ -39,6 +39,8 @@ export async function openTranscript(source: TranscriptFile) {
   }
 }
 
+export type OpenTranscript = Awaited<ReturnType<typeof openTranscript>>;
+
 export async function transcriptState(source: TranscriptFile) {
   const { file, ...state } = await openTranscript(source);
   await file.close();

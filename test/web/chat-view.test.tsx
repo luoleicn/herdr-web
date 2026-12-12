@@ -5,7 +5,7 @@ import { useState } from 'preact/hooks';
 import { ChatView } from '../../src/web/components/ChatView.js';
 import type { ChatItem } from '../../src/shared/types.js';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const items: ChatItem[] = Array.from({ length: 5 }, (_, i) => ({ kind: 'user', id: `m${i}`, ts: null, text: `合成消息 ${i}` }));
 
@@ -51,7 +51,7 @@ describe('ChatView when the page is shorter than the screen', () => {
 });
 
 describe('ChatView', () => {
-  it('renders formulas in replies and user bubbles while keeping user text literal', () => {
+  it('renders formulas in replies and user bubbles while keeping user text literal', async () => {
     const view = render(<ChatView paneId="fixture" before={null} onLoadOlder={async () => {}} items={[
       { kind: 'user', id: 'prompt', ts: null, text: '**比较** <x>\n$x^2$ 和 `$y$`' },
       { kind: 'assistant', id: 'reply', ts: null, markdown: String.raw`\[\frac{x}{2}\]` },
@@ -59,12 +59,13 @@ describe('ChatView', () => {
     const user = view.container.querySelector('.me')!;
     expect(user.textContent).toContain('**比较** <x>\n');
     expect(user.textContent).toContain(' 和 `$y$`');
-    expect(user.querySelectorAll('math')).toHaveLength(1);
+    await vi.waitFor(() => expect(user.querySelectorAll('math')).toHaveLength(1));
     expect(user.querySelector('msup')).toBeTruthy();
     expect(view.container.querySelector('.ai math[display="block"] mfrac')).toBeTruthy();
   });
 
-  it('shows attachments under a sent message and marks expired attachment images', () => {
+  it('shows attachments under a sent message and marks expired attachment images', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 410 })));
     const sent: ChatItem[] = [{
       kind: 'user', id: 'u1', ts: null, text: '',
       images: [{ id: 'a.img', label: 'shot.jpg', attachment: true }], files: [{ name: 'build.log' }],
@@ -74,7 +75,18 @@ describe('ChatView', () => {
     expect(bubble.querySelector('.me')).toBeNull();
     expect(bubble.querySelector('.attach-file')!.textContent).toContain('build.log');
     fireEvent.error(bubble.querySelector('img')!);
-    expect(view.getByText('附件已过期')).toBeTruthy();
+    expect(await view.findByText('附件已过期')).toBeTruthy();
+    expect(fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ method: 'HEAD' }));
+  });
+
+  it.each([200, 503])('allows opening the original after a failed preview with HEAD %s', async (status) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status })));
+    const view = render(<ChatView paneId="fixture" items={[{ kind: 'user', id: 'u', ts: null, text: '',
+      images: [{ id: 'large', label: 'large.jpg', attachment: true }] }]} before={null} onLoadOlder={async () => {}} />);
+    fireEvent.error(view.getByRole('img'));
+    fireEvent.click(await view.findByText('打开原图'));
+    expect(view.container.querySelector('.image-original')?.getAttribute('src')).toMatch(/images\/large$/);
+    expect(view.queryByText('附件已过期')).toBeNull();
   });
 
   it('reloads the latest page by itself when newer messages arrive at the bottom', () => {

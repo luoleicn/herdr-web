@@ -5,11 +5,39 @@ import { parseRoute, navigate, type Route } from './router';
 import { Login } from './pages/Login';
 import { Enroll } from './pages/Enroll';
 import { AgentList } from './pages/AgentList';
-import { AgentDetail } from './pages/AgentDetail';
+import { loadDetail } from './lazy-modules';
+import type { AgentContext } from './use-agent-chat';
 import { ensureLive, liveState, snapshot, stopLive } from './state';
 import { NewAgent } from './pages/NewAgent';
 import { NewWorkspace } from './pages/NewWorkspace';
 import { clearAllDrafts } from './drafts';
+
+// 失败只属于本次打开。重试或重新进入时重新请求分包，避免 lazy 缓存错误页面。
+function DetailRoute(props: AgentContext) {
+  const [loaded, setLoaded] = useState<Awaited<ReturnType<typeof loadDetail>> | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    loadDetail().then((m) => { if (active) setLoaded(m); }, () => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [attempt]);
+
+  function retry() {
+    setFailed(false);
+    setAttempt((n) => n + 1);
+  }
+
+  if (loaded) return <loaded.AgentDetail {...props} />;
+  if (!failed) return <div class="center-note">{t('loading')}</div>;
+  return (
+    <div class="center-note">
+      <button class="btn pri" onClick={retry}>{t('loadRetry')}</button>
+      {attempt > 0 && <button class="btn sec" onClick={() => location.reload()}>{t('reloadPage')}</button>}
+      <button class="btn sec" onClick={() => navigate('#/')}>{t('back')}</button>
+    </div>
+  );
+}
 
 type MeState = { status: 'loading' } | { status: 'offline' } | { status: 'ready'; me: Me };
 const LOGOUT_PENDING = 'herdr-web:logout-pending';
@@ -61,8 +89,17 @@ export function App() {
 
   useEffect(() => {
     if (logoutState || me.status !== 'offline') return;
-    const retry = setTimeout(() => void refreshMe(), 30_000);
-    return () => clearTimeout(retry);
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      clearTimeout(retry);
+      if (document.visibilityState !== 'hidden') retry = setTimeout(() => void refreshMe(), 30_000);
+    };
+    schedule();
+    document.addEventListener('visibilitychange', schedule);
+    return () => {
+      clearTimeout(retry);
+      document.removeEventListener('visibilitychange', schedule);
+    };
   }, [me, logoutState]);
 
   const authed = !logoutState && me.status === 'ready' && me.me.authenticated;
@@ -132,7 +169,7 @@ export function App() {
   const live = ensureLive();
   if (route.name === 'agent') {
     const agent = snapshot.value?.groups.flatMap((g) => g.agents).find((a) => a.paneId === route.paneId) ?? null;
-    return <AgentDetail key={route.paneId} paneId={route.paneId} agent={agent} live={live} />;
+    return <DetailRoute key={route.paneId} paneId={route.paneId} agent={agent} live={live} />;
   }
   if (route.name === 'new-workspace') return <NewWorkspace />;
   if (route.name === 'new-agent') {

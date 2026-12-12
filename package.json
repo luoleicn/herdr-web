@@ -17,7 +17,7 @@
     "build:server": "tsc -p tsconfig.server.json && chmod +x dist/server/cli.js",
     "build": "npm run build:web && npm run build:server",
     "check:leaks": "bash scripts/check-leaks.sh",
-    "build:web": "vite build --logLevel warn"
+    "build:web": "vite build --logLevel warn && node scripts/precompress.mjs"
   },
   "repository": {
     "type": "git",

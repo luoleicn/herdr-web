@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { appendFileSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { FORMATS } from '../../src/server/transcripts/paging.js';
+import { FORMATS, lastActionLine } from '../../src/server/transcripts/paging.js';
 import { readTurn } from '../../src/server/transcripts/turn.js';
 import { prompt, reply, toolResult, toolUse } from '../helpers/claudeGen.js';
 
@@ -117,6 +117,46 @@ describe('turn tracker', () => {
     });
     const f = file(message(1, '整理文档'), call(2, 'c1'), message(3, '# AGENTS.md instructions\n\n<INSTRUCTIONS>…</INSTRUCTIONS>'), call(4, 'c2'));
     expect(await readTurn(f, FORMATS.codex)).toMatchObject({ steps: 2, startedAt: Date.parse(at(1)) });
+  });
+
+  it('keeps the original start time and latest action across a reply to a Codex question', async () => {
+    const record = (time: number, payload: object) => JSON.stringify({
+      timestamp: new Date(time).toISOString(), type: 'response_item', payload,
+    });
+    const user = (text: string) => ({ type: 'message', role: 'user', content: [{ type: 'input_text', text }] });
+    const call = (id: string) => ({ type: 'function_call', name: 'exec_command', call_id: id, arguments: '{"cmd":"ls"}' });
+    const f = file(record(1000, user('整理文件')), record(2000, call('one')));
+    const first = await readTurn(f, FORMATS.codex);
+    appendFileSync(f, record(3000, user('<send_user_message_question_reply>示例')) + '\n');
+    const next = await readTurn(f, FORMATS.codex, first);
+    expect(next).toMatchObject({ steps: 1, startedAt: 1000, action: first.action });
+    appendFileSync(f, record(4000, call('two')) + '\n');
+    for (const prev of [undefined, next]) {
+      expect(await readTurn(f, FORMATS.codex, prev)).toMatchObject({ steps: 2, startedAt: 1000 });
+    }
+  });
+
+  it('keeps the newest action across large calls and results, including cold start', async () => {
+    const f = file(prompt('合成任务'), toolUse('one', 'first'));
+    const first = await readTurn(f, fmt);
+    const big = 'x'.repeat(90 * 1024);
+    appendFileSync(f, [toolUse('two', 'second'), toolResult('two', big)].join('\n') + '\n');
+    for (const prev of [first, undefined]) {
+      expect(await readTurn(f, fmt, prev)).toMatchObject({ steps: 2, action: 'Bash · second' });
+    }
+    appendFileSync(f, toolUse('three', 'third\n' + big) + '\n');
+    expect((await readTurn(f, fmt)).action).toBe('Bash · third');
+    expect(await lastActionLine(f, fmt)).toBe('Bash · third');
+    appendFileSync(f, reply('完成\n' + big) + '\n');
+    expect((await readTurn(f, fmt)).action).toBe('完成');
+  });
+
+  it('summarizes a large Codex patch even when followed by a large result', async () => {
+    const record = (payload: object) => JSON.stringify({ type: 'response_item', payload });
+    const f = file(record({ type: 'message', role: 'user', content: '示例' }),
+      record({ type: 'custom_tool_call', call_id: 'mock', name: 'apply_patch', input: '*** Begin Patch\n*** Add File: sample.txt\n+' + 'x'.repeat(80000) + '\n*** End Patch' }),
+      record({ type: 'custom_tool_call_output', call_id: 'mock', output: 'x'.repeat(90000) }));
+    expect(await readTurn(f, FORMATS.codex)).toMatchObject({ steps: 1, action: 'apply_patch' });
   });
 
   it('counts Codex calls', async () => {

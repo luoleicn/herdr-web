@@ -1,4 +1,5 @@
 // 从终端画面文字里识别 agent 的确认/提问对话框。
+import { opaqueIdentity } from './identity.js';
 import { DEFAULT_DIALOG_TITLE } from '../shared/generated-copy.js';
 import type { Dialog, DialogOption } from '../shared/types.js';
 
@@ -6,6 +7,7 @@ const OPTION_RE = /^([❯›>]\s*)?(\d)\.\s+(.+?)\s*$/;
 const BOX_EDGES = /^[\s│┃|╭╮╰╯─━]+|[\s│┃|╭╮╰╯─━]+$/g;
 const KEY_HINT = /\s*\((?:esc|enter|tab|shift\+tab|ctrl\+\w+|[a-z])\)$/i;
 const MAX_GAP = 6;
+const MAX_FORM_ROWS = 128;
 const MAX_DETAIL_LINES = 6;
 // Claude 带预览的单选题（Claude Code 2.1）：选项在左、预览框在右，数字键只移动光标，回车才选中。
 // 按键提示在画面最底部；只看最后几行，对话里提到同样的文字不算。
@@ -52,17 +54,80 @@ export interface ScreenDialog {
   digitOnlyFocuses: boolean;
   /** 多选题的光标停在 Submit 行上。 */
   submitFocused: boolean;
+  /** 仅供网关核对输入和复核页，不进入手机卡片。 */
+  inputRows?: string[];
+  reviewQuestions?: string[];
+  reviewId?: string;
+}
+
+// 忽略光标和终端重绘版本。勾选状态会改变提交内容，也必须和手机看到的一致。
+export function dialogId({ dialog, digitOnlyFocuses, reviewId }: ScreenDialog): string {
+  return opaqueIdentity('dialog', [
+    dialog.title, dialog.detail, !!dialog.multiSelect, digitOnlyFocuses,
+    dialog.options.map((o) => [o.key, o.label, o.role, o.checked]),
+    ...(reviewId ? [reviewId] : []),
+  ]);
 }
 
 export function parseDialog(screen: string): Dialog | null {
   return readDialog(screen)?.dialog ?? null;
 }
 
-export function readDialog(screen: string): ScreenDialog | null {
+// 对输入行保留用户写的快捷键样式后缀和标点。只去掉确定属于框架的部分。
+function answerRows(rows: string[], start: number, end: number, multi: boolean): string[] {
+  if (end - start > MAX_FORM_ROWS) return [];
+  const result: string[] = [];
+  for (let i = start; i < end; i++) {
+    let part = rows[i]!.trim();
+    if (i > start && /^Enter to select\s+·.*Esc to cancel$/i.test(part)) break;
+    if (i > start && (!part || /^[╭╮╰╯─━]+$/.test(part) || (multi && SUBMIT_ROW.test(part)))) continue;
+    const border = /^([│┃|])\s*(.*?)\s*\1$/u.exec(part);
+    if (border) part = border[2]!;
+    if (i === start) {
+      const first = matchOption(part);
+      if (!first) return [];
+      part = multi ? first.text.replace(CHECKBOX, '') : first.text;
+    }
+    if (part) result.push(part);
+  }
+  return result;
+}
+
+/** 只容许在终端行边界插入或省略空白，不接受仅前缀相同的输入。 */
+export function matchesAnswer(screen: ScreenDialog, text: string): boolean {
+  const parts = screen.inputRows;
+  let rest = text.trim();
+  if (!parts?.length || !rest) return false;
+  for (const part of parts) {
+    if (!rest.startsWith(part)) return false;
+    rest = rest.slice(part.length).trimStart();
+  }
+  return !rest;
+}
+
+// 复核页单独识别标题、问题和答案分隔符。普通确认框仍只向上看 8 行。
+function reviewContext(lines: string[], end: number) {
+  const review = lines.slice(Math.max(0, end - MAX_FORM_ROWS), end);
+  const heading = review.findLastIndex((line) => /^Review your answers$/i.test(line));
+  if (heading < 0) return undefined;
+  const questions: string[] = [];
+  let question: string[] | null = null;
+  for (const line of review.slice(heading + 1)) {
+    if (/^[●•]\s+/.test(line)) question = [line.slice(1).trim()];
+    else if (question && /^→/.test(line)) {
+      questions.push(question.join(' '));
+      question = null;
+    } else if (question && line) question.push(line);
+  }
+  return { reviewQuestions: questions, reviewId: opaqueIdentity('review', review.slice(heading)) };
+}
+
+export function readDialog(screen: string, inputKey?: string): ScreenDialog | null {
   const rows = screen.split('\n');
   const digitOnlyFocuses = rows.filter((l) => l.trim()).slice(-HINT_LINES).some((l) => PREVIEW_HINT.test(l));
   // 去掉右侧的预览框：框里的编号列表不是选项，也不能拼进选项文字
-  const lines = (digitOnlyFocuses ? rows.map((l) => l.replace(PREVIEW_COLUMN, '')) : rows).map(normalize);
+  const visible = digitOnlyFocuses ? rows.map((l) => l.replace(PREVIEW_COLUMN, '')) : rows;
+  const lines = visible.map(normalize);
 
   let last = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -81,7 +146,8 @@ export function readDialog(screen: string): ScreenDialog | null {
   let submitFocused = false;
   for (let k = first.num - 1; k >= 1; k--) {
     let hit = -1;
-    for (let j = cursor - 1; j >= Math.max(0, cursor - MAX_GAP); j--) {
+    const gap = String(k) === inputKey ? MAX_FORM_ROWS : MAX_GAP;
+    for (let j = cursor - 1; j >= Math.max(0, cursor - gap); j--) {
       const m = matchOption(lines[j]!);
       if (m && m.num === k) {
         hit = j;
@@ -109,13 +175,18 @@ export function readDialog(screen: string): ScreenDialog | null {
   });
   const multiSelect = options.filter((o) => o.checked !== undefined).length >= 2;
 
+  const optStart = found[0]!.index;
+  const inputAt = inputKey ? found.findIndex((o) => String(o.num) === inputKey) : -1;
+  const inputRows = inputAt < 0 ? undefined : answerRows(visible, found[inputAt]!.index, found[inputAt + 1]?.index ?? visible.length, multiSelect);
+  const review = options.some((o) => /^Submit answers$/i.test(o.label)) ? reviewContext(lines, optStart) : undefined;
   const result = (dialog: Dialog): ScreenDialog => ({
     dialog: multiSelect ? { ...dialog, multiSelect: true } : dialog,
     focused: found.find((f) => f.focused)?.num.toString() ?? null,
     digitOnlyFocuses,
     submitFocused: multiSelect && submitFocused,
+    ...(inputRows ? { inputRows } : {}),
+    ...review,
   });
-  const optStart = found[0]!.index;
   let titleIndex = -1;
   for (let j = optStart - 1; j >= Math.max(0, optStart - 8); j--) {
     const t = lines[j]!.trim();

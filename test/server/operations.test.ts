@@ -17,6 +17,17 @@ describe('operation receipts', () => {
     expect(runs).toBe(0);
   });
 
+  it('persists concurrent panes without replacing a newer result with an older snapshot', async () => {
+    const path = file();
+    const ops = new OperationReceipts({ file: path });
+    const panes = Array.from({ length: 16 }, (_, i) => 'pane' + i);
+    await Promise.all(panes.map((p) => ops.run(p, 'dev:' + p, 'fp', async () => ({ pane: p }))));
+    const restored = new OperationReceipts({ file: path });
+    for (const p of panes) {
+      await expect(restored.run(p, 'dev:' + p, 'fp', async () => { throw new Error('duplicate'); })).resolves.toEqual({ pane: p });
+    }
+  });
+
   it('replays a recorded refusal after a restart', async () => {
     const path = file();
     await expect(new OperationReceipts({ file: path }).run('w1:p1', 'dev:op-2', 'fp', async () => {
@@ -27,7 +38,13 @@ describe('operation receipts', () => {
 
   it('reports an operation interrupted by a restart as unknown instead of sending it again', async () => {
     const path = file();
-    void new OperationReceipts({ file: path }).run('w1:p1', 'dev:op-3', 'fp', () => new Promise(() => {}));
+    // 真正开始操作后模拟进程退出。此时开始回执必须已持久化。
+    await new Promise<void>((started) => {
+      void new OperationReceipts({ file: path }).run('w1:p1', 'dev:op-3', 'fp', () => {
+        started();
+        return new Promise<never>(() => {});
+      });
+    });
     let runs = 0;
     await expect(new OperationReceipts({ file: path }).run('w1:p1', 'dev:op-3', 'fp', async () => { runs++; return { ok: true }; }))
       .rejects.toMatchObject({ code: 'agent_outcome_unknown', status: 504 });
@@ -62,6 +79,21 @@ describe('operation receipts', () => {
     });
     expect(retry).toEqual({ ok: true });
     expect(attempts).toBe(2);
+  });
+
+  it('shares the pre-input failure until the durable receipt and lock are released together', async () => {
+    const ops = new OperationReceipts({ file: file() });
+    let during!: Promise<unknown>;
+    const original = ops.run('p', 'dev:id', 'fp', async () => {
+      during = new Promise((resolve) => setImmediate(() => {
+        try { resolve(ops.run('p', 'dev:id', 'fp', ok).catch((err) => err)); }
+        catch (err) { resolve(err); }
+      }));
+      throw new Error('precheck');
+    });
+    await expect(original).rejects.toThrow('precheck');
+    expect(await during).toMatchObject({ message: 'precheck' });
+    await expect(ops.run('p', 'dev:id', 'fp', ok)).resolves.toEqual({ ok: true });
   });
 
   it('counts persisted receipts toward per-device capacity after a restart', async () => {

@@ -1,5 +1,5 @@
 import { t } from '../locale';
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ChatImage } from '../../shared/types';
 
 function ImagePreview({ image, paneId }: { image: ChatImage; paneId: string }) {
@@ -17,8 +17,19 @@ function ImagePreview({ image, paneId }: { image: ChatImage; paneId: string }) {
     else element.setAttribute('open', '');
   }, [open]);
 
-  // 发出去的附件被清理后不再有原图可看
-  if (image.attachment && previewFailed) {
+  // img 的 error 事件没有 HTTP 状态。仅在附件预览失败时探测一次，不重复下载原图。
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    if (!image.attachment || !previewFailed) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    void fetch(url, { method: 'HEAD', signal: controller.signal })
+      .then((r) => { if (r.status === 410 && !controller.signal.aborted) setExpired(true); })
+      .catch(() => {}).finally(() => clearTimeout(timer));
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [image.attachment, previewFailed, url]);
+
+  if (expired) {
     return (
       <figure class="chat-image">
         <span class="image-unavailable">{t('attachmentExpired')}</span>

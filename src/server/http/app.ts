@@ -42,6 +42,15 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
     await app.register(plugin, { prefix: base });
   }
 
-  await app.register(fastifyStatic, { root: opts.staticDir, prefix: `${base}/`, index: ['index.html'] });
+  await app.register(fastifyStatic, {
+    root: opts.staticDir, prefix: base + '/', index: ['index.html'], preCompressed: true,
+    setHeaders(reply, path) {
+      if (/\/assets\/[^/]+-[\w-]{8,}\.(?:js|css|svg|png)(?:\.gz)?$/.test(path)) {
+        reply.header('cache-control', 'public, max-age=31536000, immutable');
+      } else {
+        reply.header('cache-control', 'no-cache');
+      }
+    },
+  });
   return app;
 }

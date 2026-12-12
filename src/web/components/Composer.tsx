@@ -1,5 +1,5 @@
 import { t } from '../locale';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { agentTargetError, ApiError, AuthError, isStaleAgentError, type UploadOptions, type Uploaded } from '../api';
 import { slashCommand } from '../../shared/slash-command';
 import { AttachmentTooLarge, MAX_ATTACHMENTS, prepareAttachment, type PreparedAttachment } from '../attachments';
@@ -66,7 +66,9 @@ export function Composer(props: {
   useEffect(() => {
     if (props.initialText) props.onInitialTextUsed?.();
   }, []);
-  useEffect(() => {
+  const revision = useRef(0);
+  useLayoutEffect(() => {
+    revision.current++;
     if (props.draftKey) saveDraft(props.draftKey, text);
   }, [text]);
   useEffect(() => {
@@ -88,10 +90,14 @@ export function Composer(props: {
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const slash = text.trimStart().startsWith('/');
-  const uploading = items.some((item) => item.status !== 'done');
+  const [preparing, setPreparing] = useState(false);
+  const mounted = useRef(true);
+  const uploading = preparing || items.some((item) => item.status !== 'done');
 
-  useEffect(() => () => {
+  useLayoutEffect(() => () => {
+    mounted.current = false;
     for (const item of itemsRef.current) release(item);
+    itemsRef.current = [];
   }, []);
 
   function release(item: Pending) {
@@ -136,7 +142,16 @@ export function Composer(props: {
   }
 
   async function addFiles(files: File[]) {
-    if (!props.onUpload || !files.length) return;
+    if (!props.onUpload || !files.length || preparing || busy) return;
+    setPreparing(true);
+    try {
+      await prepareFiles(files);
+    } finally {
+      if (mounted.current) setPreparing(false);
+    }
+  }
+
+  async function prepareFiles(files: File[]) {
     setError('');
     for (const file of files) {
       if (itemsRef.current.length >= MAX_ATTACHMENTS) {
@@ -147,10 +162,11 @@ export function Composer(props: {
       try {
         prepared = await (props.prepareFile ?? prepareAttachment)(file);
       } catch (err) {
+        if (!mounted.current) return;
         setError(err instanceof AttachmentTooLarge ? t('attachmentTooLarge', { name: err.fileName }) : t('uploadFailed', { name: file.name }));
         continue;
       }
-      // 处理图片要花时间，期间可能又加了别的附件
+      if (!mounted.current) return;
       if (itemsRef.current.length >= MAX_ATTACHMENTS) {
         setError(t('tooManyAttachments', { max: MAX_ATTACHMENTS }));
         break;
@@ -183,6 +199,7 @@ export function Composer(props: {
   }
 
   async function send() {
+    const sentRevision = revision.current;
     const typed = text.trim();
     const attached = itemsRef.current;
     if ((!typed && !attached.length) || busy || props.disabled || uploading) return;
@@ -196,12 +213,16 @@ export function Composer(props: {
     try {
       if (attached.length) await props.onSend(typed, attached.map((item) => item.id!));
       else await props.onSend(typed);
-      // 发送期间输入框可能已经关掉（换页、弹出确认卡片），直接删，不等下面的 setText
-      if (props.draftKey) saveDraft(props.draftKey, '');
-      setText('');
-      for (const item of attached) release(item);
-      update([]);
-      if (ref.current) ref.current.style.height = 'auto';
+      // 弱网回执可能晚于下一次编辑，甚至晚于另一个输入框的挂载。
+      if (revision.current === sentRevision) {
+        if (props.draftKey && loadDraft(props.draftKey) === text) saveDraft(props.draftKey, '');
+        if (mounted.current) setText('');
+        if (ref.current) ref.current.style.height = 'auto';
+      }
+      if (mounted.current) {
+        for (const item of attached) release(item);
+        update(itemsRef.current.filter((item) => !attached.includes(item)));
+      }
     } catch (e) {
       setError(errorText(e));
       setStale(isStaleAgentError(e));
@@ -249,7 +270,7 @@ export function Composer(props: {
                   {t('retryShort')}
                 </button>
               )}
-              <button type="button" class="attach-remove" aria-label={t('removeAttachment', { name: item.name })} onClick={() => remove(item.key)}>×</button>
+              <button type="button" class="attach-remove" disabled={busy} aria-label={t('removeAttachment', { name: item.name })} onClick={() => remove(item.key)}>×</button>
             </div>
           ))}
         </div>
@@ -263,7 +284,7 @@ export function Composer(props: {
                 type="button"
                 class="attach-btn"
                 aria-label={t('addAttachment')}
-                disabled={props.disabled || items.length >= MAX_ATTACHMENTS}
+                disabled={busy || preparing || props.disabled || items.length >= MAX_ATTACHMENTS}
                 onClick={() => fileInput.current?.click()}
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">

@@ -1,11 +1,12 @@
 import { UNTITLED_SESSION } from '../../shared/generated-copy.js';
-import { lstat, open, readdir, realpath, stat } from 'node:fs/promises';
+import { lstat, realpath, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { Config } from '../config.js';
 import { isIdentity, opaqueIdentity } from '../identity.js';
 import { parseClaudeRecords } from '../transcripts/claude.js';
 import { codexStateDb } from '../transcripts/codex.js';
-import { resolveTranscriptFile } from '../transcripts/file.js';
+import { directoryEntries, mapLimited, PROJECT_ENTRIES, READ_CONCURRENCY } from '../bounded-fs.js';
+import { openTranscript, resolveTranscriptFile } from '../transcripts/file.js';
 import { FORMATS, lastAssistantLine } from '../transcripts/paging.js';
 
 const SESSION_WINDOW_DAYS = 30;
@@ -16,7 +17,8 @@ const CATALOG_TTL_MS = 30_000;
 const RECENT_DIRS_MAX = 30;
 const TITLE_MAX = 120;
 const LAST_MESSAGE_MAX = 200;
-const READ_CONCURRENCY = 8;
+const SESSION_ENTRIES = 8192;
+const PER_PROJECT_ENTRIES = 2048;
 const DAY_MS = 86_400_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -49,10 +51,9 @@ function parseLines(text: string): unknown[] {
 }
 
 /** 只读文件开头和结尾各 HEAD_TAIL_BYTES；截断处不完整的那一行丢掉。 */
-async function headAndTail(path: string): Promise<{ head: unknown[]; tail: unknown[] }> {
-  const file = await open(path, 'r');
+async function headAndTail(path: string, root: string): Promise<{ head: unknown[]; tail: unknown[] }> {
+  const { file, size } = await openTranscript({ path, root });
   try {
-    const { size } = await file.stat();
     const read = async (start: number, length: number) => {
       const buf = Buffer.alloc(length);
       const { bytesRead } = await file.read(buf, 0, length, start);
@@ -71,21 +72,9 @@ async function headAndTail(path: string): Promise<{ head: unknown[]; tail: unkno
   }
 }
 
-async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i]!);
-    }
-  }));
-  return out;
-}
-
-async function claudeRecord(file: { path: string; id: string; mtimeMs: number }): Promise<SessionRecord | null> {
+async function claudeRecord(root: string, file: { path: string; id: string; mtimeMs: number }): Promise<SessionRecord | null> {
   try {
-    const { head, tail } = await headAndTail(file.path);
+    const { head, tail } = await headAndTail(file.path, root);
     const cwd = head.map((r) => (r as { cwd?: unknown } | null)?.cwd).find((c): c is string => typeof c === 'string' && c.length > 0);
     if (!cwd) return null;
     let custom = '';
@@ -102,32 +91,43 @@ async function claudeRecord(file: { path: string; id: string; mtimeMs: number })
   }
 }
 
-/** 最近 30 天的 Claude 会话：只看 `<projects>/<目录>/<UUID>.jsonl`，最多读最新的 CLAUDE_MAX_FILES 个。 */
-export async function listClaudeSessions(projectsDir: string, now: number): Promise<SessionRecord[]> {
+interface CatalogScan { truncated: boolean }
+
+/** 最近 30 天的 Claude 会话。先限制目录枚举和 stat，再读取候选中最新的 500 份。 */
+export async function listClaudeSessions(projectsDir: string, now: number, scan: CatalogScan = { truncated: false }): Promise<SessionRecord[]> {
   const root = await realpath(projectsDir).catch(() => null);
   if (!root) return [];
   const since = now - SESSION_WINDOW_DAYS * DAY_MS;
   const files: Array<{ path: string; id: string; mtimeMs: number }> = [];
-  const dirs = await readdir(root, { withFileTypes: true }).catch(() => []);
-  for (const dir of dirs) {
+  const dirs = await directoryEntries(root, PROJECT_ENTRIES).catch(() => null);
+  if (!dirs) return [];
+  scan.truncated ||= dirs.truncated;
+  let left = SESSION_ENTRIES;
+  for (const dir of dirs.entries) {
     if (!dir.isDirectory()) continue;
-    const entries = await readdir(join(root, dir.name), { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
+    if (left <= 0) { scan.truncated = true; break; }
+    const path = join(root, dir.name);
+    const batch = await directoryEntries(path, Math.min(left, PER_PROJECT_ENTRIES)).catch(() => null);
+    if (!batch) continue;
+    left -= batch.entries.length;
+    scan.truncated ||= batch.truncated;
+    await mapLimited(batch.entries, READ_CONCURRENCY, async (entry) => {
+      if (!entry.isFile() || !entry.name.endsWith('.jsonl')) return;
       const id = entry.name.slice(0, -'.jsonl'.length);
-      if (!UUID.test(id)) continue;
-      const path = join(root, dir.name, entry.name);
-      const info = await lstat(path).catch(() => null);
-      if (info?.isFile() && info.mtimeMs >= since) files.push({ path, id, mtimeMs: info.mtimeMs });
-    }
+      if (!UUID.test(id)) return;
+      const candidate = join(path, entry.name);
+      const info = await lstat(candidate).catch(() => null);
+      if (info?.isFile() && info.mtimeMs >= since) files.push({ path: candidate, id, mtimeMs: info.mtimeMs });
+    });
   }
-  files.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const records = await mapLimited(files.slice(0, CLAUDE_MAX_FILES), READ_CONCURRENCY, claudeRecord);
+  files.sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path));
+  scan.truncated ||= files.length > CLAUDE_MAX_FILES;
+  const records = await mapLimited(files.slice(0, CLAUDE_MAX_FILES), READ_CONCURRENCY, (file) => claudeRecord(root, file));
   return records.filter((r): r is SessionRecord => r !== null);
 }
 
 /** 最近 30 天的 Codex 用户线程：读版本号最大的状态库；读不了就当没有。 */
-export async function listCodexSessions(sessionsDir: string, now: number): Promise<SessionRecord[]> {
+export async function listCodexSessions(sessionsDir: string, now: number, scan: CatalogScan = { truncated: false }): Promise<SessionRecord[]> {
   const root = await realpath(sessionsDir).catch(() => null);
   const dbFile = root && await codexStateDb(root);
   if (!root || !dbFile) return [];
@@ -136,8 +136,9 @@ export async function listCodexSessions(sessionsDir: string, now: number): Promi
     const { DatabaseSync } = await import('node:sqlite');
     const db = new DatabaseSync(dbFile, { readOnly: true });
     try {
-      rows = db.prepare(`SELECT id, rollout_path, cwd, name, title, first_user_message, recency_at_ms FROM threads
-        WHERE archived = 0 AND thread_source = 'user' AND recency_at_ms >= ? ORDER BY recency_at_ms DESC LIMIT ${CODEX_MAX_ROWS}`)
+      rows = db.prepare(`SELECT id, rollout_path, cwd, substr(name, 1, 4096) AS name, substr(title, 1, 4096) AS title,
+        substr(first_user_message, 1, 4096) AS first_user_message, recency_at_ms FROM threads
+        WHERE archived = 0 AND thread_source = 'user' AND recency_at_ms >= ? ORDER BY recency_at_ms DESC LIMIT ${CODEX_MAX_ROWS + 1}`)
         .all(now - SESSION_WINDOW_DAYS * DAY_MS);
     } finally {
       db.close();
@@ -145,7 +146,8 @@ export async function listCodexSessions(sessionsDir: string, now: number): Promi
   } catch {
     return [];
   }
-  const records = await mapLimited(rows, READ_CONCURRENCY, async (row): Promise<SessionRecord | null> => {
+  scan.truncated ||= rows.length > CODEX_MAX_ROWS;
+  const records = await mapLimited(rows.slice(0, CODEX_MAX_ROWS), READ_CONCURRENCY, async (row): Promise<SessionRecord | null> => {
     if (typeof row.id !== 'string' || typeof row.rollout_path !== 'string' || typeof row.cwd !== 'string' || !row.cwd) return null;
     const path = await resolveTranscriptFile(row.rollout_path, root);
     if (!path) return null;
@@ -156,7 +158,8 @@ export async function listCodexSessions(sessionsDir: string, now: number): Promi
 }
 
 export class SessionCatalog {
-  private cached: { at: number; list: SessionRecord[] } | null = null;
+  get truncated() { return this.cached?.truncated ?? false; }
+  private cached: { at: number; list: SessionRecord[]; truncated: boolean } | null = null;
   private loading: Promise<SessionRecord[]> | null = null;
   private readonly now: () => number;
 
@@ -167,12 +170,13 @@ export class SessionCatalog {
   /** Claude 和 Codex 的会话合在一起，按最后活动时间倒序；缓存 CATALOG_TTL_MS。 */
   all(force = false): Promise<SessionRecord[]> {
     if (!force && this.cached && this.now() - this.cached.at < CATALOG_TTL_MS) return Promise.resolve(this.cached.list);
+    const scan = { truncated: false };
     this.loading ??= Promise.all([
-      listClaudeSessions(this.opts.config.paths.claudeProjects, this.now()),
-      listCodexSessions(this.opts.config.paths.codexSessions, this.now()),
+      listClaudeSessions(this.opts.config.paths.claudeProjects, this.now(), scan),
+      listCodexSessions(this.opts.config.paths.codexSessions, this.now(), scan),
     ]).then(([claude, codex]) => {
       const list = [...claude, ...codex].sort((a, b) => b.lastActiveAt - a.lastActiveAt);
-      this.cached = { at: this.now(), list };
+      this.cached = { at: this.now(), list, truncated: scan.truncated };
       return list;
     }).finally(() => { this.loading = null; });
     return this.loading;
@@ -187,6 +191,8 @@ export class SessionCatalog {
     if (!isIdentity(token)) return null;
     const hit = (await this.all()).find((r) => this.token(r) === token);
     if (hit) return hit;
+    // 请求携带无效或过期标识时，短时间内不反复触发全量目录扫描。
+    if (this.cached && this.now() - this.cached.at < 5000) return null;
     return (await this.all(true)).find((r) => this.token(r) === token) ?? null;
   }
 
@@ -208,7 +214,9 @@ export class SessionCatalog {
     for (const cwd of paneCwds) if (cwd) add(cwd, this.now());
     for (const r of await this.all()) add(r.cwd, r.lastActiveAt);
     const resolved = new Map<string, number>();
-    await mapLimited([...used], READ_CONCURRENCY, async ([path, at]) => {
+    const ordered = [...used].sort((a, b) => b[1] - a[1]);
+    await mapLimited(ordered, READ_CONCURRENCY, async ([path, at]) => {
+      if (resolved.size >= RECENT_DIRS_MAX) return;
       const real = await realpath(path).catch(() => null);
       if (!real || !(await stat(real).then((s) => s.isDirectory(), () => false))) return;
       resolved.set(real, Math.max(resolved.get(real) ?? 0, at));
