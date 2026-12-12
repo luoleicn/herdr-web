@@ -29,6 +29,8 @@ export const WS_PATHS = ['/herdr/api/live'];
 function wsLocation(path: string, remotePort: number, origin: string): string {
   return [
     `location = ${path} {`,
+    '    access_log off;',
+    '    error_log /dev/null crit;',
     `    if ($scheme = http) { return 301 ${origin}$request_uri; }`,
     `    proxy_pass http://127.0.0.1:${remotePort};`,
     '    proxy_http_version 1.1;',
@@ -40,6 +42,7 @@ function wsLocation(path: string, remotePort: number, origin: string): string {
     '    proxy_send_timeout 3600s;',
     '    proxy_buffering off;',
     '    proxy_intercept_errors off;',
+    '    error_page 413 =413 @herdr_too_large;',
     '    error_page 502 504 =503 @herdr_offline;',
     '}',
   ].join('\n');

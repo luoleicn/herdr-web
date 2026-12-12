@@ -1,4 +1,5 @@
-import { opendir, realpath, stat } from 'node:fs/promises';
+import { directoryEntries, mapLimited, READ_CONCURRENCY } from '../bounded-fs.js';
+import { realpath, stat } from 'node:fs/promises';
 import { paneOrdinal } from '../herdr/pane-order.js';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import type { DirInfo, DirListing, DirWarning } from '../../shared/types.js';
@@ -66,8 +67,8 @@ export async function browseDir(input: string, home: string): Promise<DirListing
   const realHome = await realpath(home).catch(() => home);
   const path = await resolveDir(input, home);
   const names: string[] = [];
-  const dir = await opendir(path);
-  for await (const entry of dir) {
+  const dir = await directoryEntries(path, 4096);
+  for (const entry of dir.entries) {
     if (entry.name.startsWith('.')) continue;
     if (entry.isDirectory() || (entry.isSymbolicLink() && (await stat(join(path, entry.name)).then((s) => s.isDirectory(), () => false)))) {
       names.push(entry.name);
@@ -75,9 +76,11 @@ export async function browseDir(input: string, home: string): Promise<DirListing
   }
   names.sort((a, b) => a.localeCompare(b));
   const shown = names.slice(0, BROWSE_MAX);
-  const entries = await Promise.all(shown.map(async (name) => ({ name, path: join(path, name), isGitRepo: await exists(join(path, name, '.git')) })));
+  const entries = await mapLimited(shown, READ_CONCURRENCY, async (name) => ({
+    name, path: join(path, name), isGitRepo: await exists(join(path, name, '.git')),
+  }));
   const parent = path === '/' ? null : dirname(path);
-  return { ...(await describe(path, realHome)), parent, entries, truncated: names.length > BROWSE_MAX };
+  return { ...(await describe(path, realHome)), parent, entries, truncated: dir.truncated || names.length > BROWSE_MAX };
 }
 
 /** 工作区最常用的目录：窗格 cwd 出现最多的；并列时取焦点窗格的，再并列取窗格号最小的。 */

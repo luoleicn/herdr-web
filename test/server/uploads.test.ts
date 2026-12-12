@@ -1,9 +1,12 @@
-import { describe, it, expect } from 'vitest';
+import * as fs from 'node:fs/promises';
+import { describe, it, expect, vi } from 'vitest';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { attachmentLine, cleanName, splitAttachmentLines, UploadStore } from '../../src/server/uploads/store.js';
+
+vi.mock('node:fs/promises', async (original) => ({ ...await original<typeof import('node:fs/promises')>() }));
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const body = (...chunks: (string | Buffer)[]) => Readable.from(chunks.map((c) => Buffer.from(c)));
@@ -74,6 +77,85 @@ describe('upload store', () => {
     chmodSync(open, 0o777);
     await expect(new UploadStore({ root: open }).save(body('x'), { name: 'a', kind: 'file', size: 1, deviceId: 'd' }))
       .rejects.toMatchObject({ code: 'upload_dir_unsafe' });
+  });
+
+  it('reserves capacity during concurrent writes and releases it after failure', async () => {
+    const store = new UploadStore({ root: fresh(), maxTotal: 10 });
+    const opts = { name: 'a.txt', kind: 'file' as const, size: 8, deviceId: 'dev' };
+    let started!: () => void, finish!: () => void;
+    const ready = new Promise<void>((r) => { started = r; });
+    const gate = new Promise<void>((r) => { finish = r; });
+    const first = store.save(Readable.from((async function* () {
+      started();
+      await gate;
+      yield Buffer.from('short');
+    })()), opts);
+    await ready;
+    try {
+      await expect(store.save(body('12345678'), opts)).rejects.toMatchObject({ code: 'upload_busy' });
+    } finally {
+      finish();
+      await expect(first).rejects.toMatchObject({ code: 'incomplete' });
+    }
+    await expect(store.save(body('12345678'), opts)).resolves.toMatchObject({ size: 8 });
+  });
+
+  it('expires uploads even when there are no subsequent writes', async () => {
+    let now = Date.now();
+    const store = new UploadStore({ root: fresh(), now: () => now, maxAge: 1000 });
+    const saved = await store.save(body('a'), { name: 'a.txt', kind: 'file', size: 1, deviceId: 'd' });
+    now += 2000;
+    expect(await store.resolve(saved.id, 'd')).toBeNull();
+  });
+
+  it('counts additional files without blocking other uploads or following links', async () => {
+    const root = fresh();
+    let now = Date.now();
+    const store = new UploadStore({ root, now: () => now, maxTotal: 10 });
+    const upload = () => store.save(body('aa'), { name: 'a.txt', kind: 'file', size: 2, deviceId: 'd' });
+    const a = await upload();
+    const dir = join(root, a.id.split('.')[0]!);
+    writeFileSync(join(dir, 'preview.txt'), '12345');
+    symlinkSync('/nonexistent', join(dir, 'link'));
+    await store.cleanup();
+    now += 1000;
+    await upload();
+    expect(existsSync(dir)).toBe(true);
+    now += 1000;
+    await upload();
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it('cleans excess expired entries in one pass and tolerates vanishing directories and files', async () => {
+    const root = fresh();
+    mkdirSync(root, { mode: 0o700 });
+    const store = new UploadStore({ root, maxAge: 1000 });
+    const fakeDir = (children: string[]) => ({
+      async *[Symbol.asyncIterator]() {
+        for (const name of children) yield { name, isDirectory: () => true };
+      },
+    }) as unknown as import('node:fs').Dir;
+    const names = Array.from({ length: 4100 }, (_, i) => i.toString(16).padStart(24, '0'));
+    const realStat = fs.lstat;
+    const absent = () => Promise.reject(Object.assign(new Error('vanished'), { code: 'ENOENT' }));
+    const original = await realStat(root);
+    try {
+      vi.spyOn(fs, 'opendir').mockImplementation(async (p) => {
+        if (p === root) return fakeDir(names);
+        if (p === join(root, names[1]!)) return absent();
+        return fakeDir(['gone.txt']);
+      });
+      vi.spyOn(fs, 'lstat').mockImplementation(async (p) => {
+        if (!String(p).startsWith(root + '/')) return realStat(p);
+        if (p === join(root, names[0]!) || String(p).endsWith('gone.txt')) return absent();
+        return p === join(root, names[1]!) || p === join(root, names[2]!) ? original : { ...original, isDirectory: () => true, mtimeMs: 0 };
+      });
+      const remove = vi.spyOn(fs, 'rm').mockResolvedValue();
+      await store.cleanup();
+      expect(remove).toHaveBeenCalledTimes(4097);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('removes uploads older than the retention and the oldest ones beyond the total, but nothing else', async () => {

@@ -567,13 +567,39 @@ describe('AgentDetail', () => {
     expect(page.queryByText('已在电脑上「p」工作区新开标签页')).toBeNull();
   });
 
+  it('keeps the unverified answer notice after a redraw replaces the card', async () => {
+    const paneId = 'w1:p1';
+    const dialog = { id: 'a', title: 'Color?', detail: '', options: [
+      { key: '1', role: 'other', label: 'Blue', labelZh: null },
+      { key: '2', role: 'input', label: 'Type something.', labelZh: null },
+    ] };
+    let finish!: () => void;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/answer')) {
+        await new Promise<void>((r) => { finish = r; });
+        return Response.json({ error: 'dialog_answer_unverified' }, { status: 409 });
+      }
+      return Response.json(url.endsWith('/chat')
+        ? { mode: 'chat', items: [], before: null, end: 10, transcriptId: 'fixture', agentId: 'agent' }
+        : { paneId, text: 'question', revision: 1, dialog });
+    }));
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'blocked' })} live={liveStub()} />);
+    fireEvent.input(await page.findByPlaceholderText('输入你的回答…'), { target: { value: 'green' } });
+    fireEvent.click(page.getByLabelText('发送'));
+    handleServerMsg({ type: 'screen', snapshot: { paneId, text: 'changed', revision: 2, dialog: { ...dialog, title: 'Updated?' } as never } });
+    await page.findByText('Updated?');
+    finish();
+    await page.findByText(/文字可能已填入/);
+    expect(page.getByRole('button', { name: '终端' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('answers a question in your own words and submits a multi-select through their own routes', async () => {
     const paneId = 'w1:p1';
-    const color = { title: 'Which color do you want?', detail: '☐ Color', options: [
+    const color = { id: 'color', title: 'Which color do you want?', detail: '☐ Color', options: [
       { key: '1', label: 'Red', labelZh: null, role: 'other' },
       { key: '2', label: 'Type something.', labelZh: '自己输入回答', role: 'input' },
     ] };
-    const fruit = { title: 'Which fruits do you want?', detail: 'Fruit', multiSelect: true, options: [
+    const fruit = { id: 'fruit', title: 'Which fruits do you want?', detail: 'Fruit', multiSelect: true, options: [
       { key: '1', label: 'Apple', labelZh: null, role: 'other', checked: true },
       { key: '2', label: 'Pear', labelZh: null, role: 'other', checked: false },
     ] };
@@ -592,19 +618,19 @@ describe('AgentDetail', () => {
     fireEvent.input(box, { target: { value: 'Green please' } });
     fireEvent.click(page.getByLabelText('发送'));
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0]).toEqual({ url: '/herdr/api/agents/w1%3Ap1/answer', body: { key: '2', text: 'Green please', dialog: { title: color.title, detail: color.detail } } });
+    expect(posts[0]).toEqual({ url: '/herdr/api/agents/w1%3Ap1/answer', body: { key: '2', text: 'Green please', dialog: { id: 'color' } } });
 
     dialog = fruit;
     handleServerMsg({ type: 'screen', snapshot: { paneId, text: 'question 2', revision: 2, dialog: fruit as never } });
     fireEvent.click(await page.findByRole('button', { name: '提交' }));
     await waitFor(() => expect(posts).toHaveLength(2));
-    expect(posts[1]).toEqual({ url: '/herdr/api/agents/w1%3Ap1/submit', body: { dialog: { title: fruit.title, detail: fruit.detail } } });
-    handleServerMsg({ type: 'screen', snapshot: { paneId, text: 'question 3', revision: 3, dialog: { ...fruit, title: 'Which more fruits do you want?' } as never } });
+    expect(posts[1]).toEqual({ url: '/herdr/api/agents/w1%3Ap1/submit', body: { dialog: { id: 'fruit' } } });
+    handleServerMsg({ type: 'screen', snapshot: { paneId, text: 'question 3', revision: 3, dialog: { ...fruit, id: 'more', title: 'Which more fruits do you want?' } as never } });
     await page.findByText('Which more fruits do you want?');
     fireEvent.input(page.getByPlaceholderText('补充其他答案（可选）…'), { target: { value: 'Kiwi too' } });
     fireEvent.click(page.getByRole('button', { name: '提交' }));
     await waitFor(() => expect(posts).toHaveLength(3));
-    expect(posts[2]!.body).toEqual({ dialog: { title: 'Which more fruits do you want?', detail: fruit.detail }, text: 'Kiwi too' });
+    expect(posts[2]!.body).toEqual({ dialog: { id: 'more' }, text: 'Kiwi too' });
   });
 
   it('opens this turn\'s changes from the chat and puts a question about one into the input box', async () => {

@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render } from '@testing-library/preact';
+import { act, cleanup, fireEvent, render } from '@testing-library/preact';
 import { App } from '../../src/web/app.js';
 import { stopLive } from '../../src/web/state.js';
 import { loadDraft, saveDraft } from '../../src/web/drafts.js';
 
-afterEach(() => {
-  cleanup();
+afterEach(async () => {
+  await act(async () => { cleanup(); });
   stopLive();
   sessionStorage.clear();
   localStorage.clear();

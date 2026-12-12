@@ -81,7 +81,7 @@ function toolInput(value: unknown): string {
   return truncate(JSON.stringify(decoded, null, 2), INPUT_LIMIT);
 }
 
-export function parseAgyRecords(records: unknown[], offsets?: number[], includeUnpairedResults = false, readImages?: ReadImages): ChatItem[] {
+export function parseAgyRecords(records: unknown[], offsets?: number[], includeUnpairedResults = false, readImages?: ReadImages, summaryOnly = false): ChatItem[] {
   const items: ChatItem[] = [];
   const tools = new Map<string, ToolItem>();
 
@@ -104,7 +104,7 @@ export function parseAgyRecords(records: unknown[], offsets?: number[], includeU
       for (const call of calls(row)) {
         const name = truncate(call.name, 120);
         const tool: ToolItem = { kind: 'tool', id: call.id, ts, name, summary: name,
-          status: 'pending', input: toolInput(call.args), output: null };
+          status: 'pending', input: summaryOnly ? '' : toolInput(call.args), output: null };
         tools.set(tool.id, tool);
         items.push(tool);
       }

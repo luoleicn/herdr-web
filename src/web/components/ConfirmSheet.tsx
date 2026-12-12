@@ -35,6 +35,7 @@ export function ConfirmSheet(props: {
   onSubmit?(text?: string): Promise<void>;
   onRejectWithMessage(text: string): Promise<void>;
   onOpenTerminal(): void;
+  onAnswerUnverified?(): void;
   onReconfirm?(): void;
   sentTimeoutMs?: number;
 }) {
@@ -46,7 +47,7 @@ export function ConfirmSheet(props: {
   const [incomplete, setIncomplete] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const d = props.dialog;
-  // 有「Type something.」的单选题：下面输入框里写的就是回答。多选题的自填项先不支持，交给终端
+  // 单选题的自填项使用回答接口，多选题的补充文字随勾选一起提交。
   const typed = !d.multiSelect && props.onAnswer ? d.options.find((o) => o.role === 'input') : undefined;
   const shown = d.multiSelect ? d.options.filter((o) => o.role !== 'input') : d.options;
   const multi = d.multiSelect && props.onSubmit ? props.onSubmit : undefined;
@@ -77,8 +78,13 @@ export function ConfirmSheet(props: {
       after?.();
     } catch (e) {
       setStale(isStaleAgentError(e));
-      setIncomplete(e instanceof ApiError && e.code === 'dialog_choice_incomplete');
+      setIncomplete(e instanceof ApiError && (e.code === 'dialog_choice_incomplete' || e.code === 'dialog_answer_unverified'));
       if (e instanceof ApiError && e.code === 'dialog_changed') setError(t('approvalChanged'));
+      else if (e instanceof ApiError && e.code === 'dialog_answer_unverified') {
+        // 终端重绘可能已经替换了这张卡片，提示交给仍然在场的对话页。
+        if (props.onAnswerUnverified) props.onAnswerUnverified();
+        else setError(t('answerUnverified'));
+      }
       else if (e instanceof ApiError && e.code === 'dialog_choice_incomplete') setError(t('choiceIncomplete'));
       else if (e instanceof ApiError && e.code === 'agent_not_ready') setError(t('agentNotReady'));
       else setError(agentTargetError(e) ?? t('actionFailed'));

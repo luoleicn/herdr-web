@@ -1,4 +1,5 @@
-import { readdir, realpath } from 'node:fs/promises';
+import { UploadExpired, uploadFile } from '../uploads/files.js';
+import { realpath } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path';
@@ -149,13 +150,12 @@ export async function openImage(
 
 /** 手机发来的附件图片：只从上传目录里网关自己建的随机子目录读，其中只有一个文件。 */
 async function openUpload(uploadRoot: string, dir: string): Promise<Attachment | null> {
-  const root = await realpath(uploadRoot).catch(() => null);
-  if (!root) return null;
-  const folder = join(root, dir);
-  const names = await readdir(folder).catch(() => null);
-  if (names?.length !== 1) return null;
-  const path = await realpath(join(folder, names[0]!)).catch(() => null);
-  if (!path || dirname(path) !== folder) return null;
+  const root = await realpath(uploadRoot).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') throw new UploadExpired();
+    throw err;
+  });
+  const path = await uploadFile(root, dir);
+  if (!path || await realpath(path) !== path) return null;
   return openImageFile(path, root, imageMime(path));
 }
 

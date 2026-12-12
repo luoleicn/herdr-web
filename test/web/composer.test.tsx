@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach } from 'vitest';
-import { render, fireEvent, cleanup, waitFor } from '@testing-library/preact';
+import { act, render, fireEvent, cleanup, waitFor } from '@testing-library/preact';
 import { Composer } from '../../src/web/components/Composer.js';
 import { ApiError } from '../../src/web/api.js';
 import { loadDraft, saveDraft } from '../../src/web/drafts.js';
@@ -79,6 +79,18 @@ describe('Composer', () => {
   });
 
   describe('unsent drafts', () => {
+    it('keeps edits made while a previous send is waiting for acknowledgement', async () => {
+      let finish!: () => void;
+      const page = render(<Composer placeholder="x" working={false} draftKey="p" onSend={() => new Promise<void>((r) => { finish = r; })} onInterrupt={async () => {}} />);
+      const input = page.getByRole('textbox') as HTMLTextAreaElement;
+      fireEvent.input(input, { target: { value: '第一条' } });
+      fireEvent.click(page.container.querySelector('.send')!);
+      fireEvent.input(input, { target: { value: '下一条' } });
+      await act(async () => { finish(); });
+      expect(input.value).toBe('下一条');
+      expect(loadDraft('p')).toBe('下一条');
+    });
+
     it('restores the unsent text for its agent and saves what you type', () => {
       saveDraft('w1:p1', '上次没发的合成草稿');
       const first = render(<Composer placeholder="x" working={false} draftKey="w1:p1" onSend={async () => {}} onInterrupt={async () => {}} />);
@@ -135,6 +147,18 @@ describe('Composer', () => {
       const promise = new Promise<{ id: string; name: string }>((res, rej) => { resolve = res; reject = rej; });
       return { promise, resolve, reject };
     };
+
+    it('does not upload files that finish preparing after unmount', async () => {
+      let finish!: () => void;
+      const started: string[] = [];
+      const page = render(<Composer placeholder="x" working={false} onSend={async () => {}} onInterrupt={async () => {}}
+        onUpload={async (_, o) => { started.push(o.name); return { id: 'up', name: o.name }; }}
+        prepareFile={(f) => new Promise((resolve) => { finish = () => resolve({ blob: f, name: f.name, kind: 'file' }); })} />);
+      pick(page.container, file('example.txt'));
+      page.unmount();
+      await act(async () => { finish(); });
+      expect(started).toEqual([]);
+    });
 
     it('has no plus button unless the page can upload', () => {
       const { queryByRole } = render(<Composer placeholder="x" working={false} onSend={async () => {}} onInterrupt={async () => {}} />);

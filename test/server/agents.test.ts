@@ -183,7 +183,9 @@ describe('AgentService', () => {
       const f = transcript(config, 'sess-run', [prompt('跑测试'), toolUse('t1', 'npm test'), toolResult('t1', 'ok'), toolUse('t2', 'npm run build')]);
       expect((await card(svc)).turn?.steps).toBe(2);
       appendFileSync(f, `${toolUse('t3', 'npm run lint')}\n`);
-      expect((await card(svc)).turn?.steps).toBe(3);
+      const latest = await card(svc);
+      expect(latest.turn?.steps).toBe(3);
+      expect(latest.preview).toBe('Bash · npm run lint');
     });
 
     it('other agents have no turn', async () => {

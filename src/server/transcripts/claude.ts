@@ -1,5 +1,6 @@
 // Claude Code 对话记录（~/.claude/projects/*/<session>.jsonl）解析。
-import { readdir } from 'node:fs/promises';
+import { startsTurnText } from '../../shared/turn.js';
+import { directoryEntries, PROJECT_ENTRIES } from '../bounded-fs.js';
 import { basename, join } from 'node:path';
 import type { ChatItem } from '../../shared/types.js';
 import { resolveTranscriptFile } from './file.js';
@@ -27,7 +28,7 @@ function isWrapper(text: string): boolean {
 }
 
 function firstLine(s: string): string {
-  return (s.split('\n').find((l) => l.trim().length > 0) ?? '').trim();
+  return (s.slice(0, 8192).split('\n').find((l) => l.trim().length > 0) ?? '').trim();
 }
 
 /** 工具调用的一行摘要，Claude 和 Codex 共用。 */
@@ -93,12 +94,10 @@ export function isClaudePromptRecord(rec: unknown): boolean {
   return userTexts(content).some((t) => t.trim().length > 0);
 }
 
-const INTERRUPTED = '[Request interrupted by user';
-
 /** 一轮的开头：用户的提问，不含中断后 Claude Code 补的“已中断”标记（被中断的那一轮还算原来的提问）。 */
 export function isClaudeTurnStart(rec: unknown): boolean {
   if (!isClaudePromptRecord(rec)) return false;
-  return !userTexts(((rec as Obj).message as Obj).content).every((t) => !t.trim() || t.trimStart().startsWith(INTERRUPTED));
+  return userTexts(((rec as Obj).message as Obj).content).some(startsTurnText);
 }
 
 export function claudeToolRefs(rec: unknown): { calls: string[]; results: string[] } {
@@ -126,7 +125,7 @@ function resultText(content: unknown): string {
   return '';
 }
 
-export function parseClaudeRecords(records: unknown[], offsets?: number[], includeUnpairedResults = false, readImages?: ReadImages): ChatItem[] {
+export function parseClaudeRecords(records: unknown[], offsets?: number[], includeUnpairedResults = false, readImages?: ReadImages, summaryOnly = false): ChatItem[] {
   const items: ChatItem[] = [];
   const tools = new Map<string, ToolItem>();
 
@@ -151,6 +150,7 @@ export function parseClaudeRecords(records: unknown[], offsets?: number[], inclu
       const single = content.filter((b) => isObj(b) && b.type === 'tool_result').length === 1;
       content.forEach((b, idx) => {
         if (!isObj(b)) return;
+        if (summaryOnly && b.type === 'tool_result') return;
         if (b.type === 'tool_result' && typeof b.tool_use_id === 'string') {
           let tool = tools.get(b.tool_use_id);
           if (!tool && includeUnpairedResults) {
@@ -192,7 +192,7 @@ export function parseClaudeRecords(records: unknown[], offsets?: number[], inclu
           name,
           summary: toolSummary(name, input),
           status: 'pending',
-          input: truncate(JSON.stringify(input, null, 2), INPUT_LIMIT),
+          input: summaryOnly ? '' : truncate(JSON.stringify(input, null, 2), INPUT_LIMIT),
           output: null,
         };
         tools.set(b.id, tool);
@@ -217,7 +217,8 @@ export async function findClaudeTranscript(sessionId: string, projectsDir: strin
   if (!CLAUDE_SESSION_ID.test(sessionId)) return null;
   let dirs: string[];
   try {
-    dirs = await readdir(projectsDir);
+    const { entries } = await directoryEntries(projectsDir, PROJECT_ENTRIES);
+    dirs = entries.filter((e) => e.isDirectory()).map((e) => e.name);
   } catch {
     return null;
   }

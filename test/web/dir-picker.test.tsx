@@ -46,11 +46,11 @@ describe('DirPicker', () => {
     fireEvent.click(getByText('code'));
     expect(await findByText('git')).toBeTruthy();
     expect(getByText(/不在 git 项目里/)).toBeTruthy();
-    expect(getByText('只显示前 200 个')).toBeTruthy();
+    expect(getByText('目录较多，仅显示部分结果（最多 200 个）')).toBeTruthy();
     expect(dirs).toHaveBeenNthCalledWith(2, `${HOME}/code`);
     fireEvent.click(getByText('选择 ~/code'));
     expect(onPick).toHaveBeenCalledWith({ path: `${HOME}/code`, name: 'code', isGitRepo: false, warning: 'not_project' });
-    expect(queryByText('只显示前 200 个')).toBeTruthy();
+    expect(queryByText('目录较多，仅显示部分结果（最多 200 个）')).toBeTruthy();
   });
 
   it('sends a taken directory to its workspace', () => {

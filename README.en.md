@@ -43,7 +43,8 @@ Phone browser ─HTTPS─▶ public server: nginx /herdr/ ─▶ 127.0.0.1:<REMO
 - **Passkey sign-in.** Sign in with Face ID or a fingerprint.
 - **Limited actions.** The gateway allows reading agent status and conversations, sending messages, responding to confirmation prompts, and interrupting an agent.
 - **Lightweight public server.** The server reuses nginx and SSH. The application, conversation history, and application state stay on the workstation.
-- **Live updates on demand.** The connection closes when the page goes into the background, and only changes are transmitted.
+- **Live updates on demand.** Each connection starts with a snapshot. A single card change sends just that card, with the new ordering when needed. The connection closes in the background. Connections and retries pause after 10 minutes of inactivity.
+- **Static assets.** The workstation precompresses assets with gzip during the build. The home page, chat and math renderer load separately. Browsers cache fingerprinted files for a year, revalidate the entry HTML and never cache API responses.
 
 Before you deploy, check these security assumptions:
 
@@ -214,12 +215,22 @@ The gateway accepts explicit image references within the project and within conf
 
 The gear at the top right of the home screen opens settings, where you can choose 简体中文 or English, switch themes, or sign out. The interface defaults to Simplified Chinese, and your language and theme are saved in the current browser.
 
+### Sending messages and confirming actions
+
+You can edit your next message while waiting for a reply from the gateway. The previous acknowledgement preserves your edits. Leaving the chat or closing the input cancels uploads and prevents pending image conversions from starting new uploads.
+
+When you tap an approval card, the gateway checks the question, details, option order, selection mode and checked answers. If these changed on the workstation, review the updated card. Refresh older pages after upgrading the gateway. It rejects older cards that lack the new confirmation identifier.
+
+Custom answers may wrap across terminal lines. If only part of an answer is visible, the gateway stops before submitting. The phone opens the terminal so you can check the existing text. The gateway rechecks the agent and the question on the review screen before confirming multiple selections.
+
+If a chat fails to load, tap Retry or reopen it from the list. After another failure you can reload the page to pick up a new release. Formulas stay readable as source text while offline. The viewer retries when the connection returns or after 30 seconds, waiting until the page is visible.
+
 ### Progress of running agents
 
 For a running agent, the card's top-right corner shows how long this turn has run, and the second line shows the step count and the latest action, for example "Running · Step 23 · Bash · npm test". The latest action is whichever is newer: the last tool call or the last reply. The same line stays pinned under the chat header, so you see it while reading earlier messages.
 
 - A step is one tool call by the agent; parallel calls count separately. A turn starts at your most recent message.
-- The gateway parses only what was added to the transcript. If a turn is so long that its start is not within the last 2 MiB (for example, the gateway restarted mid-turn), only the latest action shows, and step counts return with the next turn.
+- For normal updates, the gateway reads newly completed records once for both the step count and the latest action. Interrupt markers and replies to mid-task questions stay in the same turn. If a turn is so long that its start is not within the last 2 MiB (for example, the gateway restarted mid-turn), only the latest action shows, and step counts return with the next turn.
 - This needs a readable transcript; agents shown as a terminal are unchanged.
 
 ### Home screen order
@@ -237,6 +248,8 @@ The new agent opens in a new tab of that workspace on your workstation without t
 
 The gateway detects installed agents through the workstation user's login shell and caches the result for 10 minutes. If detection is unreliable, list them in `config.toml`; see the [configuration reference](#configuration-reference).
 
+The folder picker checks up to 4,096 entries per level and shows up to 200 folders. The session catalog is cached for 30 seconds. Claude scans cover up to 1,024 project entries and 8,192 entries across projects, with up to 2,048 per project. The catalog keeps up to 500 candidates each for Claude and Codex and shows up to 50 results per group. Larger collections may yield partial results.
+
 ### Send images and files
 
 The ＋ at the far left of the chat input opens your phone's picker (photo library, camera, or files), and you can pick several at once. Pasting an image into the input also attaches it. While the agent is running, that spot shows Stop instead, and ＋ returns when the agent finishes. Uploads start right away, with progress on each thumbnail; tap Retry if one fails or × to remove it. You can send once every upload finishes, with or without text.
@@ -244,17 +257,36 @@ The ＋ at the far left of the chat input opens your phone's picker (photo libra
 - Images are resized on the phone to at most 2048 pixels on the long edge and converted to JPEG, including iPhone HEIC photos, so they're usually a few hundred KB. Images the phone can't decode are sent as files.
 - Each image can be up to 8 MiB and each file up to 20 MiB, with at most 4 attachments per message. Commands that start with `/` can't include attachments.
 - Files are stored in a temporary directory on the workstation. The message ends with one `Attachment: <path>` line per file (`附件：<路径>` in the Chinese interface), and the agent reads the file from that path. In the chat, these lines appear as thumbnails or file names.
-- Attachments are kept for 3 days, up to 500 MiB in total, oldest first, and are cleared when the workstation restarts. After cleanup, the chat shows "Attachment expired".
+- The gateway stops serving attachments after 3 days and cleans up expired files at startup and before uploads. Its 500 MiB budget includes space reserved for active uploads. The oldest files go first. The gateway retains at most 4,096 upload folders. Extra files count toward the quota. A folder with ambiguous contents cannot be sent. Each cleanup checks up to 8,192 top-level entries and 16,384 children. It removes expired uploads it encounters and pauses new uploads if it cannot verify available space. The operating system may clear temporary files sooner.
+- For pictures larger than 2 MiB, tap “Open full image”. If a preview fails, the phone only marks it expired when the gateway confirms expiry.
 - Claude Code asks for permission the first time it reads a file outside the project. The request appears on your phone as a confirmation card.
 
 If you upgrade an existing VPS deployment, run `server-setup --print` on the workstation to review the script, then `--apply`, to add the upload path to the server's nginx configuration. Only that path accepts request bodies up to 21 MiB, and nginx forwards them as they arrive without writing them to the server's disk. Deployments without a VPS don't need this step.
 
 ## Maintenance
 
+After an update, run `npm run build` on the workstation, restart the gateway and refresh the phone page. The new nginx template disables access logging and discards error logs for the herdr-web proxy and offline locations to keep directory paths and search terms off the public disk. Use the workstation gateway logs for diagnostics. Existing VPS installations can review the changes with `node dist/server/cli.js server-setup --print` and apply them following the deployment steps. Check the logs of any additional upstream proxies separately.
+
 - **Devices.** `devices` lists paired devices. `revoke <NAME>` removes a device and immediately invalidates its sessions.
 - **Audit log.** `~/.local/state/herdr-web/audit.log` records the action, target, and outcome. It rotates at 1 MiB and retains one previous file.
 - **Health checks.** `/herdr/healthz` checks gateway liveness. `/herdr/readyz` checks whether the workstation can reach a compatible Herdr instance and returns HTTP 503 when unavailable. The gateway caches recent checks for 10 seconds.
 - **Error log.** For unexpected failures, the gateway writes one line to `journalctl --user -u herdr-web`. The line names the place, error type, and error code, never the message. The gateway writes each kind of failure at most once a minute.
+
+### Diagnose the public proxy
+
+Run `node dist/server/cli.js status --proxy` on the workstation. In addition to the four standard checks it makes one read-only SSH connection using the configured administrator account, existing host key trust and non-interactive authentication. It does not reload services or create diagnostic files. Use plain `status` without a VPS.
+
+| Result | Check first |
+|---|---|
+| `gateway` works, `forward` fails | Reverse SSH tunnel and remote loopback port |
+| `forward` works, `nginx_config` fails | Run `nginx -t` on the server and check permissions on the configuration and certificates |
+| Both work, `nginx_tls` fails | Listener, certificate and proxy settings. Set `tls_listen` to the actual listener even on a shared site |
+| `nginx_tls` works, `public` fails | DNS, external connectivity or another proxy |
+| `ssh-failed` | Administrator SSH failed and remote checks could not run |
+
+The updated offline response includes `X-Herdr-Upstream-Status`. A 502 usually indicates a connection or response problem and 504 indicates a timeout. If nginx rejects an oversized body it returns 413 with `X-Herdr-Proxy-Error: body-too-large`. Record only these values, keeping URLs and credentials private.
+
+For a temporary raw nginx error trace, pause real traffic and use synthetic requests in isolation. Only use a private, size-limited stderr destination. Temporarily replace `error_log /dev/null crit;` in the affected location with `error_log stderr error;`, run `nginx -t` and reload gracefully. Immediately restore the original configuration after the test, validate and reload again. Keep raw logs private because they may include request paths.
 
 ## Configuration reference
 

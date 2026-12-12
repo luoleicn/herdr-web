@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defaultConfigPath, loadConfig, type Config } from './config.js';
 import { renderNginxLocations, renderServerSetup, renderUnits, readOfflineHtml } from './deploy/render.js';
+import { proxyDiagnostics } from './deploy/diagnose.js';
 import { HerdrClient } from './herdr/client.js';
 import { checkCodexTitles } from './herdr/codex-title.js';
 import { captureDialog } from './dialog-capture.js';
@@ -39,7 +40,7 @@ const USAGE = `用法: herdr-web <命令>
   server-setup --print        打印服务器配置脚本
   server-setup --apply        通过 SSH 在服务器上执行配置脚本
   install-services            安装并启动 systemd 用户服务（网关 + 隧道）
-  status                      检查 herdr / 网关 / 隧道 / 公网访问
+  status [--proxy]            检查 herdr / 网关 / 隧道 / 公网访问，--proxy 另经 SSH 检查转发与 nginx
   codex-title-status  检查 Codex 窗格的标题里是否带线程 ID
   capture-dialog <窗格> [--out <目录>]
                               把窗格当前的确认框存下来做契约测试（默认存到 private/dialog-captures）
@@ -162,7 +163,10 @@ function cmdInstallServices(io: CliIO): number {
 async function httpProbe(url: string): Promise<string> {
   try {
     const r = await fetch(url, { signal: AbortSignal.timeout(5000), redirect: 'manual' });
-    if (!r.ok) return `HTTP ${r.status}`;
+    if (!r.ok) {
+      const upstream = r.headers.get('x-herdr-upstream-status');
+      return 'HTTP ' + r.status + (upstream === '502' || upstream === '504' ? ' (upstream ' + upstream + ')' : '');
+    }
     const j = (await r.json().catch(() => null)) as { ok?: boolean } | null;
     return j?.ok ? 'ok' : 'unexpected response';
   } catch (e) {
@@ -196,7 +200,7 @@ function defaultProbes(c: Config): StatusProbes {
   };
 }
 
-async function cmdStatus(io: CliIO, deps: Partial<CliDeps>): Promise<number> {
+async function cmdStatus(io: CliIO, deps: Partial<CliDeps>, proxy: boolean): Promise<number> {
   const c = loadConfig();
   const probes = deps.probes ?? defaultProbes(c);
   let allOk = true;
@@ -204,6 +208,12 @@ async function cmdStatus(io: CliIO, deps: Partial<CliDeps>): Promise<number> {
     const r = await probes[name]();
     if (!r.startsWith('ok')) allOk = false;
     io.stdout(`${name}: ${r}\n`);
+  }
+  if (proxy) {
+    for (const [name, result] of Object.entries(proxyDiagnostics(c))) {
+      if (result !== 'ok') allOk = false;
+      io.stdout(name + ': ' + result + '\n');
+    }
   }
   return allOk ? 0 : 1;
 }
@@ -291,7 +301,11 @@ export async function runCli(argv: string[], io: CliIO, deps: Partial<CliDeps> =
       case 'install-services':
         return cmdInstallServices(io);
       case 'status':
-        return await cmdStatus(io, deps);
+        if (args.length && (args.length !== 1 || args[0] !== '--proxy')) {
+          io.stderr(USAGE);
+          return 2;
+        }
+        return await cmdStatus(io, deps, args[0] === '--proxy');
       case 'codex-title-status':
         return await cmdCodexTitleStatus(args, io);
       case 'capture-dialog':

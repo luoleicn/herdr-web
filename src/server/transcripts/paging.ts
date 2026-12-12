@@ -1,163 +1,23 @@
-// 对话记录按文件字节位置倒序扫描，只解析完整的 JSONL 行。
-import { CHAT_EXCERPT_SUFFIX } from '../../shared/generated-copy.js';
-import type { FileHandle } from 'node:fs/promises';
 import type { ChatItem, ChatPage } from '../../shared/types.js';
-import type { TranscriptRef } from '../agents/locate.js';
-import { agyToolRefs, isAgyPromptRecord, parseAgyRecords } from './agy.js';
-import { claudeToolRefs, isClaudePromptRecord, isClaudeTurnStart, parseClaudeRecords } from './claude.js';
-import { codexToolRefs, isCodexPromptRecord, isCodexTurnStart, parseCodexRecords } from './codex.js';
 import { openTranscript, type TranscriptFile } from './file.js';
-import { attachmentView, imageReader, type ImageScope, type ReadImages } from './images.js';
+import { scanBackward, type Scan, type RecordLine } from './scan.js';
+import {
+  ITEM_BUDGET_BYTES, LOOKBACK_BYTES, clipMessage, fitsResponse, legalCuts, parse, view,
+  type ImageContext, type TranscriptFormat, type View,
+} from './records.js';
 
-export interface TranscriptFormat {
-  parse(records: unknown[], offsets?: number[], includeUnpairedResults?: boolean, readImages?: ReadImages): ChatItem[];
-  isPromptRecord(rec: unknown): boolean;
-  /** 打开对话时从哪条提问开始：不算中断标记和对 agent 中途提问的回答。 */
-  startsTurn(rec: unknown): boolean;
-  toolRefs(rec: unknown): { calls: string[]; results: string[] };
-}
+export { FORMATS, type TranscriptFormat } from './records.js';
+export { scanBackward, parseLines, type RecordLine } from './scan.js';
+export { readSince, type TranscriptDelta } from './delta.js';
+export { lastActionLine, lastAssistantLine } from './preview.js';
 
-export const FORMATS: Record<NonNullable<TranscriptRef['format']>, TranscriptFormat> = {
-  claude: { parse: parseClaudeRecords, isPromptRecord: isClaudePromptRecord, startsTurn: isClaudeTurnStart, toolRefs: claudeToolRefs },
-  codex: { parse: parseCodexRecords, isPromptRecord: isCodexPromptRecord, startsTurn: isCodexTurnStart, toolRefs: codexToolRefs },
-  agy: { parse: parseAgyRecords, isPromptRecord: isAgyPromptRecord, startsTurn: isAgyPromptRecord, toolRefs: agyToolRefs },
-};
-
-const CHUNK = 64 * 1024;
 const PAGE_BYTES = 256 * 1024;
-const DELTA_BYTES = 1024 * 1024;
-const LOOKBACK_BYTES = 2 * 1024 * 1024;
 const PAGE_SCAN_BYTES = 2 * 1024 * 1024;
-const MAX_RESULT_BYTES = 512 * 1024;
-const ITEM_BUDGET_BYTES = MAX_RESULT_BYTES - 1024;
-const EXCERPT_CHARS = 64 * 1024;
 // 打开对话时整轮显示的上限：低于单次响应上限和客户端窗口（120 项、约 512K 字符），给之后的实时消息留余量。
 const TURN_PAGE_BYTES = 384 * 1024;
 const TURN_PAGE_MAX_ITEMS = 100;
 // 第一页往回找这一轮提问时最多读的原始记录。
 const TURN_SCAN_BYTES = 8 * 1024 * 1024;
-
-export interface RecordLine {
-  offset: number;
-  next: number;
-  value: unknown;
-}
-
-interface Scan {
-  records: RecordLine[];
-  end: number | null;
-  atStart: boolean;
-  bytes: number;
-}
-
-export function parseLines(buf: Buffer, base: number): RecordLine[] {
-  const records: RecordLine[] = [];
-  for (let start = 0; start < buf.length;) {
-    const nl = buf.indexOf(0x0a, start);
-    if (nl < 0) break;
-    let value: unknown;
-    try {
-      value = JSON.parse(buf.toString('utf8', start, nl));
-    } catch {
-      // 损坏的完整行仍占用文件位置。
-    }
-    records.push({ offset: base + start, next: base + nl + 1, value });
-    start = nl + 1;
-  }
-  return records;
-}
-
-export async function scanBackward(
-  file: FileHandle,
-  end: number,
-  stop: (scan: Scan) => boolean,
-  maxBytes = Infinity,
-): Promise<Scan> {
-  const scan: Scan = { records: [], end: null, atStart: end === 0, bytes: 0 };
-  const floor = Math.max(0, end - maxBytes);
-  let pos = end;
-  let parts: Buffer[] = [];
-  while (pos > floor) {
-    const len = Math.min(CHUNK, pos - floor);
-    let chunk = Buffer.alloc(len);
-    pos -= len;
-    const { bytesRead } = await file.read(chunk, 0, len, pos);
-    if (bytesRead !== len) throw new Error('Transcript changed while reading');
-    scan.bytes += len;
-    scan.atStart = pos === 0;
-    if (scan.end === null) {
-      const last = chunk.lastIndexOf(0x0a);
-      if (last < 0) continue;
-      scan.end = pos + last + 1;
-      chunk = chunk.subarray(0, last + 1);
-    }
-    const first = chunk.indexOf(0x0a);
-    if (!scan.atStart && first < 0) {
-      parts.push(chunk);
-      continue;
-    }
-    const cut = scan.atStart ? 0 : first + 1;
-    const complete = parts.length ? Buffer.concat([chunk.subarray(cut), ...parts.reverse()]) : chunk.subarray(cut);
-    scan.records = parseLines(complete, pos + cut).concat(scan.records);
-    parts = cut ? [chunk.subarray(0, cut)] : [];
-    if (stop(scan)) break;
-  }
-  return scan;
-}
-
-/** 显示对话时附带的读取：回复和工具结果里的图片，以及用户消息里的附件。 */
-type View = { images: ReadImages; attachments: ((item: ChatItem) => ChatItem) | null };
-
-function view(images: ImageContext | undefined, transcriptId: string): View | undefined {
-  if (!images) return undefined;
-  const scope = { ...images, transcriptId };
-  return { images: imageReader(scope), attachments: attachmentView(scope) };
-}
-
-function parse(fmt: TranscriptFormat, records: RecordLine[], includeUnpairedResults = false, v?: View): ChatItem[] {
-  const items = fmt.parse(records.map((r) => r.value), records.map((r) => r.offset), includeUnpairedResults, v?.images);
-  return v?.attachments ? items.map(v.attachments) : items;
-}
-
-/** Tool intervals cover every cut after a call through its last result. */
-function legalCuts(scan: Scan, fmt: TranscriptFormat, ignorePending = false): number[] {
-  const { records } = scan;
-  const spans = new Int32Array(records.length + 1);
-  const calls = new Map<string, { at: number; prompt: number; paired: boolean }>();
-  let nextPrompt = records.length;
-  const prompts = records.map((r) => fmt.isPromptRecord(r.value));
-  const nextPrompts = prompts.map(() => records.length);
-  for (let i = records.length - 1; i >= 0; i--) {
-    nextPrompts[i] = nextPrompt;
-    if (prompts[i]) nextPrompt = i;
-  }
-  function cover(from: number, until: number) {
-    if (from >= until) return;
-    spans[from]!++;
-    spans[until]!--;
-  }
-  for (const [i, record] of records.entries()) {
-    const refs = fmt.toolRefs(record.value);
-    for (const id of refs.calls) calls.set(id, { at: i, prompt: nextPrompts[i]!, paired: false });
-    for (const id of refs.results) {
-      const call = calls.get(id);
-      cover(call ? call.at + 1 : 0, i + 1);
-      if (call) call.paired = true;
-    }
-  }
-  if (!ignorePending) {
-    for (const call of calls.values()) {
-      if (!call.paired) cover(call.at + 1, call.prompt);
-    }
-  }
-  const cuts: number[] = [];
-  let crossing = 0;
-  for (let i = 0; i < records.length; i++) {
-    crossing += spans[i]!;
-    if (crossing === 0 || (i === 0 && scan.atStart)) cuts.push(i);
-  }
-  return cuts;
-}
 
 /** 页面大小按对话页实际显示的内容算（超长消息按截短后计），不按对话记录的原始字节。 */
 function shownBytes(items: ChatItem[]): number {
@@ -213,25 +73,6 @@ function firstPageCut(scan: Scan, fmt: TranscriptFormat, minItems: number, maxBy
 
 export class TranscriptChangedError extends Error {}
 
-function fitsResponse(items: ChatItem[]): boolean {
-  return Buffer.byteLength(JSON.stringify(items)) <= ITEM_BUDGET_BYTES;
-}
-
-function excerpt(text: string): string {
-  const head = text.slice(0, EXCERPT_CHARS).replace(/[\uD800-\uDBFF]$/, '');
-  return `${head}\n\n${CHAT_EXCERPT_SUFFIX}`;
-}
-
-function clipMessage(item: ChatItem): ChatItem {
-  if (item.kind === 'user' && item.text.length > EXCERPT_CHARS && Buffer.byteLength(JSON.stringify(item)) > ITEM_BUDGET_BYTES) {
-    return { ...item, text: excerpt(item.text), excerpt: true };
-  }
-  if (item.kind === 'assistant' && item.markdown.length > EXCERPT_CHARS && Buffer.byteLength(JSON.stringify(item)) > ITEM_BUDGET_BYTES) {
-    return { ...item, markdown: excerpt(item.markdown), excerpt: true };
-  }
-  return item;
-}
-
 function boundedPage(fmt: TranscriptFormat, records: RecordLine[], historical: boolean, forced: boolean, v?: View) {
   function present(start: number, includeUnpairedResults: boolean) {
     const parsed = parse(fmt, records.slice(start), includeUnpairedResults, v);
@@ -270,8 +111,6 @@ function boundedPage(fmt: TranscriptFormat, records: RecordLine[], historical: b
   return { items: items.reverse(), start, limited: true };
 }
 
-type ImageContext = Omit<ImageScope, 'transcriptId'>;
-
 export async function readPage(
   source: TranscriptFile,
   fmt: TranscriptFormat,
@@ -309,95 +148,4 @@ export async function readPage(
   } finally {
     await file.close();
   }
-}
-
-export type TranscriptDelta = { reset: true } | { reset: false; items: ChatItem[]; end: number };
-
-export async function readSince(
-  source: TranscriptFile, fmt: TranscriptFormat, after: number, expectedId?: string, images?: ImageContext,
-): Promise<TranscriptDelta> {
-  const { file, size, transcriptId } = await openTranscript(source);
-  try {
-    if (expectedId !== undefined && transcriptId !== expectedId) return { reset: true };
-    if (!Number.isSafeInteger(after) || after < 0 || after > size) return { reset: true };
-
-    let tail = size;
-    if (size - after > DELTA_BYTES) {
-      // Only complete records count toward the reset threshold. A large unfinished line
-      // would otherwise cause the client to reload the same page repeatedly.
-      const newest = await scanBackward(file, size, () => true, Math.min(size - after, LOOKBACK_BYTES));
-      tail = newest.end ?? after;
-      if (tail - after > DELTA_BYTES) return { reset: true };
-    }
-    if (after === tail) return { reset: false, items: [], end: after };
-
-    let cut: number | undefined;
-    const scan = await scanBackward(file, tail, (s) => {
-      if (s.end !== null && s.end <= after) return true;
-      cut = legalCuts(s, fmt).findLast((i) => s.records[i]!.offset <= after);
-      return cut !== undefined;
-    }, tail - after + LOOKBACK_BYTES);
-    const end = scan.end ?? 0;
-    if (end < after) return { reset: true };
-    if (end === after) return { reset: false, items: [], end };
-    if (cut === undefined) return { reset: true };
-
-    const records = scan.records.slice(cut);
-    const v = view(images, transcriptId);
-    const older = parse(fmt, records.filter((r) => r.next <= after), false, v);
-    const previous = new Map(older.map((item) => [item.id, JSON.stringify(item)]));
-    const items = parse(fmt, records, false, v).filter((item) => previous.get(item.id) !== JSON.stringify(item)).map(clipMessage);
-    return fitsResponse(items) ? { reset: false, items, end } : { reset: true };
-  } finally {
-    await file.close();
-  }
-}
-
-function plainLine(md: string): string {
-  const line = md
-    .split('\n')
-    .map((l) => l.trim())
-    .find((l) => l.length > 0 && !l.startsWith('```'));
-  if (!line) return '';
-  const text = line
-    .replace(/^#{1,6}\s+/, '')
-    .replace(/^[-*+]\s+/, '')
-    .replace(/^\d+\.\s+/, '')
-    .replace(/^>\s*/, '')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/[*_`~]/g, '')
-    .trim();
-  return text.length > 120 ? `${text.slice(0, 120)}…` : text;
-}
-
-/** 从文件末尾 64 KiB 里由新到旧找第一行可显示的内容。 */
-async function lastLine(source: TranscriptFile, fmt: TranscriptFormat, withTools: boolean): Promise<string | null> {
-  const { file, size } = await openTranscript(source);
-  try {
-    const { records } = await scanBackward(file, size, () => false, CHUNK);
-    const items = parse(fmt, records);
-    for (let i = items.length - 1; i >= 0; i--) {
-      const it = items[i]!;
-      if (withTools && it.kind === 'tool' && !it.resultOnly) return it.summary;
-      // 运行中只看这一轮：走到用户消息还没有动作，就不拿上一轮的回复充数
-      if (withTools && it.kind === 'user') return null;
-      if (it.kind === 'assistant') {
-        const line = plainLine(it.markdown);
-        if (line) return line;
-      }
-    }
-    return null;
-  } finally {
-    await file.close();
-  }
-}
-
-/** 列表预览：最后一条 agent 回复的第一行纯文本，只读文件末尾 64 KiB。 */
-export function lastAssistantLine(source: TranscriptFile, fmt: TranscriptFormat): Promise<string | null> {
-  return lastLine(source, fmt, false);
-}
-
-/** 运行中的预览：最近一次工具调用的摘要和最近一句回复里更新的那个，只读文件末尾 64 KiB。 */
-export function lastActionLine(source: TranscriptFile, fmt: TranscriptFormat): Promise<string | null> {
-  return lastLine(source, fmt, true);
 }

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
+import { loadMath } from '../../src/web/math.js';
 import { renderMarkdown } from '../../src/web/markdown.js';
 
 describe('renderMarkdown', () => {
@@ -20,7 +21,8 @@ describe('renderMarkdown', () => {
     expect(renderMarkdown('`rm -rf dist`')).toContain('<code>rm -rf dist</code>');
   });
 
-  it('renders inline and standalone TeX with both delimiter styles', () => {
+  it('renders inline and standalone TeX with both delimiter styles', async () => {
+    await loadMath();
     const html = renderMarkdown([
       String.raw`**行内** $x_1^2$ 和 \(\sqrt{y}\)。`,
       '$$',

@@ -1,0 +1,163 @@
+import { opendir } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { openTranscript, resolveTranscriptFile } from './file.js';
+
+type Obj = Record<string, unknown>;
+
+function isObj(v: unknown): v is Obj {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** 读取文件第一行（session_meta 可能很长，最多读 1 MiB）。 */
+async function firstLine(path: string, root: string): Promise<string | null> {
+  const { file: fh } = await openTranscript({ path, root });
+  try {
+    const chunk = Buffer.alloc(64 * 1024);
+    const parts: Buffer[] = [];
+    let total = 0;
+    let pos = 0;
+    while (total < 1024 * 1024) {
+      const { bytesRead } = await fh.read(chunk, 0, chunk.length, pos);
+      if (bytesRead === 0) break;
+      const slice = chunk.subarray(0, bytesRead);
+      const nl = slice.indexOf(0x0a);
+      if (nl >= 0) {
+        parts.push(Buffer.from(slice.subarray(0, nl)));
+        return Buffer.concat(parts).toString('utf8');
+      }
+      parts.push(Buffer.from(slice));
+      total += bytesRead;
+      pos += bytesRead;
+    }
+    return parts.length ? Buffer.concat(parts).toString('utf8') : null;
+  } finally {
+    await fh.close();
+  }
+}
+
+export async function metadata(path: string, root: string): Promise<Obj | null> {
+  try {
+    const line = await firstLine(path, root);
+    const rec = line ? JSON.parse(line) as unknown : null;
+    return isObj(rec) && rec.type === 'session_meta' && isObj(rec.payload) ? rec.payload : null;
+  } catch {
+    return null;
+  }
+}
+
+let stateWarned = false;
+
+/** 测试用：允许再次打印"读不到 Codex 状态库"的警告。 */
+export function resetCodexStateWarning(): void {
+  stateWarned = false;
+}
+
+/** Codex 的线程状态库（state_<版本>.sqlite）；Codex 升级迁移后可能同时留着旧版本，取版本号最大的。 */
+export async function codexStateDb(root: string): Promise<string | null> {
+  const home = dirname(root);
+  const dir = await opendir(home).catch(() => null);
+  if (!dir) return null;
+  let count = 0;
+  let best: { file: string; version: number } | null = null;
+  for await (const { name } of dir) {
+    // 超预算时无法确认最高版本，避免误用旧库。
+    if (++count > 4096) return null;
+    const m = /^state_(\d+)\.sqlite$/.exec(name);
+    if (m && (!best || Number(m[1]) > best.version)) best = { file: join(home, name), version: Number(m[1]) };
+  }
+  return best?.file ?? null;
+}
+
+const SQLITE_BUSY_TIMEOUT_MS = 40;
+
+function isSqliteBusy(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = (err as { errcode?: unknown }).errcode;
+  if (typeof code === 'number' && ((code & 0xff) === 5 || (code & 0xff) === 6)) return true;
+  const msg = (err as { message?: unknown }).message;
+  return typeof msg === 'string' && /database (?:table )?is locked|database is busy/i.test(msg);
+}
+
+/**
+ * 在 Codex 状态库的只读快照里执行查询。库不存在或结构不对时返回 null（只警告一次），被写锁占着时返回 'busy'。
+ * DatabaseSync 是同步调用，忙等时间保持极短。
+ */
+export async function stateQuery<T>(root: string, query: (db: import('node:sqlite').DatabaseSync) => T): Promise<T | 'busy' | null> {
+  const file = await codexStateDb(root);
+  if (!file) return null;
+  try {
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(file, { readOnly: true });
+    let inTx = false;
+    try {
+      // PRAGMA busy_timeout 兼容 Node 22 全系列（构造参数 timeout 需 Node 22.16+）
+      db.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
+      db.exec('BEGIN');
+      inTx = true;
+      return query(db);
+    } finally {
+      if (inTx) {
+        try { db.exec('ROLLBACK'); } catch { /* 读事务可能已自动结束 */ }
+      }
+      db.close();
+    }
+  } catch (err) {
+    if (isSqliteBusy(err)) return 'busy';
+    if (!stateWarned) {
+      stateWarned = true;
+      console.warn(`herdr-web: 读不到 Codex 状态库，无法确认 Codex 对话：${(err as Error).message}`);
+    }
+    return null;
+  }
+}
+
+/** Codex 0.174 把标题里的线程 ID 显示为前 29 个字符加 "..."；至少要有前四组才算数。 */
+const TITLE_THREAD_ID = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-)([0-9a-f]{0,12})(\.\.\.|…)?$/i;
+const TITLE_SPINNER = /^[\s●⠀-⣿]+/u;
+
+function titleThreadId(part: string): string | null {
+  const m = TITLE_THREAD_ID.exec(part.replace(TITLE_SPINNER, '').trim());
+  if (!m || (!m[3] && m[2]!.length !== 12)) return null;
+  return (m[1]! + m[2]!).toLowerCase();
+}
+
+/**
+ * 终端标题里 thread-id 项显示的线程 ID（完整或截短的前缀）。标题各项以 " | " 分隔；
+ * 只认单独成段的 ID，出现两个不同的 ID 时不采用。
+ */
+export function codexTitleThreadId(title: string | undefined): string | null {
+  if (!title || title.length > 1024) return null;
+  const ids = new Set(title.split(' | ').map(titleThreadId).filter((id): id is string => id !== null));
+  return ids.size === 1 ? [...ids][0]! : null;
+}
+
+/** 去掉标题里的线程 ID 段：ID 只留在工作站，不发到手机。 */
+export function stripCodexThreadId(title: string): string {
+  return title.split(' | ').filter((part) => titleThreadId(part) === null).join(' | ');
+}
+
+export type CodexThreadMatch =
+  | { status: 'found'; path: string; id: string }
+  | { status: 'pending' }
+  | { status: 'ambiguous' }
+  | { status: 'busy' };
+
+/**
+ * 按标题里的线程 ID（或前缀）在状态库找线程：恰好一条、属于这个目录的用户线程，
+ * 且 rollout_path 指向的文件头与之一致，才算找到。还没写入状态库时是 pending（还没有对话）。
+ */
+export async function findCodexThread(prefix: string, cwd: string, root: string): Promise<CodexThreadMatch> {
+  const id = prefix.toLowerCase();
+  const rows = await stateQuery(root, (db) =>
+    db.prepare('SELECT id, cwd, rollout_path, thread_source FROM threads WHERE id >= ? AND id < ? LIMIT 2').all(id, `${id}~`));
+  if (rows === 'busy') return { status: 'busy' };
+  if (rows === null || rows.length > 1) return { status: 'ambiguous' };
+  const [row] = rows;
+  if (!row) return { status: 'pending' };
+  if (typeof row.id !== 'string' || typeof row.rollout_path !== 'string' || row.cwd !== cwd || row.thread_source !== 'user') {
+    return { status: 'ambiguous' };
+  }
+  const path = await resolveTranscriptFile(row.rollout_path, root);
+  const meta = path && await metadata(path, root);
+  return path && meta && meta.id === row.id && meta.cwd === cwd ? { status: 'found', path, id: row.id } : { status: 'ambiguous' };
+}

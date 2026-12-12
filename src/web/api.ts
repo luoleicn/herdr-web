@@ -229,14 +229,14 @@ export const api = {
   prompt: (paneId: string, text: string, agentId: string, attachments?: string[]) =>
     post<Ok>(`${pane(paneId)}/prompt`, attachments?.length ? { text, attachments, lang: language.value } : { text }, agentId),
   upload: uploadAttachment,
-  keys: (paneId: string, keys: ClientKey[], agentId: string, dialog?: { title: string; detail: string }) =>
+  keys: (paneId: string, keys: ClientKey[], agentId: string, dialog?: { id: string }) =>
     post<Ok>(`${pane(paneId)}/keys`, dialog ? { keys, dialog } : { keys }, agentId),
   text: (paneId: string, text: string, agentId: string) => post<Ok>(`${pane(paneId)}/text`, { text }, agentId),
-  reject: (paneId: string, text: string, agentId: string, dialog?: { title: string; detail: string }) =>
+  reject: (paneId: string, text: string, agentId: string, dialog?: { id: string }) =>
     post<Ok>(`${pane(paneId)}/reject`, { text, dialog }, agentId),
-  answer: (paneId: string, key: string, text: string, agentId: string, dialog: { title: string; detail: string }) =>
+  answer: (paneId: string, key: string, text: string, agentId: string, dialog: { id: string }) =>
     post<Ok>(`${pane(paneId)}/answer`, { key, text, dialog }, agentId),
-  submit: (paneId: string, agentId: string, dialog: { title: string; detail: string }, text?: string) =>
+  submit: (paneId: string, agentId: string, dialog: { id: string }, text?: string) =>
     post<Ok>(`${pane(paneId)}/submit`, text ? { dialog, text } : { dialog }, agentId),
   enrollOptions: (code: string, deviceName: string) =>
     post<{ options: unknown; challengeId: string }>('/auth/enroll/options', { code, deviceName }),

@@ -166,6 +166,26 @@ describe('NewAgent', () => {
     expect(sessions).toHaveBeenLastCalledWith('w1', '导出');
   });
 
+  it('separates no matches from a limited search scope', async () => {
+    vi.spyOn(api, 'sessions').mockResolvedValue({ here: [], other: [], truncated: true });
+    localStorage.setItem('herdr-web:new-agent-tab', 'resume');
+    const page = render(<NewAgent workspaceId="w1" rootPaneId={null} />);
+    await page.findByText('已加载的记录中没有可恢复的会话');
+    fireEvent.input(page.getByPlaceholderText('搜索标题或目录'), { target: { value: '没有这个标题' } });
+    await page.findByText('没有匹配的会话');
+    expect(page.getByText('本次只搜索了部分历史会话。')).toBeTruthy();
+    expect(page.queryByText('会话较多，仅显示部分结果。')).toBeNull();
+  });
+
+  it('handles a truncated list with no installed matching agent', async () => {
+    vi.mocked(api.launchOptions).mockResolvedValue({ ...options, agents: [options.agents[1]!] });
+    vi.spyOn(api, 'sessions').mockResolvedValue({ here: [item({})], other: [], truncated: true });
+    localStorage.setItem('herdr-web:new-agent-tab', 'resume');
+    const page = render(<NewAgent workspaceId="w1" rootPaneId={null} />);
+    await page.findByText('已加载的记录中没有可恢复的会话');
+    expect(page.getByText('本次只检查了部分历史会话。')).toBeTruthy();
+  });
+
   it('says so when no agent is installed', async () => {
     vi.mocked(api.launchOptions).mockResolvedValue({ ...options, agents: [] });
     const { findByText, queryByText } = render(<NewAgent workspaceId="w1" rootPaneId={null} />);

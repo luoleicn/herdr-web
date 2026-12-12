@@ -74,12 +74,14 @@ async function setup(agents: RawAgent[], heartbeatMs = 30_000, errorLog?: ErrorL
   return { app, state, cookie: loginCookie(auth), transcript, auth, config, agentsSvc };
 }
 
-async function connect(cookie: string, origin = 'https://example.com') {
-  const ws = await app!.injectWS('/herdr/api/live', { headers: { host: 'example.com', origin, cookie } });
-  sockets.push(ws);
+async function connect(cookie: string, origin = 'https://example.com', delta = false) {
   const msgs: ServerMsg[] = [];
+  // 缓存快照可能在握手完成的同一刻到达。
+  const ws = await app!.injectWS('/herdr/api/live' + (delta ? '?delta=1' : ''), { headers: { host: 'example.com', origin, cookie } }, {
+    onInit: (socket) => { socket.on('message', (d) => msgs.push(JSON.parse(String(d)) as ServerMsg)); },
+  });
+  sockets.push(ws);
   const closed = new Promise<number>((r) => ws.on('close', (code) => r(code)));
-  ws.on('message', (d) => msgs.push(JSON.parse(String(d)) as ServerMsg));
   return { ws, msgs, closed };
 }
 
@@ -113,6 +115,22 @@ describe('live hub', () => {
     const { msgs } = await connect(cookie);
     await until(() => msgs.length > 0);
     expect(msgs[0]).toMatchObject({ type: 'agents', snapshot: { herdr: 'ok' } });
+  });
+
+  it('negotiates deltas per client and always starts a new connection with the current snapshot', async () => {
+    const { state, cookie } = await setup([agent({ pane_id: 'w1:p1' }), agent({ pane_id: 'w1:p2' })]);
+    const modern = await connect(cookie, undefined, true);
+    const legacy = await connect(cookie);
+    await until(() => modern.msgs.length > 0 && legacy.msgs.length > 0);
+    expect(modern.msgs[0]?.type).toBe('agents');
+    state.agents[1] = agent({ pane_id: 'w1:p2', terminal_title_stripped: 'new' });
+    await until(() => modern.msgs.length >= 2 && legacy.msgs.length >= 2);
+    expect(modern.msgs[1]).toMatchObject({ type: 'agents_delta', changed: [{ paneId: 'w1:p2', title: 'new' }] });
+    expect(modern.msgs[1]).not.toHaveProperty('layout');
+    expect(legacy.msgs[1]!.type).toBe('agents');
+    const next = await connect(cookie, undefined, true);
+    await until(() => next.msgs.length > 0);
+    expect(next.msgs[0]).toEqual(legacy.msgs[1]);
   });
 
   it('logs an unexpected failure while polling and keeps going', async () => {

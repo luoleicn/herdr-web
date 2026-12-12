@@ -56,6 +56,7 @@ export interface SessionItem {
 }
 
 export interface SessionList {
+  truncated?: true;
   here: SessionItem[];
   other: SessionItem[];
 }
@@ -228,6 +229,8 @@ export interface DialogOption {
 }
 
 export interface Dialog {
+  /** 网关签发的可操作卡片标识，纯文本兜底卡片没有。 */
+  id?: string;
   title: string;
   detail: string;
   options: DialogOption[];
@@ -251,7 +254,15 @@ export type ClientMsg =
   | { type: 'watch'; paneId: string | null; terminal: boolean; viewport?: true; after?: number; transcriptId?: string }
   | { type: 'ping' };
 
+export interface AgentsDelta {
+  type: 'agents_delta';
+  changed: AgentSummary[];
+  /** 新增、删除、换组、重排或改名时附带列表结构。 */
+  layout?: Array<{ workspaceId: string; label: string; panes: string[] }>;
+}
+
 export type ServerMsg =
+  | AgentsDelta
   | { type: 'agents'; snapshot: AgentsSnapshot }
   | { type: 'chat_upsert'; paneId: string; items: ChatItem[]; end: number }
   | { type: 'chat_reset'; paneId: string }

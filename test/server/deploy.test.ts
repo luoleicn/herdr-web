@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { proxyScript } from '../../src/server/deploy/diagnose.js';
 import { buildTunnelArgs } from '../../src/server/deploy/tunnel.js';
 import {
   renderNginxLocations,
@@ -35,9 +36,23 @@ describe('deploy rendering', () => {
     ]);
   });
 
+  it('probes the local TLS listener with the public hostname and classifies forwarding errors', () => {
+    const config = testConfig((t) => t.replace('https://example.com', 'https://example.com:8443')
+      .replace('[server]', '[server]\ntls_listen = "127.0.0.1:443"'));
+    const script = proxyScript(config);
+    expect(script).toContain('example.com:8443:127.0.0.1:443');
+    const mock = [
+      'nginx() { test "$1" = -t; }',
+      'curl() { if [[ "$*" = *--connect-to* ]]; then echo 503; return 63; else echo \'{"ok":true}200\'; fi; }',
+    ].join('\n');
+    const run = spawnSync('bash', ['-c', mock + '\n' + script], { encoding: 'utf8' });
+    expect(run.status).toBe(0);
+    expect(run.stdout.trim().split('\n')).toEqual(['forward=ok', 'nginx_config=ok', 'nginx_tls=http-503']);
+  });
+
   it('nginx locations', () => {
     const n = renderNginxLocations(testConfig());
-    expect(n).toContain('location = /herdr { return 301 https://example.com/herdr/; }');
+    expect(n).toContain('location = /herdr { access_log off; return 301 https://example.com/herdr/; }');
     expect(n).toContain('if ($scheme = http) { return 301 https://example.com$request_uri; }');
     const main = n.slice(n.indexOf('location ^~ /herdr/ {'));
     expect(main).toContain('proxy_pass http://127.0.0.1:18080;');
@@ -51,9 +66,17 @@ describe('deploy rendering', () => {
     expect(live).toContain('proxy_intercept_errors off;');
     expect(live).toContain('if ($scheme = http) { return 301 https://example.com$request_uri; }');
     expect(n).not.toContain('/herdr/api/echo');
+    for (const block of n.split(/\nlocation /).slice(1)) {
+      expect(block).toContain('access_log off;');
+      if (block.includes('proxy_pass') || block.startsWith('@herdr_offline')) expect(block).toContain('error_log /dev/null crit;');
+    }
     expect(n).toContain('location @herdr_offline {');
     expect(n).toContain('root /var/www/herdr-web;');
     expect(n).toContain('try_files /offline.html =503;');
+    expect(n).toContain('add_header X-Herdr-Upstream-Status $upstream_status always;');
+    expect(n).toContain('error_page 413 =413 @herdr_too_large;');
+    expect(n).toContain('add_header X-Herdr-Proxy-Error body-too-large always;');
+    expect(n).toContain('return 413 \'{"error":"too_large"}\';');
     expect(n).not.toContain('{{');
   });
 
@@ -219,7 +242,7 @@ describe('deploy rendering', () => {
     const script = renderServerSetup(config, { tunnelPublicKey: pub, nginxLocations, offlineHtml: '' });
     expect(nginxLocations.match(/https:\/\/example\.com:8443\$request_uri/g)).toHaveLength(3);
     expect(nginxLocations.match(/proxy_set_header Host \$http_host;/g)).toHaveLength(3);
-    expect(nginxLocations).toContain('location = /herdr { return 301 https://example.com:8443/herdr/; }');
+    expect(nginxLocations).toContain('location = /herdr { access_log off; return 301 https://example.com:8443/herdr/; }');
     expect(script).toContain('return 301 https://example.com:8443$request_uri;');
     expect(script).toContain('listen 8443 ssl@HTTP2_LISTEN@;');
   });

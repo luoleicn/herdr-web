@@ -5,7 +5,8 @@ export type LiveState = 'connecting' | 'open' | 'offline' | 'paused' | 'hidden' 
 
 export interface LiveOptions {
   url: string;
-  onMessage(m: ServerMsg): void;
+  /** 返回 false 表示本地快照失效，需要重连。 */
+  onMessage(m: ServerMsg): boolean | void;
   onState(s: LiveState): void;
   idleMs?: number;
   doc?: Document;
@@ -21,6 +22,8 @@ export interface LiveHandle {
 
 const BACKOFF = [1000, 2000, 4000, 8000, 16000, 30000];
 const PING_MS = 25_000;
+const CONNECT_MS = 12_000;
+const PONG_MS = 10_000;
 
 export function createLive(o: LiveOptions): LiveHandle {
   const doc = o.doc ?? document;
@@ -34,6 +37,7 @@ export function createLive(o: LiveOptions): LiveHandle {
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let pingTimer: ReturnType<typeof setInterval> | null = null;
+  let deadline: ReturnType<typeof setTimeout> | null = null;
   let closed = false;
 
   const setState = (s: LiveState) => {
@@ -53,16 +57,20 @@ export function createLive(o: LiveOptions): LiveHandle {
     send({ type: 'watch', paneId, terminal, ...(viewport ? { viewport: true } : {}), ...cursor?.() });
   }
 
-  function clearTimers() {
+  function clearConnectionTimers() {
     if (reconnectTimer) clearTimeout(reconnectTimer);
-    if (idleTimer) clearTimeout(idleTimer);
+    if (deadline) clearTimeout(deadline);
     if (pingTimer) clearInterval(pingTimer);
-    reconnectTimer = idleTimer = pingTimer = null;
+    reconnectTimer = deadline = pingTimer = null;
   }
 
   /** 主动断开：不触发重连。 */
   function drop(next: LiveState) {
-    clearTimers();
+    clearConnectionTimers();
+    if (next !== 'offline' && idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
     const s = ws;
     ws = null;
     if (s) {
@@ -77,39 +85,51 @@ export function createLive(o: LiveOptions): LiveHandle {
     idleTimer = setTimeout(() => drop('paused'), idleMs);
   }
 
+  function retry(s: WebSocket) {
+    if (ws !== s || closed) return;
+    drop('offline');
+    const delay = BACKOFF[Math.min(attempt++, BACKOFF.length - 1)]!;
+    reconnectTimer = setTimeout(connect, delay);
+  }
+
   function connect() {
-    if (closed) return;
-    clearTimers();
+    if (closed || doc.visibilityState === 'hidden') return;
+    clearConnectionTimers();
+    // 自动重试与握手成功都不算用户操作，离线时也要按时暂停。
+    if (!idleTimer) armIdle();
     setState('connecting');
     const s = new WS(o.url);
     ws = s;
+    deadline = setTimeout(() => retry(s), CONNECT_MS);
     s.onopen = () => {
+      if (deadline) clearTimeout(deadline);
+      deadline = null;
       setState('open');
       sendWatch();
-      armIdle();
-      pingTimer = setInterval(() => send({ type: 'ping' }), PING_MS);
+      pingTimer = setInterval(() => {
+        // 休眠恢复时定时器可能一起就绪。保留未完成的心跳及其原始超时。
+        if (ws !== s || deadline !== null) return;
+        deadline = setTimeout(() => retry(s), PONG_MS);
+        send({ type: 'ping' });
+      }, PING_MS);
     };
     s.onmessage = (ev: MessageEvent) => {
       try {
         const message = JSON.parse(String(ev.data)) as ServerMsg;
         if (message.type === 'agents') attempt = 0;
-        o.onMessage(message);
+        if (message.type === 'pong' && deadline) {
+          clearTimeout(deadline);
+          deadline = null;
+        }
+        if (o.onMessage(message) === false) retry(s);
       } catch {
         // 忽略无法解析的消息
       }
     };
     s.onclose = (ev: CloseEvent) => {
       if (ws !== s) return;
-      ws = null;
-      clearTimers();
-      if (ev.code === 4401) {
-        setState('unauthorized');
-        return;
-      }
-      setState('offline');
-      const delay = BACKOFF[Math.min(attempt, BACKOFF.length - 1)]!;
-      attempt++;
-      reconnectTimer = setTimeout(connect, delay);
+      if (ev.code === 4401) drop('unauthorized');
+      else retry(s);
     };
   }
 
@@ -129,7 +149,7 @@ export function createLive(o: LiveOptions): LiveHandle {
       sendWatch();
     },
     touch() {
-      if (state === 'open') armIdle();
+      if (state === 'open' || state === 'offline' || state === 'connecting') armIdle();
       else if (state === 'paused') {
         attempt = 0;
         connect();
@@ -137,6 +157,7 @@ export function createLive(o: LiveOptions): LiveHandle {
     },
     resume() {
       if (state === 'paused' || state === 'offline') {
+        armIdle();
         attempt = 0;
         connect();
       }

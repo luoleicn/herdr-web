@@ -64,8 +64,8 @@ describe('api client', () => {
   it('keys can carry the dialog the user saw', async () => {
     const f = respond(200, '{"ok":true}');
     vi.stubGlobal('fetch', f);
-    await api.keys('w1:p1', ['1'], 'agent', { title: 'T', detail: 'D' });
-    expect((f.mock.calls[0]![1] as RequestInit).body).toBe('{"keys":["1"],"dialog":{"title":"T","detail":"D"}}');
+    await api.keys('w1:p1', ['1'], 'agent', { id: 'fixture' });
+    expect((f.mock.calls[0]![1] as RequestInit).body).toBe('{"keys":["1"],"dialog":{"id":"fixture"}}');
   });
 
   it('announces 401 so the app can return to login', async () => {

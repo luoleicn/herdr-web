@@ -1,5 +1,5 @@
 import type { Dialog, ScreenSnapshot } from '../shared/types.js';
-import { DEFAULT_TITLE, parseDialog } from './dialog.js';
+import { DEFAULT_TITLE, dialogId, readDialog } from './dialog.js';
 import type { HerdrClient } from './herdr/client.js';
 import type { PaneReadResult, RawAgent } from './herdr/types.js';
 
@@ -19,7 +19,8 @@ export async function readScreen(herdr: HerdrClient, raw: RawAgent, viewport = f
   let dialog = null;
   if (raw.agent_status === 'blocked') {
     const visible = await readVisible(herdr, raw.pane_id);
-    dialog = parseDialog(visible) ?? fallbackDialog(visible);
+    const parsed = readDialog(visible);
+    dialog = parsed ? { ...parsed.dialog, id: dialogId(parsed) } : fallbackDialog(visible);
   }
   return { paneId: raw.pane_id, text: r.read.text, revision: r.read.revision, dialog, ...(viewport ? { viewport: true } : {}) };
 }

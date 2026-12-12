@@ -24,9 +24,11 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
   const [picker, setPicker] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [sessions, setSessions] = useState<SessionList | null>(null);
+  const [results, setResults] = useState<{ query: string; list: SessionList } | null>(null);
   const [sessionError, setSessionError] = useState('');
   const [query, setQuery] = useState('');
+  const searching = !!query.trim();
+  const sessions = results?.query === query.trim() ? results.list : null;
   const [resuming, setResuming] = useState<SessionItem | null>(null);
   const loadedQuery = useRef<string | null>(null);
   const sessionRequest = useRef(0);
@@ -51,7 +53,7 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
       const request = ++sessionRequest.current;
       setSessionError('');
       api.sessions(props.workspaceId, q || undefined).then(
-        (list) => { if (request === sessionRequest.current) setSessions(list); },
+        (list) => { if (request === sessionRequest.current) setResults({ query: q, list }); },
         (err) => { if (request === sessionRequest.current) setSessionError(launchErrorText(err)); },
       );
     };
@@ -203,7 +205,12 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
           />
           {sessionError && <div class="launch-error">{sessionError}</div>}
           {!sessions && !sessionError && <div class="note">{t('loading')}</div>}
-          {sessions && here.length === 0 && other.length === 0 && <div class="note">{t('noSessions')}</div>}
+          {sessions && here.length === 0 && other.length === 0 ? (
+            <div class="note" role="status">
+              <div>{t(searching ? 'noSessionMatches' : sessions.truncated ? 'noAvailableSessions' : 'noSessions')}</div>
+              {sessions.truncated && <div>{t(searching ? 'limitedSearch' : 'limitedHistory')}</div>}
+            </div>
+          ) : sessions?.truncated && <div class="note">{t('sessionLimit')}</div>}
           {here.length > 0 && (
             <>
               <div class="sect">{t('sessionsHere')}</div>

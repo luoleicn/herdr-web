@@ -1,17 +1,36 @@
 // 手机发来的图片和文件：存在工作站上的私有临时目录里，消息里只带路径。
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readdir, rename, rm, chmod, utimes } from 'node:fs/promises';
-import { dirname, extname, join } from 'node:path';
+import { lstat, mkdir, open, opendir, rename, rm, chmod, utimes } from 'node:fs/promises';
+import { basename, dirname, extname, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { opaqueIdentity } from '../identity.js';
+import { MAX_AGE_MS, uploadFile } from './files.js';
 import { imageMimeOf } from '../transcripts/image-files.js';
 
 export type UploadKind = 'image' | 'file';
 export const UPLOAD_LIMITS: Record<UploadKind, number> = { image: 8 * 1024 * 1024, file: 20 * 1024 * 1024 };
 export const MAX_ATTACHMENTS = 4;
 const MAX_TOTAL = 500 * 1024 * 1024;
-const MAX_AGE_MS = 3 * 24 * 3600 * 1000;
+const MAX_DIRECTORIES = 4096;
+// 允许一次扫描处理超过保留数量的旧目录。子项共用预算，避免异常目录使读取量失去上限。
+const ROOT_SCAN_LIMIT = 2 * MAX_DIRECTORIES;
+const CHILD_SCAN_LIMIT = 4 * MAX_DIRECTORIES;
+
+function missing(err: unknown): null {
+  if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+  throw err;
+}
+
+async function* entries(path: string) {
+  try {
+    const dir = await opendir(path);
+    for await (const entry of dir) yield entry;
+  } catch (err) {
+    missing(err);
+  }
+}
+
 const NAME_MAX = 100;
 const DIR_NAME = /^[a-f0-9]{24}$/;
 const ID = /^([a-f0-9]{24})\.([a-f0-9]{32})$/;
@@ -67,6 +86,9 @@ export interface SavedUpload {
 }
 
 export class UploadStore {
+  // 只串行化配额检查与预留，上传流仍可并发写入。
+  private maintenance: Promise<void> = Promise.resolve();
+  private readonly reserved = new Map<string, number>();
   private readonly now: () => number;
   private readonly maxTotal: number;
   private readonly maxAge: number;
@@ -100,10 +122,16 @@ export class UploadStore {
     const limit = UPLOAD_LIMITS[opts.kind];
     if (!Number.isSafeInteger(opts.size) || opts.size < 1 || opts.size > limit) throw new UploadError('too_large', 413);
     const root = await this.ensureRoot();
-    await this.cleanup(opts.size);
     const dirName = randomBytes(12).toString('hex');
     const dir = join(root, dirName);
-    await mkdir(dir, { mode: 0o700 });
+    await this.exclusive(async () => {
+      await this.makeRoom(opts.size);
+      await mkdir(dir, { mode: 0o700 }).catch((err) => {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new UploadError('upload_busy', 503);
+        throw err;
+      });
+      this.reserved.set(dir, opts.size);
+    });
     try {
       let name = cleanName(opts.name, opts.kind);
       let path = join(dir, name);
@@ -114,7 +142,7 @@ export class UploadStore {
           const buf = chunk as Buffer;
           written += buf.length;
           if (written > opts.size) throw new UploadError('too_large', 413);
-          await file.write(buf);
+          await file.writeFile(buf);
         }
       } finally {
         await file.close();
@@ -140,6 +168,8 @@ export class UploadStore {
     } catch (err) {
       await rm(dir, { recursive: true, force: true });
       throw err;
+    } finally {
+      this.reserved.delete(dir);
     }
   }
 
@@ -150,46 +180,76 @@ export class UploadStore {
     const expected = Buffer.from(this.sign(m[1]!, deviceId).slice(25));
     const given = Buffer.from(m[2]!);
     if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
-    const dir = join(this.d.root, m[1]!);
-    try {
-      const st = await lstat(dir);
-      if (!st.isDirectory() || st.isSymbolicLink()) return null;
-      const entries = await readdir(dir);
-      if (entries.length !== 1) return null;
-      const path = join(dir, entries[0]!);
-      return (await lstat(path)).isFile() ? { path, name: entries[0]! } : null;
-    } catch {
-      return null;
-    }
+    const file = await uploadFile(this.root, m[1]!, this.now(), this.maxAge).catch(() => null);
+    return file ? { path: file, name: basename(file) } : null;
   }
 
-  /** 删掉过期的上传，并在总量超出时从最旧的删起。只碰网关自己建的随机子目录，不跟随符号链接。 */
-  async cleanup(incoming = 0): Promise<void> {
-    const names = await readdir(this.d.root).catch(() => [] as string[]);
+  private exclusive(run: () => Promise<void>): Promise<void> {
+    const result = this.maintenance.then(run);
+    this.maintenance = result.catch(() => {});
+    return result;
+  }
+
+  cleanup(): Promise<void> {
+    return this.exclusive(async () => {
+      if (!await lstat(this.root).catch(missing)) return;
+      await assertPrivateDir(this.root);
+      await this.makeRoom(0);
+    });
+  }
+
+  private async makeRoom(incoming: number): Promise<void> {
+    // 在扫描中途完成的流仍按预留大小计一次。
+    const active = new Map(this.reserved);
+    const reserved = [...active.values()].reduce((a, b) => a + b, 0);
+    if (reserved + incoming > this.maxTotal) throw new UploadError('upload_busy', 503);
     const now = this.now();
     const live: Array<{ dir: string; at: number; size: number }> = [];
-    for (const name of names) {
-      if (!DIR_NAME.test(name)) continue;
-      const dir = join(this.d.root, name);
-      const st = await lstat(dir).catch(() => null);
-      if (!st?.isDirectory() || st.isSymbolicLink()) continue;
-      if (now - st.mtimeMs > this.maxAge) {
+    let scanned = 0;
+    let remaining = CHILD_SCAN_LIMIT;
+    let complete = true;
+    for await (const entry of entries(this.root)) {
+      if (++scanned > ROOT_SCAN_LIMIT) {
+        complete = false;
+        break;
+      }
+      if (!DIR_NAME.test(entry.name) || !entry.isDirectory()) continue;
+      const dir = join(this.root, entry.name);
+      if (active.has(dir)) continue;
+      const st = await lstat(dir).catch(missing);
+      if (!st?.isDirectory()) continue;
+      if (now - st.mtimeMs >= this.maxAge) {
         await rm(dir, { recursive: true, force: true });
         continue;
       }
+      // 工具可能在附件旁写入缩略图。统计所有普通文件，不跟随链接。
       let size = 0;
-      for (const entry of await readdir(dir).catch(() => [] as string[])) {
-        const f = await lstat(join(dir, entry)).catch(() => null);
-        if (f?.isFile()) size += f.size;
+      const pending = [dir];
+      while (pending.length && remaining > 0) {
+        const folder = pending.pop()!;
+        for await (const child of entries(folder)) {
+          if (--remaining < 0) break;
+          const path = join(folder, child.name);
+          const f = await lstat(path).catch(missing);
+          if (f?.isFile()) size += f.size;
+          else if (f?.isDirectory()) pending.push(path);
+        }
       }
+      if (pending.length || remaining < 0) complete = false;
       live.push({ dir, at: st.mtimeMs, size });
     }
+    // 无法接收新上传时不为它提前删除有效文件，仍可回收已有的超额部分。
+    const requested = complete ? incoming : 0;
     live.sort((a, b) => a.at - b.at);
-    let total = live.reduce((sum, u) => sum + u.size, 0) + incoming;
+    let total = live.reduce((sum, u) => sum + u.size, reserved + requested);
+    let slots = live.length + active.size + Number(requested > 0);
     for (const u of live) {
-      if (total <= this.maxTotal) break;
+      if (total <= this.maxTotal && slots <= MAX_DIRECTORIES) break;
       await rm(u.dir, { recursive: true, force: true });
       total -= u.size;
+      slots--;
     }
+    // 超出整次扫描预算时，已完成的过期清理仍然有效；无法核实空间时不接收新文件。
+    if (incoming && (!complete || slots > MAX_DIRECTORIES)) throw new UploadError('upload_busy', 503);
   }
 }
