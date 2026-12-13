@@ -12,24 +12,44 @@ import { codexTitleThreadId, stripCodexThreadId } from '../transcripts/codex.js'
 import { parseDialog } from '../dialog.js';
 import { readVisible } from '../screen.js';
 import { isPendingReason, locateTranscript, procStartMs, type TranscriptRef } from './locate.js';
-import type { SeenStore } from './seen.js';
 import { opaqueIdentity } from '../identity.js';
 
 export const SUPPORTED_PROTOCOLS = [22];
+export const RECENTLY_DONE_MS = 10 * 60_000;
 const PROTOCOL_RECHECK_MS = 60_000;
 const REF_TTL_MS = 30_000;
 const AGY_LOG_PENDING_MS = 1500;
 const PREVIEW_MAX = 120;
 const READY_CACHE_MS = 10_000;
 const SUMMARY_CONCURRENCY = 4;
+const MAX_CACHE_PANES = 256;
 type ProcessOwner = { pid: number | null; started: number | null };
+type ChangeState = { seq: number; status: AgentStatus; at: number | null; blockedAt: number | null };
+type CompletionState = {
+  seq: number;
+  terminalId: string | null;
+  agent: string;
+  session: string;
+  path: string | null;
+  at: number | null;
+  invalidated: boolean;
+};
+type SortMeta = { blockedAt: number | null; completedAt: number | null; startedAt: number | null };
+
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max = MAX_CACHE_PANES): void {
+  if (map.has(key)) map.delete(key);
+  else if (map.size >= max) {
+    const oldest = map.keys().next();
+    if (!oldest.done) map.delete(oldest.value);
+  }
+  map.set(key, value);
+}
 
 export type DialogParser = (screen: string) => Dialog | null;
 
 export interface AgentServiceDeps {
   herdr: HerdrClient;
   config: Config;
-  seen: SeenStore;
   now?: () => number;
   dialogParser?: DialogParser;
   procStart?: (pid: number) => Promise<number | null>;
@@ -51,10 +71,13 @@ function clip(s: string): string {
 export class AgentService {
   private protocolOk: boolean | null = null;
   private protocolCheckedAt = 0;
+  private lastListAt: number | null = null;
+  private refsGeneration = 0;
   private readonly refs = new Map<string, { key: string; ref: TranscriptRef; at: number }>();
+  private readonly refSeq = new Map<string, number>();
   private readonly previews = new Map<string, { key: string; text: string }>();
-  private readonly changes = new Map<string, { seq: number; at: number | null }>();
-  private readonly completions = new Map<string, { seq: number; terminalId?: string }>();
+  private readonly changes = new Map<string, ChangeState>();
+  private readonly completions = new Map<string, CompletionState>();
   /** 运行中的窗格这一轮读到哪了；不再运行就丢掉。 */
   private readonly turns = new Map<string, { path: string; state: TurnState }>();
   private ready: { ok: boolean; at: number } | null = null;
@@ -98,7 +121,9 @@ export class AgentService {
         this.protocolCheckedAt = this.now();
         // herdr 可能已重启或升级：pane id 会复用，缓存一并作废
         // 这一轮读到的位置不用作废：沿用前会核对对话记录的路径和文件身份
+        this.refsGeneration++;
         this.refs.clear();
+        this.refSeq.clear();
         this.previews.clear();
       }
       if (!this.protocolOk) return { herdr: 'incompatible', displayName, groups: [] };
@@ -110,24 +135,28 @@ export class AgentService {
       if (!Array.isArray(ws?.workspaces)) throw new HerdrShapeError('workspace.list: workspaces is not an array');
       const agents = normalizeAgents(al);
       const liveIds = new Set(agents.map((a) => a.pane_id));
-      for (const cache of [this.refs, this.previews, this.changes, this.completions, this.turns]) {
+      for (const cache of [this.refs, this.refSeq, this.previews, this.changes, this.completions, this.turns]) {
         for (const id of cache.keys()) if (!liveIds.has(id)) cache.delete(id);
       }
+      const pollGap = this.lastListAt === null ? null : Math.max(0, this.now() - this.lastListAt);
       const summaries: AgentSummary[] = [];
+      const meta = new Map<string, SortMeta>();
       for (let i = 0; i < agents.length; i += SUMMARY_CONCURRENCY) {
-        const batch = await Promise.allSettled(agents.slice(i, i + SUMMARY_CONCURRENCY).map((a) => this.summarize(a)));
+        const batch = await Promise.allSettled(agents.slice(i, i + SUMMARY_CONCURRENCY).map((a) => this.summarize(a, pollGap)));
         for (const item of batch) {
           if (item.status === 'rejected') throw item.reason;
-          summaries.push(item.value);
+          summaries.push(item.value.summary);
+          meta.set(item.value.summary.paneId, item.value.meta);
         }
       }
+      this.lastListAt = this.now();
       const groups: WorkspaceGroup[] = [...ws.workspaces]
         .sort((a, b) => a.number - b.number)
         .map((w) => ({
           workspaceId: w.workspace_id,
           label: w.label,
           agents: summaries.filter((s) => s.workspaceId === w.workspace_id)
-            .sort((a, b) => compareAgents(a, b, (s) => this.changes.get(s.paneId)?.at ?? null)),
+            .sort((a, b) => compareAgents(a, b, (id) => meta.get(id))),
         }));
       return { herdr: 'ok', displayName, groups };
     } catch (e) {
@@ -135,9 +164,12 @@ export class AgentService {
         this.protocolOk = null;
         return { herdr: 'unavailable', displayName, groups: [] };
       }
-      // 返回结构和预期不符：多半是 herdr 版本变了
-      this.protocolOk = null;
-      return { herdr: 'incompatible', displayName, groups: [] };
+      if (e instanceof HerdrShapeError) {
+        // 返回结构和预期不符：多半是 herdr 版本变了
+        this.protocolOk = null;
+        return { herdr: 'incompatible', displayName, groups: [] };
+      }
+      throw e;
     }
   }
 
@@ -211,26 +243,12 @@ export class AgentService {
     return this.refs.get(paneId)?.ref;
   }
 
-  markSeen(paneId: string, raw?: RawAgent): void {
-    if (raw) {
-      const seq = raw.completion_seq ?? 0;
-      this.completions.set(paneId, { seq, terminalId: raw.terminal_id });
-      this.d.seen.set(paneId, seq, raw.terminal_id);
-      return;
-    }
-    const known = this.completions.get(paneId);
-    if (!known) return;
-    this.d.seen.set(paneId, known.seq, known.terminalId);
-  }
-
-  private async summarize(a: RawAgent): Promise<AgentSummary> {
+  private async summarize(a: RawAgent, pollGap: number | null): Promise<{ summary: AgentSummary; meta: SortMeta }> {
     const ref = await this.ref(a);
-    const seq = a.completion_seq ?? 0;
-    this.completions.set(a.pane_id, { seq, terminalId: a.terminal_id });
-    const seenSeq = this.d.seen.baseline(a.pane_id, seq, a.terminal_id);
-    const observedAt = this.observe(a);
+    const observed = this.observe(a);
     const opened = ref.format ? await openTranscript(ref).catch(() => null) : null;
-    const lastActivityAt = opened?.mtimeMs ?? observedAt;
+    const completion = this.trackCompletion(a, ref, opened, pollGap);
+    const lastActivityAt = opened?.mtimeMs ?? completion.completedAt ?? observed.at;
     let turn: TurnState | null = null;
     let preview: string;
     try {
@@ -238,7 +256,7 @@ export class AgentService {
         const cached = this.turns.get(a.pane_id);
         turn = await readOpenedTurn(opened, FORMATS[ref.format], cached?.path === ref.path ? cached.state : undefined)
           .catch(() => null);
-        if (turn) this.turns.set(a.pane_id, { path: ref.path, state: turn });
+        if (turn) setBounded(this.turns, a.pane_id, { path: ref.path, state: turn });
       }
       preview = turn ? turn.action ?? '' : await this.preview(a, ref, opened);
     } finally {
@@ -246,7 +264,7 @@ export class AgentService {
     }
     // 等你确认时这一轮还没结束：留着读到的位置，回到运行中接着数
     if (!turn && a.agent_status !== 'blocked') this.turns.delete(a.pane_id);
-    return {
+    const summary: AgentSummary = {
       paneId: a.pane_id,
       workspaceId: a.workspace_id,
       kind: a.agent,
@@ -257,23 +275,91 @@ export class AgentService {
       status: a.agent_status,
       preview,
       lastActivityAt,
-      unseen: seq > seenSeq && (a.agent_status === 'done' || a.agent_status === 'idle'),
+      recentlyDone: completion.recentlyDone,
       chatMode: ref.format ? 'chat' : 'terminal',
-      ...(turn ? { turn: { steps: turn.steps, startedAt: turn.startedAt ?? observedAt } } : {}),
+      ...(turn ? { turn: { steps: turn.steps, startedAt: turn.startedAt ?? observed.at } } : {}),
+    };
+    return {
+      summary,
+      meta: { blockedAt: observed.blockedAt, completedAt: completion.completedAt, startedAt: observed.at },
     };
   }
 
-  private observe(a: RawAgent): number | null {
+  private observe(a: RawAgent): { at: number | null; blockedAt: number | null } {
     const prev = this.changes.get(a.pane_id);
     if (!prev) {
-      this.changes.set(a.pane_id, { seq: a.state_change_seq, at: null });
-      return null;
+      setBounded(this.changes, a.pane_id, { seq: a.state_change_seq, status: a.agent_status, at: null, blockedAt: null });
+      return { at: null, blockedAt: null };
     }
-    if (prev.seq !== a.state_change_seq) {
+    const now = this.now();
+    const seqChanged = prev.seq !== a.state_change_seq;
+    const statusChanged = prev.status !== a.agent_status;
+    if (seqChanged) {
       prev.seq = a.state_change_seq;
-      prev.at = this.now();
+      prev.at = now;
     }
-    return prev.at;
+    if (a.agent_status === 'blocked') {
+      if (statusChanged || seqChanged) prev.blockedAt = now;
+    } else {
+      prev.blockedAt = null;
+    }
+    prev.status = a.agent_status;
+    return { at: prev.at, blockedAt: prev.blockedAt };
+  }
+
+  private trackCompletion(
+    a: RawAgent,
+    ref: TranscriptRef,
+    opened: OpenTranscript | null,
+    pollGap: number | null,
+  ): { recentlyDone: boolean; completedAt: number | null } {
+    const seq = typeof a.completion_seq === 'number' && Number.isSafeInteger(a.completion_seq) && a.completion_seq > 0
+      ? a.completion_seq : 0;
+    const terminalId = a.terminal_id ?? null;
+    const titleId = a.agent === 'codex' ? codexTitleThreadId(a.terminal_title_stripped) : null;
+    const session = JSON.stringify(a.agent === 'codex' ? titleId : [a.agent_session?.kind ?? null, a.agent_session?.value ?? null]);
+    const path = ref.format ? ref.path : null;
+    const pending = ref.format === null && isPendingReason(ref.reason);
+    const finishable = a.agent_status === 'done' || a.agent_status === 'idle';
+    const prev = this.completions.get(a.pane_id);
+    const now = this.now();
+
+    let at: number | null = null;
+    let invalidated = false;
+    let storedPath = path;
+
+    if (!prev) {
+      if (seq > 0 && finishable) at = opened?.mtimeMs ?? null;
+      else invalidated = !finishable;
+    } else if (seq > 0 && seq !== prev.seq) {
+      // 观测到新一轮完成（含重启后序号归零再递增）
+      if (finishable) {
+        if (opened) at = opened.mtimeMs;
+        else if (pollGap !== null && pollGap <= RECENTLY_DONE_MS) at = now;
+      } else {
+        invalidated = true;
+      }
+    } else if (!finishable) {
+      // 开始新一轮工作、进入等待确认或状态未知：退出「刚完成」
+      invalidated = true;
+    } else {
+      const switched =
+        prev.terminalId !== terminalId ||
+        prev.agent !== a.agent ||
+        prev.session !== session ||
+        (prev.path !== null && path !== prev.path && !(path === null && pending));
+      if (switched) {
+        invalidated = true;
+      } else {
+        invalidated = prev.invalidated;
+        at = prev.at;
+        if (path === null && pending) storedPath = prev.path;
+      }
+    }
+
+    setBounded(this.completions, a.pane_id, { seq, terminalId, agent: a.agent, session, path: storedPath, at, invalidated });
+    const recentlyDone = finishable && !invalidated && seq > 0 && at !== null && now - at <= RECENTLY_DONE_MS;
+    return { recentlyDone, completedAt: recentlyDone ? at : null };
   }
 
   private async ref(a: RawAgent): Promise<TranscriptRef> {
@@ -288,8 +374,13 @@ export class AgentService {
     if (cached && cached.key === key && (cached.ref.format === 'claude' || this.now() - cached.at < ttl)) {
       return cached.ref;
     }
+    const gen = this.refsGeneration;
+    const seq = (this.refSeq.get(a.pane_id) ?? 0) + 1;
+    setBounded(this.refSeq, a.pane_id, seq);
     const ref = await locateTranscript(a, { herdr: this.d.herdr, config: this.d.config });
-    this.refs.set(a.pane_id, { key, ref, at: this.now() });
+    if (gen === this.refsGeneration && this.refSeq.get(a.pane_id) === seq) {
+      setBounded(this.refs, a.pane_id, { key, ref, at: this.now() });
+    }
     return ref;
   }
 
@@ -315,27 +406,34 @@ export class AgentService {
       if (e instanceof HerdrUnavailableError) throw e;
       text = '';
     }
-    this.previews.set(a.pane_id, { key, text });
+    setBounded(this.previews, a.pane_id, { key, text });
     return text;
   }
 }
 
-const RANK: Record<AgentStatus, number> = { blocked: 0, working: 2, done: 3, idle: 3, unknown: 3 };
+const RANK: Record<AgentStatus, number> = { blocked: 0, working: 2, done: 3, idle: 3, unknown: 4 };
 
 function tier(s: AgentSummary): number {
-  return s.unseen && s.status !== 'blocked' ? 1 : RANK[s.status];
+  return s.recentlyDone && s.status !== 'blocked' ? 1 : RANK[s.status];
+}
+
+function sortTimestamp(s: AgentSummary, meta: SortMeta | undefined): number | null {
+  if (s.status === 'blocked') return meta?.blockedAt ?? s.lastActivityAt;
+  if (s.recentlyDone) return meta?.completedAt ?? s.lastActivityAt;
+  if (s.status === 'working') return s.turn?.startedAt ?? meta?.startedAt ?? null;
+  return s.lastActivityAt;
 }
 
 /**
- * 先按级别（等你处理、完成未读、运行中、其他），级别内新的在前：
- * 运行中的按这一轮开始的时间（运行时不停写记录，按最后活动排会来回跳），其余按卡片上的最后活动时间。
- * 时间未知的排在后面，再按窗格创建顺序。
+ * 先按 5 级优先级（等待确认、刚完成、运行中、已完成/空闲、状态未知），同级内时间新的在前：
+ * 等待确认按进入等待时间（冷启动回退最后活动时间），刚完成按完成时间，运行中按本轮开始时间，其余按最后活动时间。
+ * 时间未知的排在后面，时间相同时按窗格创建顺序。
  */
-function compareAgents(a: AgentSummary, b: AgentSummary, startedAt: (s: AgentSummary) => number | null): number {
+function compareAgents(a: AgentSummary, b: AgentSummary, metaOf: (paneId: string) => SortMeta | undefined): number {
   const byTier = tier(a) - tier(b);
   if (byTier !== 0) return byTier;
-  const ta = a.status === 'working' ? startedAt(a) : a.lastActivityAt;
-  const tb = b.status === 'working' ? startedAt(b) : b.lastActivityAt;
+  const ta = sortTimestamp(a, metaOf(a.paneId));
+  const tb = sortTimestamp(b, metaOf(b.paneId));
   if (ta !== tb) {
     if (ta === null) return 1;
     if (tb === null) return -1;

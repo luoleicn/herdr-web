@@ -6,7 +6,6 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/server/http/app.js';
 import { launchRoutes } from '../../src/server/http/launch-routes.js';
 import { AgentService } from '../../src/server/agents/service.js';
-import { SeenStore } from '../../src/server/agents/seen.js';
 import { HerdrClient } from '../../src/server/herdr/client.js';
 import { AgentDetector } from '../../src/server/launch/agents.js';
 import { SessionCatalog } from '../../src/server/launch/sessions.js';
@@ -78,7 +77,7 @@ async function setup(extra: Record<string, Handler> = {}) {
   });
   const herdr = new HerdrClient({ socketPath: fake.socketPath, timeoutMs: 1000 });
   const auth = authDeps(config);
-  const agents = new AgentService({ herdr, config, seen: new SeenStore(join(config.paths.dataDir, 'seen.json')), procStart: async (pid) => pid * 100 });
+  const agents = new AgentService({ herdr, config, procStart: async (pid) => pid * 100 });
   app = await buildApp({
     config,
     staticDir: staticDir(),

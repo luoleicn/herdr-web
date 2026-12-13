@@ -44,14 +44,18 @@ describe('agent list ui', () => {
     expect(plain.container.querySelector('.p')!.textContent).toBe('进行中 · 先看一下');
   });
 
-  it('marks an unread result with a tag before its status', () => {
-    const { container, getByText } = render(<AgentCard agent={summary({ paneId: 'w1:p4', status: 'idle', unseen: true })} now={0} />);
-    expect(getByText('未读').classList.contains('unread-tag')).toBe(true);
-    expect(container.querySelector('.p')!.textContent).toMatch(/^未读\s*空闲/);
+  it('shows 刚完成 for recentlyDone agents regardless of done/idle status', () => {
+    const { container, getByText } = render(<AgentCard agent={summary({ paneId: 'w1:p4', status: 'idle', recentlyDone: true })} now={0} />);
+    expect(getByText('刚完成').classList.contains('done')).toBe(true);
+    expect(container.querySelector('.p')!.textContent).toMatch(/^刚完成\s*·/);
     cleanup();
-    const read = render(<AgentCard agent={summary({ paneId: 'w1:p5', status: 'idle', unseen: false })} now={0} />);
-    expect(read.queryByText('未读')).toBeNull();
-    expect(read.container.querySelector('.p')!.textContent).toMatch(/^空闲/);
+    const older = render(<AgentCard agent={summary({ paneId: 'w1:p5', status: 'idle', recentlyDone: false })} now={0} />);
+    expect(older.queryByText('刚完成')).toBeNull();
+    expect(older.container.querySelector('.p')!.textContent).toMatch(/^空闲/);
+    cleanup();
+    const olderDone = render(<AgentCard agent={summary({ paneId: 'w1:p6', status: 'done', recentlyDone: false })} now={0} />);
+    expect(olderDone.queryByText('刚完成')).toBeNull();
+    expect(olderDone.container.querySelector('.p')!.textContent).toMatch(/^完成/);
   });
 
   it('renders the Antigravity CLI icon for agy', () => {
@@ -91,6 +95,8 @@ describe('agent list ui', () => {
     expect(container.textContent).toContain('没有 agent');
     fireEvent.click(within(container.querySelector('.chips') as HTMLElement).getByText('进行中'));
     expect(container.querySelectorAll('.item')).toHaveLength(2);
+    fireEvent.click(within(container.querySelector('.chips') as HTMLElement).getByText('刚完成'));
+    expect(container.querySelectorAll('.item')).toHaveLength(1);
   });
 
   it('follows the system until a theme is chosen and restores the saved choice', () => {

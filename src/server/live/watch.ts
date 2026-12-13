@@ -48,11 +48,11 @@ export interface Watch {
   end: number | null;
   transcriptId: string | null;
   chat: Extract<TranscriptRef, { path: string }> | null;
+  cwd: string | null;
   checked: { size: number; mtimeMs: number } | null;
   chatBusy: boolean;
   screenKey: string | null;
   activityKey: string | null;
-  seen: boolean;
 }
 
 export class WatchPoll {
@@ -92,12 +92,14 @@ export class WatchPoll {
     watch.chatBusy = true;
     try {
       let ref = this.d.agents.cachedTranscript(watch.paneId);
-      let cwd = this.feed.agents.get(watch.paneId)?.cwd;
+      const liveCwd = this.feed.agents.get(watch.paneId)?.cwd;
+      if (liveCwd !== undefined) watch.cwd = liveCwd;
       if (!watch.chat) {
         const target = await sharedRead(reads.resolve, watch.paneId, () => this.d.agents.resolve(watch.paneId));
         ref = target?.transcript;
-        cwd = target?.raw.cwd ?? cwd;
+        if (target?.raw.cwd !== undefined) watch.cwd = target.raw.cwd;
       }
+      const cwd = watch.cwd ?? undefined;
       if (client.watch !== watch) return;
       if ((!ref && this.feed.available && !this.statusOf(watch.paneId)) || (ref && !ref.format)) {
         this.resetChat(client, watch);
@@ -167,10 +169,6 @@ export class WatchPoll {
   private async tickClient(c: Client, reads: WatchReads): Promise<void> {
     const watch = c.watch;
     if (!watch || !this.clients.has(c)) return;
-    if (!watch.seen && this.statusOf(watch.paneId)) {
-      watch.seen = true;
-      try { this.d.agents.markSeen(watch.paneId); } catch { /* Read receipts must not interrupt live updates. */ }
-    }
     await Promise.allSettled([this.tickChat(c, watch, reads), this.tickView(c, watch, reads)]);
   }
 }

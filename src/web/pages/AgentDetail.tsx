@@ -91,7 +91,11 @@ export function AgentDetail(props: AgentContext) {
           <div class="t">{agent?.title ?? paneId}</div>
           <div class="p">{agent ? `${name} · ${agent.cwdName}` : t('agentGone')}</div>
         </div>
-        {agent && <span class={`pill ${agent.status}`}>{statusLabel(agent.status)}</span>}
+        {agent && (
+          <span class={`pill ${agent.recentlyDone ? 'done' : agent.status}`}>
+            {agent.recentlyDone ? t('recentlyDone') : statusLabel(agent.status)}
+          </span>
+        )}
       </div>
       {working && agent?.turn && <TurnLine agent={agent} />}
       {notice && (

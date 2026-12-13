@@ -2,8 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { appendFileSync, mkdtempSync, mkdirSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AgentService } from '../../src/server/agents/service.js';
-import { SeenStore } from '../../src/server/agents/seen.js';
+import { AgentService, RECENTLY_DONE_MS } from '../../src/server/agents/service.js';
 import { HerdrClient } from '../../src/server/herdr/client.js';
 import type { RawAgent } from '../../src/server/herdr/types.js';
 import { startFakeHerdr, type FakeHerdr } from '../helpers/fakeHerdr.js';
@@ -68,7 +67,6 @@ async function setup(s: Setup) {
   const svc = new AgentService({
     herdr: new HerdrClient({ socketPath: fake.socketPath, timeoutMs: 1000 }),
     config,
-    seen: new SeenStore(join(config.paths.dataDir, 'seen.json')),
     dialogParser: () => ({ title: '需要你确认', detail: 'rm -rf dist\n更多', options: [] }),
     now: () => clock.now,
   });
@@ -96,52 +94,76 @@ describe('AgentService', () => {
     ]);
   });
 
-  it('groups and sorts', async () => {
-    const { svc } = await setup({
+  it('groups and sorts across all 5 priority tiers', async () => {
+    const { svc, config } = await setup({
       agents: [
         agent({ pane_id: 'w1:p1', agent_status: 'idle' }),
         agent({ pane_id: 'w1:p2', agent_status: 'blocked' }),
         agent({ pane_id: 'w1:p3', agent_status: 'working' }),
-        agent({ pane_id: 'w1:p4', agent_status: 'done', completion_seq: 5 }),
+        agent({ pane_id: 'w1:p4', agent_status: 'done', completion_seq: 5, agent_session: sess('sess-recent') }),
+        agent({ pane_id: 'w1:p5', agent_status: 'unknown', agent_session: sess('sess-unknown') }),
         agent({ pane_id: 'w2:p1', agent_status: 'idle' }),
       ],
     });
+    const recent = join(config.paths.claudeProjects, '-repo-my-project', 'sess-recent.jsonl');
+    writeFileSync(recent, [prompt('跑测试'), reply('完成')].join('\n') + '\n');
+    utimesSync(recent, (clock.now - 2 * 60_000) / 1000, (clock.now - 2 * 60_000) / 1000);
+    const unk = join(config.paths.claudeProjects, '-repo-my-project', 'sess-unknown.jsonl');
+    writeFileSync(unk, [prompt('旧任务'), reply('好')].join('\n') + '\n');
+    utimesSync(unk, clock.now / 1000, clock.now / 1000);
+
     const snap = await svc.list();
     expect(snap.herdr).toBe('ok');
     expect(snap.displayName).toBe('my-workstation');
     expect(snap.groups.map((g) => g.label)).toEqual(['my-project', 'infra']);
-    expect(snap.groups[0]!.agents.map((a) => a.paneId)).toEqual(['w1:p2', 'w1:p4', 'w1:p3', 'w1:p1']);
+    expect(snap.groups[0]!.agents.map((a) => a.paneId)).toEqual(['w1:p2', 'w1:p4', 'w1:p3', 'w1:p1', 'w1:p5']);
+    expect(snap.groups[0]!.agents[1]!.recentlyDone).toBe(true);
   });
 
-  it('orders each tier by latest activity and running agents by when they started, newest first', async () => {
-    const chat = (pane: string, session: string, status: RawAgent['agent_status'] = 'idle', seq = 1) =>
-      agent({ pane_id: pane, agent_status: status, state_change_seq: seq, agent_session: sess(session) });
+  it('orders each tier by its own timestamp, newest first', async () => {
+    const chat = (pane: string, session: string, status: RawAgent['agent_status'] = 'idle', seq = 1, completion?: number) =>
+      agent({ pane_id: pane, agent_status: status, state_change_seq: seq, ...(completion ? { completion_seq: completion } : {}), agent_session: sess(session) });
     const { svc, state, config } = await setup({
-      agents: [chat('w1:p1', 'sess-old'), chat('w1:p2', 'sess-new'), chat('w1:p3', 'sess-first'),
-        chat('w1:pA', 'sess-second'), chat('w1:p4', 'sess-unknown', 'working')],
+      agents: [
+        chat('w1:p1', 'sess-old'),
+        chat('w1:p2', 'sess-new'),
+        chat('w1:p3', 'sess-first'),
+        chat('w1:pA', 'sess-second'),
+        agent({ pane_id: 'w1:p4', agent_status: 'working' }),
+        agent({ pane_id: 'w1:p5', agent_status: 'blocked' }),
+        agent({ pane_id: 'w1:p6', agent_status: 'blocked' }),
+      ],
     });
-    const written = (session: string, at: number) => {
+    const written = (session: string, at: number, record = prompt('合成任务')) => {
       const file = join(config.paths.claudeProjects, '-repo-my-project', `${session}.jsonl`);
-      writeFileSync(file, prompt('合成任务') + '\n');
+      writeFileSync(file, record + '\n');
       utimesSync(file, at / 1000, at / 1000);
+      return file;
     };
+    const promptAt = (iso: string) => JSON.stringify({
+      type: 'user', uuid: `u-${iso}`, timestamp: iso, isSidechain: false, message: { role: 'user', content: '合成任务' },
+    });
     written('sess-old', clock.now - 50_000);
     written('sess-new', clock.now - 10_000);
-    written('sess-first', clock.now - 60_000);
-    written('sess-second', clock.now - 60_000);
-    written('sess-unknown', clock.now);
+    const firstFile = written('sess-first', clock.now - 60_000, promptAt('2026-12-05T06:01:00.000Z'));
+    written('sess-second', clock.now - 60_000, promptAt('2026-12-05T06:02:00.000Z'));
     const order = async () => (await svc.list()).groups[0]!.agents.map((a) => a.paneId);
     await order();
-    // p3 starts first, pA a second later; p4 was already running before the gateway saw it
+    // p5 enters blocked again later than p6, so p5 sorts ahead of p6
+    clock.now += 1000;
+    state.agents = state.agents.map((a) => (a.pane_id === 'w1:p5' ? { ...a, state_change_seq: 2 } : a));
+    await order();
+    // p3 and pA start working; p4 has no prompt/observed start time so falls to the back of working
     clock.now += 1000;
     state.agents = state.agents.map((a) => (a.pane_id === 'w1:p3' ? { ...a, agent_status: 'working', state_change_seq: 2 } : a));
     await order();
     clock.now += 1000;
     state.agents = state.agents.map((a) => (a.pane_id === 'w1:pA' ? { ...a, agent_status: 'working', state_change_seq: 2 } : a));
     await order();
-    // p3 keeps writing: its activity is now the newest, but it started earlier than pA
-    written('sess-first', clock.now + 5000);
-    expect(await order()).toEqual(['w1:pA', 'w1:p3', 'w1:p4', 'w1:p2', 'w1:p1']);
+    // p3 keeps writing replies: its file mtime is newest, but its turn started earlier than pA
+    appendFileSync(firstFile, reply('继续输出') + '\n');
+    utimesSync(firstFile, (clock.now + 5000) / 1000, (clock.now + 5000) / 1000);
+    expect(await order()).toEqual(['w1:p5', 'w1:p6', 'w1:pA', 'w1:p3', 'w1:p4', 'w1:p2', 'w1:p1']);
   });
 
   it('breaks ties by pane creation order, reading herdr pane numbers as base 36', async () => {
@@ -247,46 +269,59 @@ describe('AgentService', () => {
     expect(byId['w1:p3']!.preview).toBe('build ok');
   });
 
-  it('unseen', async () => {
-    const { svc, state } = await setup({
-      agents: [agent({ pane_id: 'w1:p1', agent_status: 'done', completion_seq: 5 })],
-    });
-    expect((await svc.list()).groups[0]!.agents[0]!.unseen).toBe(true);
-    svc.markSeen('w1:p1');
-    expect((await svc.list()).groups[0]!.agents[0]!.unseen).toBe(false);
-    state.agents = [agent({ pane_id: 'w1:p1', agent_status: 'done', completion_seq: 6, revision: 2 })];
-    expect((await svc.list()).groups[0]!.agents[0]!.unseen).toBe(true);
-  });
-
-  it('resets seen baseline on pane reuse or seq rollback, avoids clobbering on restart, and bounds seen entries', async () => {
+  it('marks recentlyDone for 10 minutes across done/idle and exits on expiry, new work, blocked, or session switch', async () => {
     const { svc, state, config } = await setup({
-      agents: [agent({ pane_id: 'w1:p1', terminal_id: 'term-1', agent_status: 'done', completion_seq: 20 })],
+      agents: [
+        agent({ pane_id: 'w1:p1', terminal_id: 'term-1', agent_status: 'done', completion_seq: 5, agent_session: sess('sess-a') }),
+        agent({ pane_id: 'w1:p2', terminal_id: 'term-2', agent_status: 'idle', completion_seq: 2, agent_session: sess('sess-b') }),
+        agent({ pane_id: 'w1:p3', terminal_id: 'term-3', agent_status: 'done', completion_seq: 3 }),
+      ],
     });
-    await svc.list();
-    svc.markSeen('w1:p1');
-    expect((await svc.list()).groups[0]!.agents[0]!.unseen).toBe(false);
+    const writeAt = (name: string, at: number) => {
+      const f = join(config.paths.claudeProjects, '-repo-my-project', `${name}.jsonl`);
+      writeFileSync(f, [prompt('任务'), reply('完成')].join('\n') + '\n');
+      utimesSync(f, at / 1000, at / 1000);
+    };
+    writeAt('sess-a', clock.now - 8 * 60_000);
+    writeAt('sess-b', clock.now - 2 * 60_000);
+    writeAt('sess-c', clock.now - 1 * 60_000);
 
-    // A fresh AgentService (gateway restart) calling markSeen without prior list() must not reset seen=20 to 0.
-    const restarted = new AgentService({
-      herdr: new HerdrClient({ socketPath: fake!.socketPath, timeoutMs: 1000 }),
-      config,
-      seen: new SeenStore(join(config.paths.dataDir, 'seen.json')),
-      now: () => clock.now,
-    });
-    restarted.markSeen('w1:p1');
-    expect((await restarted.list()).groups[0]!.agents[0]!.unseen).toBe(false);
+    // Cold start: p2 (2m ago, idle) and p1 (8m ago, done) are recentlyDone sorted newest-first;
+    // p3 has no transcript so cold start cannot know its completion time.
+    const first = (await svc.list()).groups[0]!.agents;
+    expect(first.map((a) => [a.paneId, a.recentlyDone])).toEqual([
+      ['w1:p2', true],
+      ['w1:p1', true],
+      ['w1:p3', false],
+    ]);
 
-    // Herdr restart or new terminal reusing w1:p1 resets completion_seq to 1: unseen must light up again.
-    state.agents = [agent({ pane_id: 'w1:p1', terminal_id: 'term-2', agent_status: 'done', completion_seq: 1, revision: 3 })];
-    expect((await restarted.list()).groups[0]!.agents[0]!.unseen).toBe(true);
+    // Desktop viewing (done -> idle without changing completion_seq) keeps recentlyDone intact.
+    state.agents = state.agents.map((a) => (a.pane_id === 'w1:p1' ? { ...a, agent_status: 'idle' } : a));
+    expect((await svc.list()).groups[0]!.agents.find((a) => a.paneId === 'w1:p1')!.recentlyDone).toBe(true);
 
-    // Bounded capacity evicts the oldest pane entries.
-    const boundedFile = join(mkdtempSync(join(tmpdir(), 'hw-seen-')), 'seen.json');
-    const bounded = new SeenStore(boundedFile, 3);
-    for (const [id, seq] of [['p1', 1], ['p2', 2], ['p3', 3], ['p4', 4]] as const) bounded.set(id, seq);
-    const reloaded = new SeenStore(boundedFile, 3);
-    expect(reloaded.get('p1')).toBe(0);
-    expect(reloaded.get('p4')).toBe(4);
+    // Live completion on a terminal-only pane (p3) enters recentlyDone immediately.
+    clock.now += 60_000;
+    state.agents = state.agents.map((a) => (a.pane_id === 'w1:p3' ? { ...a, completion_seq: 4 } : a));
+    expect((await svc.list()).groups[0]!.agents.find((a) => a.paneId === 'w1:p3')!.recentlyDone).toBe(true);
+
+    // Switching p2 to another session without a new completion_seq exits recentlyDone immediately.
+    state.agents = state.agents.map((a) => (a.pane_id === 'w1:p2' ? { ...a, agent_session: sess('sess-c') } : a));
+    expect((await svc.list()).groups[0]!.agents.find((a) => a.paneId === 'w1:p2')!.recentlyDone).toBe(false);
+
+    // Entering working or blocked exits recentlyDone, and returning to idle without a new completion_seq stays exited.
+    state.agents = state.agents.map((a) => (a.pane_id === 'w1:p3' ? { ...a, agent_status: 'working', state_change_seq: 2 } : a));
+    expect((await svc.list()).groups[0]!.agents.find((a) => a.paneId === 'w1:p3')!.recentlyDone).toBe(false);
+    state.agents = state.agents.map((a) => (a.pane_id === 'w1:p3' ? { ...a, agent_status: 'idle', state_change_seq: 3 } : a));
+    expect((await svc.list()).groups[0]!.agents.find((a) => a.paneId === 'w1:p3')!.recentlyDone).toBe(false);
+
+    // After 10 minutes elapse since sess-a's completion (was 8m + 1m + 2m = 11m > 10m), p1 expires.
+    clock.now += 2 * 60_000;
+    expect((await svc.list()).groups[0]!.agents.find((a) => a.paneId === 'w1:p1')!.recentlyDone).toBe(false);
+
+    // Terminal-only completion after a >10m polling gap is not falsely marked recentlyDone.
+    clock.now += RECENTLY_DONE_MS + 60_000;
+    state.agents = state.agents.map((a) => (a.pane_id === 'w1:p3' ? { ...a, completion_seq: 5 } : a));
+    expect((await svc.list()).groups[0]!.agents.find((a) => a.paneId === 'w1:p3')!.recentlyDone).toBe(false);
   });
 
   it('chatMode', async () => {

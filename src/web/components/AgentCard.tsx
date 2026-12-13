@@ -7,7 +7,7 @@ import { AgentIcon } from './AgentIcon';
 
 export const AgentCard = memo(function AgentCard(props: { agent: AgentSummary; now: number }) {
   const a = props.agent;
-  const cls = ['item', a.status === 'blocked' ? 'blocked' : '', a.unseen ? 'unseen' : ''].filter(Boolean).join(' ');
+  const cls = ['item', a.status === 'blocked' ? 'blocked' : ''].filter(Boolean).join(' ');
   // 运行中：时间是这一轮跑了多久，内容是第几步和最新动作（最后活动总是「刚刚」，没有信息量）
   const turn = a.status === 'working' ? a.turn : undefined;
   const time = (turn && turnDuration(turn.startedAt, props.now)) || relativeTime(a.lastActivityAt, props.now);
@@ -21,9 +21,9 @@ export const AgentCard = memo(function AgentCard(props: { agent: AgentSummary; n
           <span class="time">{time}</span>
         </div>
         <div class="p">
-          {/* 完成后还没打开看过：排在运行中前面，标出来才知道为什么 */}
-          {a.unseen && <span class="unread-tag">{t('unread')}</span>}
-          <span class={`st ${a.status}`}>{statusLabel(a.status)}</span>
+          <span class={`st ${a.recentlyDone ? 'done' : a.status}`}>
+            {a.recentlyDone ? t('recentlyDone') : statusLabel(a.status)}
+          </span>
           {detail ? ` · ${detail}` : ''}
         </div>
       </div>

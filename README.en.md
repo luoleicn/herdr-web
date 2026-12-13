@@ -235,7 +235,7 @@ For a running agent, the card's top-right corner shows how long this turn has ru
 
 ### Home screen order
 
-Workspaces follow their Herdr numbers. Within each workspace, agents are grouped by status: needs your input, finished but not yet viewed, running, and everything else. Within a group, the newest come first: running agents by when the current run started, and the rest by the last activity time shown on the card, so running agents don't swap places as they write. Ties and unknown times fall back to the order the panes were created. Agents that finished but haven't been viewed show an Unread tag on their card, which clears when you open the agent's chat.
+Workspaces follow their Herdr numbers. Within each workspace, agents are grouped in 5 tiers: needs your input, just done (finished a task within the last 10 minutes without starting a new turn or switching sessions), running, done/idle, and unknown. Within each tier, the newest come first: blocked agents by when they entered waiting, just-done agents by completion time, running agents by when the current turn started, and the rest by last activity time; ties and unknown times fall back to pane creation order. "Just done" is independent of whether you already viewed the pane on desktop or another device.
 
 ### Create workspaces and agents
 
