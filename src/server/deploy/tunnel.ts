@@ -20,6 +20,7 @@ export function buildTunnelArgs(c: Config, p: { keyPath: string; knownHostsPath:
     '-o', 'StrictHostKeyChecking=yes',
     '-o', `UserKnownHostsFile=${sshFile(p.knownHostsPath)}`,
     '-R', `127.0.0.1:${c.server.remotePort}:127.0.0.1:${c.gateway.port}`,
+    '--',
     `${c.server.tunnelUser}@${c.server.host}`,
   ];
 }

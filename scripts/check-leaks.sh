@@ -44,6 +44,7 @@ scan() {
 }
 
 scan_push() {
+  local remote=${1:-}
   local local_oid remote_oid
   local -a codes=(0 0)
   while read -r _ local_oid _ remote_oid; do
@@ -55,8 +56,12 @@ scan_push() {
     fi
   done > "$tmp/refs"
   [ -s "$tmp/refs" ] || return 0
-  # 远端跟踪引用已有的历史不再检查：新建分支时也只看真正新推的对象
-  git for-each-ref --format='^%(objectname)' refs/remotes >> "$tmp/refs"
+  # 仅排除目标远端已有的跟踪引用（未指定远端时退回全部 refs/remotes），避免经私有远端绕过公网推送检查
+  if [ -n "$remote" ]; then
+    git for-each-ref --format='^%(objectname)' "refs/remotes/$remote" >> "$tmp/refs"
+  else
+    git for-each-ref --format='^%(objectname)' refs/remotes >> "$tmp/refs"
+  fi
 
   if ! git rev-list --objects --no-object-names --stdin < "$tmp/refs" > "$tmp/objects" 2>/dev/null; then
     echo 'check-leaks: 无法列出即将推送的对象' >&2
@@ -73,8 +78,8 @@ scan_push() {
 
 if [ "${1:-}" = --message ] && [ "$#" -eq 2 ]; then
   scan '提交信息' < "$2"
-elif [ "${1:-}" = --push ] && [ "$#" -eq 1 ]; then
-  scan_push
+elif [ "${1:-}" = --push ] && { [ "$#" -eq 1 ] || [ "$#" -eq 2 ]; }; then
+  scan_push "${2:-}"
 elif [ "$#" -eq 0 ]; then
   cd "$root"
   # A rename is a removal plus a new destination, so its staged blob is checked too.
