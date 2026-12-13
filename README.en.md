@@ -2,11 +2,15 @@
 
 [简体中文](README.md) · **English**
 
+> **Stop babysitting your coding agents.**
+>
+> Manage your AI coding agents from your phone.
+
 An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on coding agents such as Claude Code, Codex, and Antigravity CLI and talk to them from your phone's browser while you're away from your workstation.
 
 **Built strictly mobile-first**: Every part of this project—its layout, large-button confirmation sheets, touch interactions, home sorting, and battery- and bandwidth-saving background disconnect behavior—is designed around **phone browsers**. Desktop browsers are not a primary target, and this client is not meant to replace the native herdr TUI on your workstation.
 
-> **Status** — v1 development is complete and testing on physical devices is in progress. See the [design document](docs/superpowers/specs/2026-12-05-herdr-web-design.md) and [implementation plan](docs/superpowers/plans/2026-12-05-herdr-web.md), both in Chinese.
+> See the [design document](docs/superpowers/specs/2026-12-05-herdr-web-design.md) and [implementation plan](docs/superpowers/plans/2026-12-05-herdr-web.md), both in Chinese.
 
 ![Mobile UI mockup](docs/superpowers/specs/assets/2026-12-05-herdr-web-ui-mockup.png)
 
@@ -28,6 +32,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 - **Confirmation prompts and questions.** Agent prompts and questions appear as large buttons you can tap. The phone tells you when a choice did not take. To answer a question in your own words, type in the box under the card. For a question with several choices, tap options to tick them, add your own answer in the box if you like, and tap Submit once. You don't need to confirm again.
 - **Progress of running agents.** The home card and the top of the chat show this turn's step count, latest action, and elapsed time.
 - **Messages and interrupts.** Continue a conversation or interrupt a running agent. Unsent text is saved on the phone for each agent, so it survives a confirmation prompt, switching pages or the browser unloading the page. Signing out clears it.
+- **Queued input preview.** While Claude Code, Codex, or Antigravity CLI is running, pending follow-up or steering inputs (from either phone or workstation) appear in a compact bar above the composer and update automatically as they are absorbed or dequeued.
 - **New workspaces and agents.** Start a new task, or continue a recent Claude or Codex session.
 - **Images.** View screenshots and generated images from agent replies and tool results.
 - **Images and files from your phone.** Send a screenshot, photo, or log to an agent.
@@ -220,6 +225,8 @@ The gear at the top right of the home screen opens settings, where you can choos
 ### Sending messages and confirming actions
 
 You can edit your next message while waiting for a reply from the gateway. The previous acknowledgement preserves your edits. Leaving the chat or closing the input cancels uploads and prevents pending image conversions from starting new uploads.
+
+When you send follow-up prompts while an agent is running (or queue inputs on the workstation), a compact pending bar appears above the composer—distinguishing steering vs. queued follow-ups, collapsing long queues, and stepping aside whenever a confirmation card opens—then updates automatically as items enter the conversation.
 
 When you tap an approval card, the gateway checks the question, details, option order, selection mode and checked answers. If these changed on the workstation, review the updated card. Refresh older pages after upgrading the gateway. It rejects older cards that lack the new confirmation identifier.
 
