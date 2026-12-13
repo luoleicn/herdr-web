@@ -602,6 +602,7 @@ describe('AgentDetail', () => {
     const fruit = { id: 'fruit', title: 'Which fruits do you want?', detail: 'Fruit', multiSelect: true, options: [
       { key: '1', label: 'Apple', labelZh: null, role: 'other', checked: true },
       { key: '2', label: 'Pear', labelZh: null, role: 'other', checked: false },
+      { key: '3', label: 'Type something', labelZh: '自己输入回答', role: 'input', checked: false },
     ] };
     let dialog: object = color;
     const posts: Array<{ url: string; body: unknown }> = [];
@@ -627,10 +628,22 @@ describe('AgentDetail', () => {
     expect(posts[1]).toEqual({ url: '/herdr/api/agents/w1%3Ap1/submit', body: { dialog: { id: 'fruit' } } });
     handleServerMsg({ type: 'screen', snapshot: { paneId, text: 'question 3', revision: 3, dialog: { ...fruit, id: 'more', title: 'Which more fruits do you want?' } as never } });
     await page.findByText('Which more fruits do you want?');
-    fireEvent.input(page.getByPlaceholderText('补充其他答案（可选）…'), { target: { value: 'Kiwi too' } });
+    const extraBox = page.getByPlaceholderText('补充其他答案（可选）…') as HTMLTextAreaElement;
+    fireEvent.input(extraBox, { target: { value: 'Kiwi too' } });
+    // Toggling a checkbox updates dialog.id and checked flags without wiping typed extra text.
+    handleServerMsg({ type: 'screen', snapshot: { paneId, text: 'question 3b', revision: 4, dialog: {
+      ...fruit, id: 'more-ticked', title: 'Which more fruits do you want?',
+      options: [
+        { key: '1', label: 'Apple', labelZh: null, role: 'other', checked: true },
+        { key: '2', label: 'Pear', labelZh: null, role: 'other', checked: true },
+        { key: '3', label: 'Type something', labelZh: '自己输入回答', role: 'input', checked: false },
+      ],
+    } as never } });
+    await page.findByRole('button', { name: '☑ Pear' });
+    expect((page.getByPlaceholderText('补充其他答案（可选）…') as HTMLTextAreaElement).value).toBe('Kiwi too');
     fireEvent.click(page.getByRole('button', { name: '提交' }));
     await waitFor(() => expect(posts).toHaveLength(3));
-    expect(posts[2]!.body).toEqual({ dialog: { id: 'more' }, text: 'Kiwi too' });
+    expect(posts[2]!.body).toEqual({ dialog: { id: 'more-ticked' }, text: 'Kiwi too' });
   });
 
   it('opens this turn\'s changes from the chat and puts a question about one into the input box', async () => {

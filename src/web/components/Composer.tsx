@@ -2,7 +2,7 @@ import { t } from '../locale';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { agentTargetError, ApiError, AuthError, isStaleAgentError, type UploadOptions, type Uploaded } from '../api';
 import { slashCommand } from '../../shared/slash-command';
-import { AttachmentTooLarge, MAX_ATTACHMENTS, prepareAttachment, type PreparedAttachment } from '../attachments';
+import { AttachmentEmpty, AttachmentTooLarge, MAX_ATTACHMENTS, prepareAttachment, type PreparedAttachment } from '../attachments';
 import { loadDraft, saveDraft } from '../drafts';
 
 // 网关同时只收两个上传，多出来的在手机上排队
@@ -163,7 +163,9 @@ export function Composer(props: {
         prepared = await (props.prepareFile ?? prepareAttachment)(file);
       } catch (err) {
         if (!mounted.current) return;
-        setError(err instanceof AttachmentTooLarge ? t('attachmentTooLarge', { name: err.fileName }) : t('uploadFailed', { name: file.name }));
+        if (err instanceof AttachmentEmpty) setError(t('attachmentEmpty', { name: err.fileName }));
+        else if (err instanceof AttachmentTooLarge) setError(t('attachmentTooLarge', { name: err.fileName }));
+        else setError(t('uploadFailed', { name: file.name || 'file' }));
         continue;
       }
       if (!mounted.current) return;

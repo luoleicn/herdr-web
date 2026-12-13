@@ -15,11 +15,17 @@ export function baseName(path: string): string {
 
 /**
  * 这一轮（最后一条提问之后）编辑工具改到的文件数和增删行数，给入口显示。
- * 提问还没加载进来（before 不为空且没有提问）时不知道，返回 null。
+ * 提问还没加载进来、开头已被裁掉、或尾部已被历史窗口裁掉时不知道完整数目，返回 null。
  */
-export function editCounts(items: ChatItem[], before: number | null): { files: number; added: number; removed: number } | null {
+export function editCounts(
+  items: ChatItem[],
+  before: number | null,
+  trimmed = false,
+  tailDropped = false,
+): { files: number; added: number; removed: number } | null {
+  if (tailDropped) return null;
   const start = items.findLastIndex((i) => i.kind === 'user' && (startsTurnText(i.text) || !!i.images?.length || !!i.files?.length));
-  if (start < 0 && before !== null) return null;
+  if (start < 0 && (before !== null || trimmed)) return null;
   const files = new Set<string>();
   let added = 0;
   let removed = 0;

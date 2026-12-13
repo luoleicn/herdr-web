@@ -103,6 +103,13 @@ export interface Uploaded {
   name: string;
 }
 
+function safeUploadHeaderName(name: string, kind: 'image' | 'file'): string {
+  const fallback = kind === 'image' ? 'image.jpg' : 'file';
+  const base = name || fallback;
+  const wellFormed = base.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+  return encodeURIComponent([...wellFormed].slice(0, 200).join('') || fallback);
+}
+
 /**
  * 上传附件。用 XHR 是因为 fetch 拿不到上传进度；错误和 apiFetch 一致：401 回登录页，连不上电脑是 OfflineError。
  * 浏览器按文件大小自动带上 Content-Length，网关据此在收数据之前就能拒绝过大的文件。
@@ -114,7 +121,7 @@ export function uploadAttachment(blob: Blob, opts: UploadOptions): Promise<Uploa
     xhr.open('POST', `${BASE}/uploads?kind=${opts.kind}`);
     xhr.setRequestHeader('content-type', 'application/octet-stream');
     // 文件名放在请求头里：服务器的 nginx 日志只记请求行
-    xhr.setRequestHeader('x-herdr-upload-name', encodeURIComponent(opts.name.slice(0, 200)));
+    xhr.setRequestHeader('x-herdr-upload-name', safeUploadHeaderName(opts.name, opts.kind));
     xhr.timeout = 10 * 60_000;
     const abort = () => xhr.abort();
     opts.signal.addEventListener('abort', abort, { once: true });
@@ -178,6 +185,7 @@ const LAUNCH_ERRORS: Record<string, MessageKey> = {
   session_not_found: 'sessionMissing',
   session_dir_missing: 'sessionFolderMissing',
   dir_not_found: 'folderMissing',
+  dir_unreadable: 'folderUnreadable',
   not_a_directory: 'notFolder',
   bad_path: 'invalidPath',
   launch_outcome_unknown: 'launchUnknown',

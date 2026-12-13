@@ -103,13 +103,22 @@ export function App() {
   }, [me, logoutState]);
 
   const authed = !logoutState && me.status === 'ready' && me.me.authenticated;
+  const authedRef = useRef(authed);
+  authedRef.current = authed;
   useEffect(() => {
-    if (authed) ensureLive();
+    if (!authed) {
+      stopLive();
+      return;
+    }
+    if (authedRef.current) ensureLive();
+    return () => stopLive();
   }, [authed]);
 
   useEffect(() => {
     const onUnauthorized = () => {
+      authedRef.current = false;
       stopLive();
+      setMe({ status: 'loading' });
       void refreshMe();
     };
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
@@ -117,11 +126,13 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (liveState.value === 'unauthorized') {
+    if (authed && liveState.value === 'unauthorized') {
+      authedRef.current = false;
       stopLive();
+      setMe({ status: 'loading' });
       void refreshMe();
     }
-  }, [liveState.value]);
+  }, [authed, liveState.value]);
 
   async function logout() {
     if (logoutInFlight.current) return;

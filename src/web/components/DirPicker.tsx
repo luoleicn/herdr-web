@@ -1,5 +1,5 @@
 import { t, type MessageKey } from '../locale';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { DirInfo, DirListing, DirWarning } from '../../shared/types';
 import { api, launchErrorText } from '../api';
 
@@ -76,16 +76,24 @@ export function DirPicker(props: {
   const [listing, setListing] = useState<DirListing | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const requestRef = useRef(0);
+  const mounted = useRef(true);
+
+  useEffect(() => () => { mounted.current = false; }, []);
 
   async function open(path?: string) {
+    const req = ++requestRef.current;
     setError('');
     setLoading(true);
     try {
-      setListing(await api.dirs(path));
+      const next = await api.dirs(path);
+      if (!mounted.current || req !== requestRef.current) return;
+      setListing(next);
     } catch (err) {
+      if (!mounted.current || req !== requestRef.current) return;
       setError(launchErrorText(err));
     } finally {
-      setLoading(false);
+      if (mounted.current && req === requestRef.current) setLoading(false);
     }
   }
 
@@ -133,13 +141,13 @@ export function DirPicker(props: {
           {listing && (
             <div class="list tight">
               {listing.parent && (
-                <button type="button" class="dir-row" onClick={() => void open(listing.parent!)}>
+                <button type="button" class="dir-row" disabled={loading} onClick={() => void open(listing.parent!)}>
                   <Folder />
                   <span class="mid"><span class="t">{t('parentFolder')}</span></span>
                 </button>
               )}
               {listing.entries.map((e) => (
-                <button type="button" key={e.path} class="dir-row" onClick={() => void open(e.path)}>
+                <button type="button" key={e.path} class="dir-row" disabled={loading} onClick={() => void open(e.path)}>
                   <Folder />
                   <span class="mid"><span class="t">{e.name}{e.isGitRepo && <span class="git">git</span>}</span></span>
                   <span class="chev">›</span>
@@ -151,7 +159,7 @@ export function DirPicker(props: {
           {listing && (
             <div class="launch-foot">
               <DirWarningBar warning={listing.warning} />
-              <button class="btn pri" onClick={() => props.onPick({ path: listing.path, name: listing.name, isGitRepo: listing.isGitRepo, warning: listing.warning })}>
+              <button class="btn pri" disabled={loading} onClick={() => props.onPick({ path: listing.path, name: listing.name, isGitRepo: listing.isGitRepo, warning: listing.warning })}>
                 {t('selectPath', { path: displayPath(listing.path, props.home) })}
               </button>
             </div>

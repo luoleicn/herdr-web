@@ -19,6 +19,12 @@ export class AttachmentTooLarge extends Error {
   }
 }
 
+export class AttachmentEmpty extends Error {
+  constructor(readonly fileName: string, readonly kind: AttachmentKind) {
+    super('attachment_empty');
+  }
+}
+
 /** 长边缩到 2048 像素以内并存成 JPEG；浏览器解不开时返回 null。 */
 export async function shrinkImage(file: Blob): Promise<Blob | null> {
   if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return null;
@@ -28,9 +34,10 @@ export async function shrinkImage(file: Blob): Promise<Blob | null> {
   } catch {
     return null;
   }
+  let canvas: HTMLCanvasElement | null = null;
   try {
     const scale = Math.min(1, LONG_EDGE / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement('canvas');
+    canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(bitmap.width * scale));
     canvas.height = Math.max(1, Math.round(bitmap.height * scale));
     const context = canvas.getContext('2d');
@@ -39,8 +46,13 @@ export async function shrinkImage(file: Blob): Promise<Blob | null> {
     context.fillStyle = '#fff';
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', JPEG_QUALITY));
+    const out = canvas;
+    return await new Promise<Blob | null>((resolve) => out.toBlob(resolve, 'image/jpeg', JPEG_QUALITY));
   } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
     bitmap.close();
   }
 }
@@ -48,14 +60,17 @@ export async function shrinkImage(file: Blob): Promise<Blob | null> {
 const IMAGE_NAME = /\.(?:png|jpe?g|webp|gif|heic|heif|avif|bmp)$/i;
 
 export async function prepareAttachment(file: File, shrink: (file: Blob) => Promise<Blob | null> = shrinkImage): Promise<PreparedAttachment> {
-  let prepared: PreparedAttachment = { blob: file, name: file.name, kind: 'file' };
-  if (file.type.startsWith('image/') || IMAGE_NAME.test(file.name)) {
+  const isImage = file.type.startsWith('image/') || IMAGE_NAME.test(file.name);
+  const rawName = file.name || (isImage ? 'image.jpg' : 'file');
+  let prepared: PreparedAttachment = { blob: file, name: rawName, kind: 'file' };
+  if (isImage) {
     const jpeg = await shrink(file).catch(() => null);
     if (jpeg) {
       const base = file.name.replace(/\.[^.]*$/, '') || 'image';
       prepared = { blob: jpeg, name: `${base}.jpg`, kind: 'image' };
     }
   }
-  if (prepared.blob.size < 1 || prepared.blob.size > ATTACHMENT_LIMITS[prepared.kind]) throw new AttachmentTooLarge(file.name, prepared.kind);
+  if (prepared.blob.size < 1) throw new AttachmentEmpty(rawName, prepared.kind);
+  if (prepared.blob.size > ATTACHMENT_LIMITS[prepared.kind]) throw new AttachmentTooLarge(rawName, prepared.kind);
   return prepared;
 }

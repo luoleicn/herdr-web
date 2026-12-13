@@ -52,3 +52,40 @@ it('forgets unsent drafts on this phone when you sign out', async () => {
   await findByRole('heading', { name: 'herdr' });
   expect(loadDraft('w1:p1')).toBe('');
 });
+
+it('does not open a zombie WebSocket after 401 unauthorized before /me finishes', async () => {
+  let sockets = 0;
+  let resolveSecondMe!: (res: Response) => void;
+  class Socket {
+    readyState = 1;
+    onclose: ((ev: { code: number }) => void) | null = null;
+    constructor() { sockets++; }
+    close() { this.readyState = 3; }
+  }
+  vi.stubGlobal('WebSocket', Socket);
+  let meCalls = 0;
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    if (url.endsWith('/me')) {
+      meCalls++;
+      if (meCalls === 1) {
+        return Promise.resolve(new Response(JSON.stringify({ authenticated: true, displayName: 'Fixture' }), {
+          headers: { 'content-type': 'application/json' },
+        }));
+      }
+      return new Promise<Response>((r) => { resolveSecondMe = r; });
+    }
+    return Promise.resolve(new Response(JSON.stringify({ ok: true }), { headers: { 'content-type': 'application/json' } }));
+  }));
+  const { findByRole } = render(<App />);
+  await findByRole('button', { name: '设置' });
+  expect(sockets).toBe(1);
+  await act(async () => {
+    window.dispatchEvent(new Event('herdr-web:unauthorized'));
+  });
+  expect(sockets).toBe(1);
+  resolveSecondMe(new Response(JSON.stringify({ authenticated: false, displayName: 'Fixture' }), {
+    headers: { 'content-type': 'application/json' },
+  }));
+  await findByRole('heading', { name: 'herdr' });
+  expect(sockets).toBe(1);
+});

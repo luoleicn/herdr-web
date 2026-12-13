@@ -24,18 +24,24 @@ export function TerminalView(props: TerminalProps) {
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
   const sendingKey = useRef(false);
+  const first = useRef(true);
   const [keyPending, setKeyPending] = useState(false);
   const [feedback, setFeedback] = useState('');
 
   useLayoutEffect(() => {
     const el = screenRef.current;
     const box = boxRef.current;
-    if (!el || !box || !props.snapshot) return;
+    if (!props.snapshot) {
+      first.current = true;
+      return;
+    }
+    if (!el || !box) return;
     setFeedback('');
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
     renderAnsi(props.snapshot.text, el);
-    if (atBottom || box.scrollTop === 0) box.scrollTop = box.scrollHeight;
-  }, [props.snapshot?.text]);
+    if (atBottom || first.current) box.scrollTop = box.scrollHeight;
+    first.current = false;
+  }, [props.snapshot?.text, props.snapshot === null]);
 
   async function send() {
     const input = text;
