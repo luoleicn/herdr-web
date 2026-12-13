@@ -6,6 +6,8 @@ import type WebSocket from 'ws';
 import type { ServerMsg } from '../../shared/types.js';
 import type { Config } from '../config.js';
 import type { AgentService } from '../agents/service.js';
+import type { PendingInputTracker, PendingInputsMsg } from '../pending/tracker.js';
+import { ClaudeQueueReader } from '../pending/claude-log.js';
 import type { DeviceStore } from '../auth/devices.js';
 import type { SessionStore } from '../auth/sessions.js';
 import type { HerdrClient } from '../herdr/client.js';
@@ -15,6 +17,7 @@ import { errorLog, type ErrorLog } from '../errlog.js';
 
 export interface LiveDeps {
   agents: AgentService;
+  pending?: PendingInputTracker;
   herdr: HerdrClient;
   config: Config;
   sessions: SessionStore;
@@ -25,9 +28,16 @@ export interface LiveDeps {
 
 const CLIENT_LIMIT = 16;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
+const EMPTY_PENDING_KEY = JSON.stringify({ transcriptId: undefined, pending: null });
+
+function pendingKeyOf(msg: PendingInputsMsg): string {
+  return JSON.stringify({ transcriptId: msg.transcriptId, pending: msg.pending });
+}
 
 export class LiveHub {
   private readonly clients = new Set<Client>();
+  private readonly claudeQueue = new ClaudeQueueReader();
+  private readonly unsubscribePending: (() => void) | null;
   private agentsTimer: NodeJS.Timeout | null = null;
   private watchTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
@@ -42,6 +52,9 @@ export class LiveHub {
     this.agentsMs = d.intervals?.agentsMs ?? 1500;
     this.watchMs = d.intervals?.watchMs ?? 1000;
     this.heartbeatMs = d.intervals?.heartbeatMs ?? 30_000;
+    this.unsubscribePending = d.pending
+      ? d.pending.subscribe((paneId, msg) => this.broadcastPending(paneId, msg))
+      : null;
   }
 
   add(socket: WebSocket, token: string | null, delta = false): void {
@@ -140,9 +153,21 @@ export class LiveHub {
   }
 
   close(): void {
+    this.unsubscribePending?.();
     for (const c of this.clients) c.socket.terminate();
     this.clients.clear();
     this.stop();
+  }
+
+  private broadcastPending(paneId: string, msg: PendingInputsMsg): void {
+    const key = pendingKeyOf(msg);
+    for (const c of this.clients) {
+      const w = c.watch;
+      if (!w || w.paneId !== paneId || w.terminal) continue;
+      if (w.pendingKey === key) continue;
+      w.pendingKey = key;
+      this.send(c, msg);
+    }
   }
 
   private send(client: Client, msg: ServerMsg | string): void {
@@ -188,8 +213,16 @@ export class LiveHub {
       chatBusy: false,
       screenKey: null,
       activityKey: null,
+      pendingKey: EMPTY_PENDING_KEY,
     };
     client.watch = watch;
+    if (!watch.terminal && this.d.pending) {
+      const snap = this.d.pending.snapshot(watch.paneId);
+      if (snap.pending) {
+        watch.pendingKey = pendingKeyOf(snap);
+        this.send(client, snap);
+      }
+    }
   }
 
   private async tickAgents(): Promise<void> {
@@ -200,6 +233,21 @@ export class LiveHub {
       const snapshot = await this.d.agents.list();
       if (this.clients.size === 0) return;
       const update = this.feed.update(snapshot);
+      if (this.d.pending && snapshot.herdr === 'ok') {
+        const liveIds = new Set(this.feed.agents.keys());
+        this.d.pending.prune(liveIds);
+        this.claudeQueue.prune(liveIds);
+        const syncIds = new Set(this.d.pending.trackedPaneIds());
+        for (const c of this.clients) {
+          if (c.watch && !c.watch.terminal) syncIds.add(c.watch.paneId);
+        }
+        for (const paneId of syncIds) {
+          const agent = this.feed.agents.get(paneId);
+          const scope = this.d.agents.sessionScope(paneId);
+          if (!agent || !scope) continue;
+          this.d.pending.syncScope(paneId, { scopeKey: scope.scopeKey, agent: scope.agent, status: agent.status });
+        }
+      }
       if (!update) return;
       for (const c of this.clients) this.send(c, c.delta ? update : this.feed.initial()!);
     } catch (err) {
@@ -216,7 +264,7 @@ export class LiveHub {
     this.watchBusy = true;
     try {
       if ([...this.clients].some((c) => c.watch)) {
-        await new WatchPoll(this.d, this.clients, this.feed, (c, msg) => this.send(c, msg)).run();
+        await new WatchPoll(this.d, this.clients, this.feed, (c, msg) => this.send(c, msg), this.claudeQueue).run();
       }
     } finally {
       this.watchBusy = false;

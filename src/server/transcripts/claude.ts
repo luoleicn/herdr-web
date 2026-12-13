@@ -10,7 +10,7 @@ import { claudeFileDiff, clipDiffs, INLINE_DIFF_CHARS } from './diffs.js';
 type Obj = Record<string, unknown>;
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
 
-const WRAPPER_PREFIXES = ['<command-', '<local-command-', '<system-reminder>', '<bash-', '<task-notification>'];
+const WRAPPER_PREFIXES = ['<command-', '<local-command-', '<system-reminder>', '<bash-', '<task-notification>', '<agent-message>'];
 const NAME_LIMIT = 120;
 const INPUT_LIMIT = 4000;
 const OUTPUT_LIMIT = 8000;
@@ -23,9 +23,22 @@ function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n)}…` : s;
 }
 
-function isWrapper(text: string): boolean {
+export function isClaudeWrapper(text: string): boolean {
   const t = text.trimStart();
   return WRAPPER_PREFIXES.some((p) => t.startsWith(p));
+}
+
+/** Claude 运行中途吸收的人类补充指令（日志里只写 attachment/queued_command，不补写 type: "user"）。 */
+export function extractClaudeMidTurnPrompt(rec: unknown): string | null {
+  if (!isObj(rec) || rec.type !== 'attachment' || rec.isSidechain === true) return null;
+  const att = rec.attachment;
+  if (!isObj(att) || att.type !== 'queued_command' || att.commandMode !== 'prompt') return null;
+  if (typeof att.prompt !== 'string' || !att.prompt.trim()) return null;
+  const origin = isObj(att.origin) ? att.origin : null;
+  const human = att.humanTurn === true
+    || origin?.kind === 'human'
+    || (att.origin === undefined && !isClaudeWrapper(att.prompt));
+  return human && !isClaudeWrapper(att.prompt) ? att.prompt : null;
 }
 
 function firstLine(s: string): string {
@@ -78,12 +91,12 @@ function relevant(rec: unknown): rec is Obj {
 }
 
 function userTexts(content: unknown): string[] {
-  if (typeof content === 'string') return isWrapper(content) ? [] : [content];
+  if (typeof content === 'string') return isClaudeWrapper(content) ? [] : [content];
   if (!Array.isArray(content)) return [];
   return content
     .filter((b): b is Obj => isObj(b) && b.type === 'text' && typeof b.text === 'string')
     .map((b) => b.text as string)
-    .filter((t) => !isWrapper(t));
+    .filter((t) => !isClaudeWrapper(t));
 }
 
 /** 用户真正输入的 prompt 记录（分页以此为界）。 */
@@ -131,6 +144,13 @@ export function parseClaudeRecords(records: unknown[], offsets?: number[], inclu
   const tools = new Map<string, ToolItem>();
 
   for (const [index, rec] of records.entries()) {
+    const midTurnPrompt = extractClaudeMidTurnPrompt(rec);
+    if (midTurnPrompt !== null) {
+      const obj = rec as Obj;
+      const uuid = typeof obj.uuid === 'string' && obj.uuid ? obj.uuid : `line-${offsets?.[index] ?? index}`;
+      items.push({ kind: 'user', id: uuid, ts: ts(obj), text: midTurnPrompt, midTurn: true });
+      continue;
+    }
     if (!relevant(rec)) continue;
     const uuid = typeof rec.uuid === 'string' && rec.uuid ? rec.uuid : `line-${offsets?.[index] ?? index}`;
     const when = ts(rec);
@@ -143,7 +163,7 @@ export function parseClaudeRecords(records: unknown[], offsets?: number[], inclu
         continue;
       }
       if (typeof content === 'string') {
-        if (!isWrapper(content) && content.trim()) items.push({ kind: 'user', id: uuid, ts: when, text: content });
+        if (!isClaudeWrapper(content) && content.trim()) items.push({ kind: 'user', id: uuid, ts: when, text: content });
         continue;
       }
       if (!Array.isArray(content)) continue;
@@ -173,7 +193,7 @@ export function parseClaudeRecords(records: unknown[], offsets?: number[], inclu
               tool.input = '';
             }
           }
-        } else if (b.type === 'text' && typeof b.text === 'string' && !isWrapper(b.text) && b.text.trim()) {
+        } else if (b.type === 'text' && typeof b.text === 'string' && !isClaudeWrapper(b.text) && b.text.trim()) {
           items.push({ kind: 'user', id: `${uuid}#${idx}`, ts: when, text: b.text });
         }
       });

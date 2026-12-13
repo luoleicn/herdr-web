@@ -36,6 +36,12 @@ describe('entry counts', () => {
     expect(editCounts(items, null)).toEqual({ files: 2, added: 2, removed: 0 });
   });
 
+  it('keeps counting through a mid-turn absorbed user prompt', () => {
+    const mid: ChatItem = { kind: 'user', id: 'u-mid', ts: null, text: '顺便把类型也改下', midTurn: true };
+    const items = [user('u1', '主任务'), tool('t1', [file(`${ROOT}/a.ts`, 2, 0)]), mid, tool('t2', [file(`${ROOT}/b.ts`, 3, 1)])];
+    expect(editCounts(items, null)).toEqual({ files: 2, added: 5, removed: 1 });
+  });
+
   it('does not know the counts when the prompt has not been loaded yet or window is trimmed', () => {
     expect(editCounts([tool('t1', [file(`${ROOT}/a.ts`, 1, 0)])], 120)).toBeNull();
     expect(editCounts([tool('t1', [file(`${ROOT}/a.ts`, 1, 0)])], null)).toEqual({ files: 1, added: 1, removed: 0 });

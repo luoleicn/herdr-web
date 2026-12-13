@@ -2,9 +2,12 @@ import { agentWrites } from './agent-writes.js';
 import { homedir } from 'node:os';
 import { attachmentLine, MAX_ATTACHMENTS, type UploadStore } from '../uploads/store.js';
 import type { FastifyPluginAsync } from 'fastify';
+import type { PendingAttachment } from '../../shared/types.js';
+import { slashCommand } from '../../shared/slash-command.js';
 import type { Config } from '../config.js';
 import type { AuditLog } from '../audit.js';
 import type { AgentService } from '../agents/service.js';
+import type { PendingInputTracker } from '../pending/tracker.js';
 import type { DeviceStore } from '../auth/devices.js';
 import type { SessionStore } from '../auth/sessions.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
@@ -14,6 +17,7 @@ import { readScreen } from '../screen.js';
 import { FORMATS, TranscriptChangedError, readPage } from '../transcripts/paging.js';
 import { UploadExpired } from '../uploads/files.js';
 import { openImage } from '../transcripts/image-files.js';
+import { imageMime } from '../transcripts/images.js';
 import { readChanges } from '../transcripts/changes.js';
 import { isIdentity } from '../identity.js';
 import { requireSameOrigin, requireSession } from './guard.js';
@@ -22,6 +26,7 @@ import { errorLog, type ErrorLog } from '../errlog.js';
 
 export interface ApiDeps {
   agents: AgentService;
+  pending?: PendingInputTracker;
   uploads: UploadStore;
   herdr: HerdrClient;
   audit: AuditLog;
@@ -152,16 +157,32 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         const expected = req.headers['x-herdr-agent'];
         const raw = await assertAgentTarget(d.agents, req.params.paneId, expected);
         const lines: string[] = [];
+        const attachments: PendingAttachment[] = [];
         for (const id of ids) {
           const found = await d.uploads.resolve(id, req.deviceId!);
           if (!found) throw new OperationError('attachment_expired', 410);
           lines.push(attachmentLine(req.body?.lang === 'en' ? 'en' : 'zh', found.path));
+          attachments.push({ kind: imageMime(found.name) ? 'image' : 'file', name: found.name });
         }
         const full = lines.length ? [text, lines.join('\n')].filter(Boolean).join('\n\n') : text;
         // 文件名已去掉控制字符；整条消息再按终端输入的规则检查一次
         textParam(full, 8000 + MAX_ATTACHMENTS * 400, { multiline: true });
         if (!lines.length && !(await prepareSlashInput(raw, expected, text, markTouched))) return 'skipped';
+        const startedAt = Date.now();
         await dispatch(markTouched, 'agent.prompt', { target: raw.pane_id, text: full });
+        if (d.pending && raw.agent_status === 'working' && (raw.agent === 'claude' || raw.agent === 'codex' || raw.agent === 'agy') && !slashCommand(full)) {
+          const scope = d.agents.scopeOf(raw);
+          const opId = req.headers['x-herdr-operation'];
+          const opKey = typeof opId === 'string' ? `${req.deviceId ?? ''}:${opId}` : null;
+          d.pending.recordSubmitted(raw.pane_id, {
+            scopeKey: scope.scopeKey,
+            agent: raw.agent,
+            opKey,
+            text,
+            ...(attachments.length ? { attachments } : {}),
+            startedAt,
+          });
+        }
       }, ids.length ? { attachments: ids.length } : {});
     });
 

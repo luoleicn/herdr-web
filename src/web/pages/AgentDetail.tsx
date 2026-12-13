@@ -5,12 +5,13 @@ import { api } from '../api';
 import type { AgentContext } from '../use-agent-chat';
 import { useAgentTerminal } from '../use-agent-terminal';
 import { useApproval } from '../use-approval';
-import { activity, snapshot } from '../state';
+import { activity, pendingInputs, snapshot } from '../state';
 import { kindName, statusLabel, turnDuration, turnLine } from '../agents-view';
 import { navigate } from '../router';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { ChatView } from '../components/ChatView';
 import { Composer } from '../components/Composer';
+import { PendingInputBar } from '../components/PendingInputBar';
 import { ChangesSheet } from '../components/ChangesSheet';
 import { editCounts } from '../changes';
 import { ConfirmSheet } from '../components/ConfirmSheet';
@@ -62,6 +63,12 @@ export function AgentDetail(props: AgentContext) {
   const working = agent?.status === 'working';
   const currentActivity = activity.value;
   const details = currentActivity?.paneId === paneId ? currentActivity.activity : null;
+  const currentPendingMsg = pendingInputs.value;
+  const currentTranscriptId = store.end.value !== null ? store.cursor()?.transcriptId ?? null : null;
+  const currentPending = currentPendingMsg?.paneId === paneId
+    && (!currentPendingMsg.transcriptId || !currentTranscriptId || currentPendingMsg.transcriptId === currentTranscriptId)
+    ? currentPendingMsg.pending
+    : null;
   // 「改动」入口：这一轮用编辑工具改过文件，或这一轮的开头还没加载、不知道有没有改
   const counts = editCounts(store.items.value, store.before.value, store.trimmed.value, store.tailDropped.value);
   const canShowChanges = (agent?.kind === 'claude' || agent?.kind === 'codex') && !reason && loadState === 'ready';
@@ -199,21 +206,24 @@ export function AgentDetail(props: AgentContext) {
             onReconfirm={reconfirm}
           />
         ) : (
-          <Composer
-            key="composer"
-            placeholder={t('messageAgent', { name })}
-            working={working}
-            disabled={loadState === 'loading'}
-            onSend={async (text, attachments) => { await sendInput(text, false, attachments); reset(); }}
-            onUpload={api.upload}
-            onInterrupt={async () => sendKey('Esc')}
-            onReconfirm={reconfirm}
-            initialText={draft ?? undefined}
-            onInitialTextUsed={() => setDraft(null)}
-            draftKey={paneId}
-            insert={insert ?? undefined}
-            onInserted={() => setInsert(null)}
-          />
+          <>
+            <PendingInputBar pending={currentPending} />
+            <Composer
+              key="composer"
+              placeholder={t('messageAgent', { name })}
+              working={working}
+              disabled={loadState === 'loading'}
+              onSend={async (text, attachments) => { await sendInput(text, false, attachments); reset(); }}
+              onUpload={api.upload}
+              onInterrupt={async () => sendKey('Esc')}
+              onReconfirm={reconfirm}
+              initialText={draft ?? undefined}
+              onInitialTextUsed={() => setDraft(null)}
+              draftKey={paneId}
+              insert={insert ?? undefined}
+              onInserted={() => setInsert(null)}
+            />
+          </>
         ))}
       {changesOpen && (
         <ChangesSheet

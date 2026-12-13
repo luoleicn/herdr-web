@@ -24,7 +24,7 @@ export function editCounts(
   tailDropped = false,
 ): { files: number; added: number; removed: number } | null {
   if (tailDropped) return null;
-  const start = items.findLastIndex((i) => i.kind === 'user' && (startsTurnText(i.text) || !!i.images?.length || !!i.files?.length));
+  const start = items.findLastIndex((i) => i.kind === 'user' && !i.midTurn && (startsTurnText(i.text) || !!i.images?.length || !!i.files?.length));
   if (start < 0 && (before !== null || trimmed)) return null;
   const files = new Set<string>();
   let added = 0;

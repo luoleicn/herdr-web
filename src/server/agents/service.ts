@@ -35,6 +35,12 @@ type CompletionState = {
   invalidated: boolean;
 };
 type SortMeta = { blockedAt: number | null; completedAt: number | null; startedAt: number | null };
+export interface SessionScope {
+  scopeKey: string;
+  agent: string;
+  path: string | null;
+}
+type StoredScope = SessionScope & { terminalId: string | null; session: string };
 
 function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max = MAX_CACHE_PANES): void {
   if (map.has(key)) map.delete(key);
@@ -78,6 +84,7 @@ export class AgentService {
   private readonly previews = new Map<string, { key: string; text: string }>();
   private readonly changes = new Map<string, ChangeState>();
   private readonly completions = new Map<string, CompletionState>();
+  private readonly scopes = new Map<string, StoredScope>();
   /** 运行中的窗格这一轮读到哪了；不再运行就丢掉。 */
   private readonly turns = new Map<string, { path: string; state: TurnState }>();
   private ready: { ok: boolean; at: number } | null = null;
@@ -135,7 +142,7 @@ export class AgentService {
       if (!Array.isArray(ws?.workspaces)) throw new HerdrShapeError('workspace.list: workspaces is not an array');
       const agents = normalizeAgents(al);
       const liveIds = new Set(agents.map((a) => a.pane_id));
-      for (const cache of [this.refs, this.refSeq, this.previews, this.changes, this.completions, this.turns]) {
+      for (const cache of [this.refs, this.refSeq, this.previews, this.changes, this.completions, this.scopes, this.turns]) {
         for (const id of cache.keys()) if (!liveIds.has(id)) cache.delete(id);
       }
       const pollGap = this.lastListAt === null ? null : Math.max(0, this.now() - this.lastListAt);
@@ -216,6 +223,7 @@ export class AgentService {
     if (!raw) return null;
     const owner = includeIdentity ? await this.processOwner(raw) : undefined;
     const transcript = await this.ref(raw);
+    this.scopeOf(raw, transcript);
     return { raw, transcript, agentId: includeIdentity && owner ? this.agentIdentity(raw, owner, transcript) : null };
   }
 
@@ -243,8 +251,32 @@ export class AgentService {
     return this.refs.get(paneId)?.ref;
   }
 
+  /** 返回窗格当前会话作用域（同步零 RPC，用于队列隔离与会话切换检测）。 */
+  sessionScope(paneId: string): SessionScope | null {
+    const s = this.scopes.get(paneId);
+    return s ? { scopeKey: s.scopeKey, agent: s.agent, path: s.path } : null;
+  }
+
+  /** 根据已知 raw 与可选已解析的对话引用计算并缓存会话作用域（同步零 RPC）。 */
+  scopeOf(a: RawAgent, ref?: TranscriptRef): SessionScope {
+    const resolved = ref ?? this.cachedTranscript(a.pane_id);
+    const terminalId = a.terminal_id ?? null;
+    const titleId = a.agent === 'codex' ? codexTitleThreadId(a.terminal_title_stripped) : null;
+    const session = JSON.stringify(a.agent === 'codex' ? titleId : [a.agent_session?.kind ?? null, a.agent_session?.value ?? null]);
+    const rawPath = resolved?.format ? resolved.path : null;
+    const pending = resolved !== undefined && resolved.format === null && isPendingReason(resolved.reason);
+    const prev = this.scopes.get(a.pane_id);
+    const sameBase = prev !== undefined && prev.terminalId === terminalId && prev.agent === a.agent && prev.session === session;
+    const path = rawPath === null && (resolved === undefined || pending) && sameBase ? prev.path : rawPath;
+    const scopeKey = JSON.stringify([terminalId, a.agent, session, path]);
+    const next: StoredScope = { scopeKey, agent: a.agent, path, terminalId, session };
+    setBounded(this.scopes, a.pane_id, next);
+    return { scopeKey, agent: a.agent, path };
+  }
+
   private async summarize(a: RawAgent, pollGap: number | null): Promise<{ summary: AgentSummary; meta: SortMeta }> {
     const ref = await this.ref(a);
+    this.scopeOf(a, ref);
     const observed = this.observe(a);
     const opened = ref.format ? await openTranscript(ref).catch(() => null) : null;
     const completion = this.trackCompletion(a, ref, opened, pollGap);

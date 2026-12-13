@@ -167,7 +167,7 @@ export interface TurnChanges {
 export type ChangesResponse = TurnChanges | { mode: 'unsupported' };
 
 export type ChatItem = (
-  | { kind: 'user'; id: string; ts: number | null; text: string; excerpt?: true }
+  | { kind: 'user'; id: string; ts: number | null; text: string; excerpt?: true; midTurn?: true }
   | { kind: 'assistant'; id: string; ts: number | null; markdown: string; excerpt?: true }
   /** 上下文压缩后写进记录的摘要：不是用户发的，默认收起。 */
   | { kind: 'compact'; id: string; ts: number | null; text: string; excerpt?: true }
@@ -203,6 +203,26 @@ export interface ChatCursor {
 export interface Activity {
   elapsedSec: number | null;
   tokens: string | null;
+}
+
+export interface PendingAttachment {
+  kind: 'image' | 'file';
+  name: string;
+}
+
+export interface PendingInput {
+  id: string;
+  text: string;
+  truncated?: true;
+  mode: 'steer' | 'queue' | 'unknown';
+  state: 'submitted' | 'observed';
+  attachments?: PendingAttachment[];
+}
+
+export interface PendingInputs {
+  items: PendingInput[];
+  more?: number;
+  partial?: true;
 }
 
 /** 显示不了对话的原因。只传代码，说明文字由手机按当前语言显示。 */
@@ -268,5 +288,6 @@ export type ServerMsg =
   | { type: 'chat_upsert'; paneId: string; items: ChatItem[]; end: number }
   | { type: 'chat_reset'; paneId: string }
   | { type: 'activity'; paneId: string; activity: Activity | null }
+  | { type: 'pending_inputs'; paneId: string; transcriptId?: string; pending: PendingInputs | null }
   | { type: 'screen'; snapshot: ScreenSnapshot }
   | { type: 'pong' };
