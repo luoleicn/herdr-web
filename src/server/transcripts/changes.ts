@@ -1,6 +1,6 @@
 // 「改动」页：这一轮 agent 用编辑工具改了什么、最后一次测试和构建的结果、哪些改动值得留意。
 // 只读对话记录（往回最多 8 MiB），不读磁盘上的项目文件。
-import { basename, isAbsolute, relative, sep } from 'node:path';
+import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { ChangeGroup, ChangeRisk, CheckRun, FileDiff, TurnChanges } from '../../shared/types.js';
 import { CHANGE_RISKS } from '../../shared/types.js';
@@ -19,6 +19,7 @@ export interface ChangeScope {
 const SCAN_BYTES = 8 * 1024 * 1024;
 const TURN_DIFF_CHARS = 300_000;
 const WHY_CHARS = 80;
+const COMMAND_CHARS = 300;
 
 function isObj(v: unknown): v is Obj {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -57,9 +58,10 @@ export function risksOf(diff: FileDiff, scope: ChangeScope): ChangeRisk[] {
   if (diff.op === 'delete') found.add('delete');
   for (const path of paths) {
     const name = basename(path);
-    const ownNotes = ['.claude', '.codex'].some((d) => inside(`${scope.home}/${d}`, path));
-    const scratch = ['/tmp', tmpdir()].some((d) => inside(d, path));
-    if (isAbsolute(path) && !inside(scope.cwd, path) && !ownNotes && !scratch) found.add('outside');
+    const resolved = isAbsolute(path) ? path : isAbsolute(scope.cwd) ? resolve(scope.cwd, path) : null;
+    const ownNotes = resolved !== null && ['.claude', '.codex'].some((d) => inside(`${scope.home}/${d}`, resolved));
+    const scratch = resolved !== null && ['/tmp', tmpdir()].some((d) => inside(d, resolved));
+    if (resolved !== null && isAbsolute(scope.cwd) && !inside(scope.cwd, resolved) && !ownNotes && !scratch) found.add('outside');
     if (DEPS.has(name) || /^requirements.*\.txt$/.test(name)) found.add('deps');
     if (SECRET_FILE.test(name) && !SAMPLE.test(name)) found.add('secretFile');
     if (OPS_PATH.test(path) || OPS_FILE.test(name)) found.add('ops');
@@ -96,9 +98,14 @@ export function testCounts(output: string): { passed: number | null; failed: num
   return { passed: lastNumber(output, /(\d+) passed/g), failed: lastNumber(output, /(\d+) failed/g) };
 }
 
+function clipCommand(command: string): string {
+  const oneLine = command.replace(/\s+/g, ' ').trim();
+  return oneLine.length > COMMAND_CHARS ? `${oneLine.slice(0, COMMAND_CHARS)}…` : oneLine;
+}
+
 function check(kind: CheckRun['kind'], command: string, exitedOk: boolean, output: string): CheckRun {
   const counts = kind === 'test' ? testCounts(output) : { passed: null, failed: null };
-  return { kind, command, ok: exitedOk && !(counts.failed !== null && counts.failed > 0), ...counts };
+  return { kind, command: clipCommand(command), ok: exitedOk && !(counts.failed !== null && counts.failed > 0), ...counts };
 }
 
 /** agent 说明的第一句：去掉 Markdown 记号，过长截断。 */

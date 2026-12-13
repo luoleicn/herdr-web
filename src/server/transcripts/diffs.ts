@@ -5,8 +5,9 @@ import type { DiffHunk, FileDiff } from '../../shared/types.js';
 type Obj = Record<string, unknown>;
 
 const LINE_CHARS = 500;
-/** 对话里每个编辑步骤最多带的 diff 字符数；完整的在「改动」页看。 */
+/** 对话里每个编辑步骤最多带的 diff 字符数和文件数；完整的在「改动」页看。 */
 export const INLINE_DIFF_CHARS = 6000;
+export const MAX_INLINE_DIFF_FILES = 64;
 
 function isObj(v: unknown): v is Obj {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -116,6 +117,9 @@ export function applyPatchDiffs(patch: string): FileDiff[] {
     } else if (line.startsWith('@@')) {
       hunk = { oldStart: null, newStart: null, lines: [] };
       file.hunks.push(hunk);
+    } else if (line.trim() === '*** End Patch') {
+      file = null;
+      hunk = null;
     } else if (line.startsWith('***')) {
       hunk = null;
     } else if (/^[ +-]/.test(line) && file.op !== 'delete') {
@@ -129,11 +133,13 @@ export function applyPatchDiffs(patch: string): FileDiff[] {
   return files.map((f) => counted(f.path, f.op, f.hunks.filter((h) => h.lines.length > 0), f.to));
 }
 
-/** 按字符数限制 diff 大小：超出的行不给，增删行数照旧，没给全的文件标 cut。 */
-export function clipDiffs(diffs: FileDiff[], maxChars: number): FileDiff[] {
+/** 按字符数（以及可选的文件数）限制 diff 大小：超出的行不给，增删行数照旧，没给全的文件标 cut。 */
+export function clipDiffs(diffs: FileDiff[], maxChars: number, maxFiles?: number): FileDiff[] {
+  const dropped = maxFiles !== undefined && diffs.length > maxFiles;
+  const kept = dropped ? diffs.slice(0, maxFiles) : diffs;
   let left = maxChars;
-  return diffs.map((d) => {
-    if (left <= 0) return d.hunks.length ? { ...d, hunks: [], cut: true } : d;
+  const clipped = kept.map((d) => {
+    if (left <= 0) return d.hunks.length ? { ...d, hunks: [], cut: true as const } : d;
     let cut = false;
     const hunks: DiffHunk[] = [];
     for (const h of d.hunks) {
@@ -156,6 +162,11 @@ export function clipDiffs(diffs: FileDiff[], maxChars: number): FileDiff[] {
         break;
       }
     }
-    return cut ? { ...d, hunks, cut: true } : d;
+    return cut ? { ...d, hunks, cut: true as const } : d;
   });
+  if (dropped && clipped.length > 0) {
+    const last = clipped[clipped.length - 1]!;
+    clipped[clipped.length - 1] = { ...last, cut: true };
+  }
+  return clipped;
 }

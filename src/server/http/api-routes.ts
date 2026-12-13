@@ -78,8 +78,9 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       return reply.code(500).send({ error: 'internal' });
     });
 
-    const { write, dispatch, prepareSlashInput } = agentWrites(d);
+    const { write, dispatch, prepareSlashInput, flush } = agentWrites(d);
     const { checkDialog, choose, answer, submit } = dialogActions(d.herdr, dispatch, d.choiceWaitMs);
+    app.addHook('onClose', async () => flush());
 
     app.get('/api/agents', async () => d.agents.list());
 

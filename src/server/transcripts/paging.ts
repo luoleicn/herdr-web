@@ -90,21 +90,30 @@ function boundedPage(fmt: TranscriptFormat, records: RecordLine[], historical: b
   if (fitsResponse(page.items)) return { items: page.items, start: 0, limited: page.clipped };
 
   // Prefer paging earlier complete records over silently dropping them to meet the wire budget.
+  // Never advance start past the last record that still yields visible items.
+  let vLow = 0;
+  let vHigh = records.length - 1;
+  while (vLow < vHigh) {
+    const mid = Math.ceil((vLow + vHigh) / 2);
+    if (present(mid, true).items.length > 0) vLow = mid;
+    else vHigh = mid - 1;
+  }
+  const lastVisible = vLow;
   let low = 1;
-  let high = records.length;
+  let high = lastVisible + 1;
   while (low < high) {
     const mid = Math.floor((low + high) / 2);
     if (fitsResponse(present(mid, true).items)) high = mid;
     else low = mid + 1;
   }
-  const start = Math.min(low, records.length - 1);
+  const start = Math.min(low, lastVisible);
   const suffix = present(start, true).items;
   const items: ChatItem[] = [];
   let bytes = 2;
   // A single JSONL record can contain many blocks that cannot be paged independently.
   for (let i = suffix.length - 1; i >= 0; i--) {
     const item = suffix[i]!;
-    bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
+    bytes += Buffer.byteLength(JSON.stringify(item)) + (items.length > 0 ? 1 : 0);
     if (bytes > ITEM_BUDGET_BYTES) break;
     items.push(item);
   }

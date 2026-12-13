@@ -1,5 +1,6 @@
 import { appendFileSync, chmodSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { withFileLock } from './jsonfile.js';
 
 export interface AuditEntry {
   deviceId: string | null;
@@ -23,16 +24,25 @@ export class AuditLog {
 
   write(e: AuditEntry): void {
     try {
-      mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
+      const dir = dirname(this.file);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      chmodSync(dir, 0o700);
       const line = JSON.stringify({
         ts: new Date().toISOString(), deviceId: e.deviceId, action: e.action, paneId: e.paneId,
         workspaceId: e.workspaceId, kind: e.kind, resume: e.resume, size: e.size, attachments: e.attachments, outcome: e.outcome,
       }) + '\n';
-      if ((statSync(this.file, { throwIfNoEntry: false })?.size ?? 0) + Buffer.byteLength(line) > this.maxBytes) {
-        renameSync(this.file, `${this.file}.1`);
-      }
-      appendFileSync(this.file, line, { mode: 0o600 });
-      chmodSync(this.file, 0o600);
+      withFileLock(this.file, () => {
+        const st = statSync(this.file, { throwIfNoEntry: false });
+        if (st && st.size + Buffer.byteLength(line) > this.maxBytes) {
+          try {
+            renameSync(this.file, `${this.file}.1`);
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+          }
+        }
+        appendFileSync(this.file, line, { mode: 0o600 });
+        chmodSync(this.file, 0o600);
+      });
     } catch {
       if (Date.now() - this.warnedAt >= 60_000) {
         this.warnedAt = Date.now();

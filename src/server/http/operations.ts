@@ -19,6 +19,7 @@ const device = (key: string) => key.slice(0, key.indexOf(':'));
 
 export class OperationReceipts {
   private readonly inFlight = new Set<string>();
+  private activeOps = 0;
   private readonly receipts = new Map<string, { fingerprint: string; result: Promise<unknown>; expiresAt: number }>();
   private readonly stored = new Map<string, Stored>();
   private readonly file: string | null;
@@ -64,11 +65,17 @@ export class OperationReceipts {
     return this.persist();
   }
 
+  /** 等待正在排队的异步回执落盘完成，供网关优雅退出使用。 */
+  flush(): Promise<void> {
+    return this.writing;
+  }
+
   /**
-   * 同一个 lockKey 同时只允许一个操作（窗格 ID，或新建时的 `ws:<工作区>`）。
+   * 同一个 lockKey 同时只允许一个操作（窗格 ID，或新建时的 `ws:<工作区>` 及恢复时的会话路径）。
    * 成功结果会随回执落盘，重试或网关重启后原样返回。
    */
-  run<T extends object = { ok: true }>(lockKey: string, key: string | null, fingerprint: string, action: () => Promise<T>): Promise<T> {
+  run<T extends object = { ok: true }>(lockKey: string | string[], key: string | null, fingerprint: string, action: () => Promise<T>): Promise<T> {
+    const locks = Array.isArray(lockKey) ? lockKey : [lockKey];
     const now = Date.now();
     for (const [id, receipt] of this.receipts) if (receipt.expiresAt <= now) this.receipts.delete(id);
     for (const [id, r] of this.stored) if (r.expiresAt <= now) this.stored.delete(id);
@@ -85,8 +92,8 @@ export class OperationReceipts {
       if (previous.state === 'error') return Promise.reject(new OperationError(previous.code ?? 'agent_outcome_unknown', previous.status ?? 504));
       return Promise.reject(new OperationError('agent_outcome_unknown', 504));
     }
-    if (this.inFlight.has(lockKey)) throw new OperationError('operation_busy', 409);
-    if (this.inFlight.size >= MAX_IN_FLIGHT) throw new OperationError('operation_capacity', 503);
+    if (locks.some((l) => this.inFlight.has(l))) throw new OperationError('operation_busy', 409);
+    if (this.activeOps >= MAX_IN_FLIGHT) throw new OperationError('operation_capacity', 503);
     if (key) {
       const activeKeys = new Set([...this.receipts.keys(), ...this.stored.keys()]);
       const targetDevice = device(key);
@@ -96,7 +103,8 @@ export class OperationReceipts {
         throw new OperationError('operation_capacity', 503);
       }
     }
-    this.inFlight.add(lockKey);
+    for (const l of locks) this.inFlight.add(l);
+    this.activeOps++;
     const started = key ? this.record(key, { fingerprint, state: 'started' }) : Promise.resolve();
     let entry: { fingerprint: string; result: Promise<unknown>; expiresAt: number } | undefined;
     let releaseReceipt = false;
@@ -118,7 +126,8 @@ export class OperationReceipts {
         throw err;
       },
     ).finally(() => {
-      this.inFlight.delete(lockKey);
+      for (const l of locks) this.inFlight.delete(l);
+      this.activeOps--;
       if (key && entry && this.receipts.get(key) === entry) {
         if (releaseReceipt) this.receipts.delete(key);
         else entry.expiresAt = Date.now() + RETENTION_MS;

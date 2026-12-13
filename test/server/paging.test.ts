@@ -308,4 +308,39 @@ describe('transcript paging', () => {
   it('lastActionLine does not reach back into the previous turn', async () => {
     expect(await lastActionLine(lines(prompt('上一轮'), reply('上一轮的结论'), prompt('新任务')), fmt)).toBeNull();
   });
+
+  it('delivers complete records written before a >2 MiB unfinished trailing line', async () => {
+    const f = file(turns(1));
+    const { end } = await readPage(f, fmt, {});
+    const complete = reply('完整消息') + '\n';
+    const completeEnd = end + Buffer.byteLength(complete);
+    appendFileSync(f, complete + reply('z'.repeat(2_300_000)));
+    const delta = await readSince(f, fmt, end);
+    expect(delta).toEqual({
+      reset: false,
+      end: completeEnd,
+      items: [expect.objectContaining({ markdown: '完整消息' })],
+    });
+    expect(await readSince(f, fmt, completeEnd)).toEqual({ reset: false, items: [], end: completeEnd });
+  });
+
+  it('clips oversized compact summaries and never returns an empty page before trailing hidden records', async () => {
+    const compact = JSON.stringify({
+      type: 'user', uuid: 'c-big', timestamp: '2026-12-05T06:00:00.000Z', isSidechain: false, isCompactSummary: true,
+      message: { role: 'user', content: '摘'.repeat(260_000) },
+    });
+    const page = await readPage(lines(prompt('开始'), compact), fmt, {});
+    expect(page.limited).toBe(true);
+    expect(page.items.at(-1)).toMatchObject({ kind: 'compact', excerpt: true });
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(512 * 1024);
+
+    // Huge single record with many blocks followed by trailing hidden records.
+    const bigBlocks = JSON.stringify({
+      type: 'assistant', uuid: 'a-huge', timestamp: '2026-12-05T06:00:00.000Z', isSidechain: false,
+      message: { role: 'assistant', content: Array.from({ length: 40 }, (_, i) => ({ type: 'text', text: `${i} ` + '字'.repeat(5000) })) },
+    });
+    const trailing = await readPage(lines(bigBlocks, hidden(200), hidden(200)), fmt, {});
+    expect(trailing.items.length).toBeGreaterThan(0);
+    expect(trailing.limited).toBe(true);
+  });
 });

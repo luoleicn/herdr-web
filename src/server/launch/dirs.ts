@@ -10,9 +10,13 @@ const PATH_MAX = 4096;
 const GIT_ROOT_DEPTH = 64;
 
 export class DirError extends Error {
-  constructor(readonly code: 'bad_path' | 'dir_not_found' | 'not_a_directory') {
+  constructor(readonly code: 'bad_path' | 'dir_not_found' | 'not_a_directory' | 'dir_unreadable') {
     super(code);
   }
+}
+
+function errnoCode(e: unknown): string | undefined {
+  return e && typeof e === 'object' && 'code' in e ? String((e as { code?: unknown }).code) : undefined;
 }
 
 const exists = (path: string) => stat(path).then(() => true, () => false);
@@ -30,10 +34,21 @@ async function resolveDir(input: string, home: string): Promise<string> {
   let real: string;
   try {
     real = await realpath(path);
-  } catch {
+  } catch (e) {
+    const code = errnoCode(e);
+    if (code === 'EACCES' || code === 'EPERM') throw new DirError('dir_unreadable');
+    if (code === 'ENOTDIR') throw new DirError('not_a_directory');
     throw new DirError('dir_not_found');
   }
-  if (!(await stat(real)).isDirectory()) throw new DirError('not_a_directory');
+  let st;
+  try {
+    st = await stat(real);
+  } catch (e) {
+    const code = errnoCode(e);
+    if (code === 'EACCES' || code === 'EPERM') throw new DirError('dir_unreadable');
+    throw new DirError('dir_not_found');
+  }
+  if (!st.isDirectory()) throw new DirError('not_a_directory');
   return real;
 }
 
@@ -67,7 +82,16 @@ export async function browseDir(input: string, home: string): Promise<DirListing
   const realHome = await realpath(home).catch(() => home);
   const path = await resolveDir(input, home);
   const names: string[] = [];
-  const dir = await directoryEntries(path, 4096);
+  let dir;
+  try {
+    dir = await directoryEntries(path, 4096);
+  } catch (e) {
+    const code = errnoCode(e);
+    if (code === 'EACCES' || code === 'EPERM') throw new DirError('dir_unreadable');
+    if (code === 'ENOTDIR') throw new DirError('not_a_directory');
+    if (code === 'ENOENT') throw new DirError('dir_not_found');
+    throw e;
+  }
   for (const entry of dir.entries) {
     if (entry.name.startsWith('.')) continue;
     if (entry.isDirectory() || (entry.isSymbolicLink() && (await stat(join(path, entry.name)).then((s) => s.isDirectory(), () => false)))) {

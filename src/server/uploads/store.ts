@@ -6,7 +6,7 @@ import { basename, dirname, extname, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { opaqueIdentity } from '../identity.js';
 import { MAX_AGE_MS, uploadFile } from './files.js';
-import { imageMimeOf } from '../transcripts/image-files.js';
+import { imageMimeOfFile } from '../transcripts/image-files.js';
 
 export type UploadKind = 'image' | 'file';
 export const UPLOAD_LIMITS: Record<UploadKind, number> = { image: 8 * 1024 * 1024, file: 20 * 1024 * 1024 };
@@ -32,7 +32,14 @@ async function* entries(path: string) {
 }
 
 const NAME_MAX = 100;
+const NAME_MAX_BYTES = 200;
+const EXT_MAX_CHARS = 16;
+const EXT_MAX_BYTES = 32;
 const DIR_NAME = /^[a-f0-9]{24}$/;
+
+function normalizeRoot(root: string): string {
+  return root.length > 1 ? root.replace(/\/+$/, '') || '/' : root;
+}
 const ID = /^([a-f0-9]{24})\.([a-f0-9]{32})$/;
 const IMAGE_EXT: Record<string, string[]> = { 'image/png': ['.png'], 'image/jpeg': ['.jpg', '.jpeg'], 'image/webp': ['.webp'] };
 
@@ -44,7 +51,7 @@ export class UploadError extends Error {
 
 /**
  * 只用来显示和保留扩展名的文件名：去掉控制字符、零宽字符和双向文本控制符（它们能让名字看起来像别的），
- * 路径分隔符换成下划线，去掉开头的点（也就排除了 . 和 ..），最多 100 个字符。
+ * 路径分隔符换成下划线，去掉开头的点（也就排除了 . 和 ..），最多 100 个字符且不超过 200 字节（低于 Linux 255 字节上限）。
  */
 export function cleanName(name: string, kind: UploadKind): string {
   let n = name.normalize('NFC')
@@ -53,9 +60,30 @@ export function cleanName(name: string, kind: UploadKind): string {
     .trim()
     .replace(/^\.+/, '');
   const chars = [...n];
-  if (chars.length > NAME_MAX) {
-    const ext = [...extname(n)].slice(0, 16);
-    n = chars.slice(0, NAME_MAX - ext.length).join('') + ext.join('');
+  if (chars.length > NAME_MAX || Buffer.byteLength(n) > NAME_MAX_BYTES) {
+    const rawExt = [...extname(n)];
+    const extChars: string[] = [];
+    let extBytes = 0;
+    for (const ch of rawExt) {
+      const b = Buffer.byteLength(ch);
+      if (extChars.length >= EXT_MAX_CHARS || extBytes + b > EXT_MAX_BYTES) break;
+      extChars.push(ch);
+      extBytes += b;
+    }
+    const ext = extChars.join('');
+    const maxStemChars = Math.max(0, NAME_MAX - extChars.length);
+    const maxStemBytes = Math.max(0, NAME_MAX_BYTES - extBytes);
+    const stemLimit = rawExt.length ? chars.length - rawExt.length : chars.length;
+    const stemChars: string[] = [];
+    let stemBytes = 0;
+    for (let i = 0; i < stemLimit && stemChars.length < maxStemChars; i++) {
+      const ch = chars[i]!;
+      const b = Buffer.byteLength(ch);
+      if (stemBytes + b > maxStemBytes) break;
+      stemChars.push(ch);
+      stemBytes += b;
+    }
+    n = (stemChars.join('') + ext).replace(/^\.+/, '');
   }
   return n || (kind === 'image' ? 'image.jpg' : 'file');
 }
@@ -64,18 +92,22 @@ export { attachmentLine, splitAttachmentLines } from './lines.js';
 
 const ownUid = () => process.getuid?.() ?? -1;
 
-/** 目录必须是本用户的真实目录，且其他人不能写；父目录要么也属于本用户，要么是 root 的（共享时须带粘滞位）。 */
+/** 目录必须是本用户的真实目录且其他人不能写；向上直至根目录的每个祖先目录也不能是符号链接或非粘滞共享目录。 */
 async function assertPrivateDir(path: string): Promise<void> {
-  const st = await lstat(path);
+  const clean = normalizeRoot(path);
+  const st = await lstat(clean);
   if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== ownUid() || (st.mode & 0o022) !== 0) {
     throw new UploadError('upload_dir_unsafe', 500);
   }
-  if ((st.mode & 0o777) !== 0o700) await chmod(path, 0o700);
-  const parent = await lstat(dirname(path));
-  const shared = (parent.mode & 0o022) !== 0;
-  const ok = parent.isDirectory() && !parent.isSymbolicLink() &&
-    ((parent.uid === ownUid() && !shared) || (parent.uid === 0 && (!shared || (parent.mode & 0o1000) !== 0)));
-  if (!ok) throw new UploadError('upload_dir_unsafe', 500);
+  if ((st.mode & 0o777) !== 0o700) await chmod(clean, 0o700);
+  for (let dir = dirname(clean); ; dir = dirname(dir)) {
+    const parent = await lstat(dir);
+    const shared = (parent.mode & 0o022) !== 0;
+    const ok = parent.isDirectory() && !parent.isSymbolicLink() &&
+      ((parent.uid === ownUid() && !shared) || (parent.uid === 0 && (!shared || (parent.mode & 0o1000) !== 0)));
+    if (!ok) throw new UploadError('upload_dir_unsafe', 500);
+    if (dir === dirname(dir)) break;
+  }
 }
 
 export interface SavedUpload {
@@ -93,24 +125,27 @@ export class UploadStore {
   private readonly maxTotal: number;
   private readonly maxAge: number;
 
+  private readonly rootDir: string;
+
   constructor(private readonly d: { root: string; now?: () => number; maxTotal?: number; maxAge?: number }) {
+    this.rootDir = normalizeRoot(d.root);
     this.now = d.now ?? Date.now;
     this.maxTotal = d.maxTotal ?? MAX_TOTAL;
     this.maxAge = d.maxAge ?? MAX_AGE_MS;
   }
 
   get root(): string {
-    return this.d.root;
+    return this.rootDir;
   }
 
   private async ensureRoot(): Promise<string> {
-    await mkdir(this.d.root, { recursive: true, mode: 0o700 }).catch((err: NodeJS.ErrnoException) => {
+    await mkdir(this.rootDir, { recursive: true, mode: 0o700 }).catch((err: NodeJS.ErrnoException) => {
       if (err.code !== 'EEXIST') throw err;
     });
-    await assertPrivateDir(this.d.root).catch((err) => {
+    await assertPrivateDir(this.rootDir).catch((err) => {
       throw err instanceof UploadError ? err : new UploadError('upload_dir_unsafe', 500);
     });
-    return this.d.root;
+    return this.rootDir;
   }
 
   private sign(dir: string, deviceId: string): string {
@@ -149,10 +184,9 @@ export class UploadStore {
       }
       if (written !== opts.size) throw new UploadError('incomplete', 400);
       if (opts.kind === 'image') {
-        const head = Buffer.alloc(Math.min(64 * 1024, written));
         const fh = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-        try { await fh.read(head, 0, head.length, 0); } finally { await fh.close(); }
-        const mime = imageMimeOf(head);
+        let mime: string | null;
+        try { mime = await imageMimeOfFile(fh, written); } finally { await fh.close(); }
         if (!mime) throw new UploadError('not_image', 415);
         const exts = IMAGE_EXT[mime]!;
         if (!exts.includes(extname(name).toLowerCase())) {

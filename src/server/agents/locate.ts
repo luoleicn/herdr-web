@@ -1,6 +1,6 @@
 import type { TranscriptReason } from '../../shared/types.js';
 import { readFile, realpath } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import type { Config } from '../config.js';
 import type { HerdrClient } from '../herdr/client.js';
 import type { PaneReadResult, RawAgent } from '../herdr/types.js';
@@ -59,7 +59,10 @@ export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Pro
     const path = s.kind === 'path' ? await resolveTranscriptFile(s.value, root) : await findClaudeTranscript(s.value, root);
     if (path) return { format: 'claude', path, root };
     // Claude 启动时就上报了会话，但要等第一条消息才写出对话记录
-    const pending = s.kind === 'id' ? CLAUDE_SESSION_ID.test(s.value) : insideDirectory(root, s.value);
+    let pending = false;
+    if (s.kind === 'id') pending = CLAUDE_SESSION_ID.test(s.value);
+    else if (insideDirectory(root, s.value) || insideDirectory(ctx.config.paths.claudeProjects, s.value)) pending = true;
+    else pending = await realpath(dirname(s.value)).then((d) => insideDirectory(root, d), () => false);
     return { format: null, reason: pending ? 'noConversation' : 'claudeMissing' };
   }
 
@@ -91,11 +94,19 @@ export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Pro
     if (session.kind !== 'id' && session.kind !== 'path') return { format: null, reason: 'agyMissing' };
     const brain = await realpath(ctx.config.paths.agyBrain).catch(() => null);
     if (!brain) return { format: null, reason: 'agyMissing' };
-    const id = session.kind === 'id' ? session.value : relative(brain, session.value).split(sep)[0];
-    if (!id || !AGY_SESSION_ID.test(id)) return { format: null, reason: 'agyMissing' };
+    if (session.kind === 'path') {
+      const canonical = await resolveTranscriptFile(session.value, brain);
+      if (!canonical) return { format: null, reason: 'agyMissing' };
+      const id = relative(brain, canonical).split(sep)[0];
+      if (!id || !AGY_SESSION_ID.test(id)) return { format: null, reason: 'agyMissing' };
+      const root = join(brain, id);
+      const expected = join(root, AGY_LOG_PATH);
+      return canonical === expected ? { format: 'agy', path: canonical, root } : { format: null, reason: 'agyMissing' };
+    }
+    const id = session.value;
+    if (!AGY_SESSION_ID.test(id)) return { format: null, reason: 'agyMissing' };
     const root = join(brain, id);
     const expected = join(root, AGY_LOG_PATH);
-    if (session.kind === 'path' && session.value !== expected) return { format: null, reason: 'agyMissing' };
     const path = await resolveTranscriptFile(expected, root);
     return path === expected ? { format: 'agy', path, root } : { format: null, reason: 'agyMissing' };
   }

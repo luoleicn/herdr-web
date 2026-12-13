@@ -45,4 +45,24 @@ describe('HerdrClient', () => {
     const c = new HerdrClient({ socketPath: fake.socketPath });
     await expect(c.request('workspace.list', {})).resolves.toEqual({ type: 'workspace_list', workspaces: [] });
   });
+
+  it('rejects mismatched reply id or malformed error payload', async () => {
+    const { createServer } = await import('node:net');
+    const { mkdtempSync } = await import('node:fs');
+    const path = join(mkdtempSync(join(tmpdir(), 'hw-bad-herdr-')), 'h.sock');
+    let reply = '';
+    const srv = createServer((sock) => {
+      sock.once('data', () => sock.end(reply + '\n'));
+    });
+    await new Promise<void>((r) => srv.listen(path, r));
+    try {
+      const c = new HerdrClient({ socketPath: path });
+      reply = JSON.stringify({ id: 'wrong-id', result: { ok: true } });
+      await expect(c.request('agent.list', {})).rejects.toBeInstanceOf(HerdrUnavailableError);
+      reply = JSON.stringify({ error: 'string-not-object' });
+      await expect(c.request('agent.list', {})).rejects.toBeInstanceOf(HerdrUnavailableError);
+    } finally {
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
+  });
 });

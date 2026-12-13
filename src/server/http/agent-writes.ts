@@ -110,5 +110,5 @@ export function agentWrites(d: Pick<ApiDeps, 'config' | 'agents' | 'herdr' | 'au
     return true;
   }
 
-  return { write, dispatch, prepareSlashInput };
+  return { write, dispatch, prepareSlashInput, flush: () => receipts.flush() };
 }

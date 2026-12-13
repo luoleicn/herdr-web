@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { directoryEntries, mapLimited } from '../../src/server/bounded-fs.js';
@@ -53,6 +53,16 @@ describe('directory helpers', () => {
     expect(top.entries.find((e) => e.name === 'link')).toEqual({ name: 'link', path: join(home, 'link'), isGitRepo: true });
     expect(top).toMatchObject({ path: home, warning: 'home', truncated: false, parent: dirname(home) });
     expect((await browseDir('/', home)).parent).toBeNull();
+    if (process.getuid?.() !== 0) {
+      const secret = join(home, 'no-read');
+      mkdirSync(secret);
+      chmodSync(secret, 0o000);
+      try {
+        await expect(browseDir(secret, home)).rejects.toMatchObject({ code: 'dir_unreadable' });
+      } finally {
+        chmodSync(secret, 0o700);
+      }
+    }
   });
 
   it('bounds actual enumeration and concurrent IO, preserving input order', async () => {

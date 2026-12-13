@@ -113,6 +113,20 @@ describe('auth stores', () => {
     expect(results[10]).toBe(false);
     expect(b.take(T0 + 6000)).toBe(true);
     expect(b.take(T0 + 6000)).toBe(false);
+    // Backward clock jump must not break refill or consume negative tokens.
+    expect(b.take(T0 - 60_000)).toBe(false);
+    expect(b.take(T0 + 12_000)).toBe(true);
+  });
+
+  it('bounds sessions per device and tolerates corrupt session JSON on verify', () => {
+    const file = join(dir(), 'sessions.json');
+    const s = new SessionStore(file);
+    const tokens: string[] = [];
+    for (let i = 0; i < 40; i++) tokens.push(s.create('dev-1', T0 + i));
+    expect(s.verify(tokens[0]!, T0 + 100)).toBeNull();
+    expect(s.verify(tokens.at(-1)!, T0 + 100)).toEqual({ deviceId: 'dev-1' });
+    writeFileSync(file, '{corrupt');
+    expect(s.verify(tokens.at(-1)!, T0 + 100)).toBeNull();
   });
 
   it('caches unchanged auth files in memory while immediately observing atomic CLI replacements and removals', () => {

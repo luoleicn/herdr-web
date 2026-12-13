@@ -1,7 +1,71 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync, closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync,
+} from 'node:fs';
 import { chmod, mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+
+const LOCK_WAIT_MS = 2000;
+const LOCK_STALE_MS = 10_000;
+const LOCK_DEAD_GRACE_MS = 200;
+const SLEEP_CELL = new Int32Array(new SharedArrayBuffer(4));
+
+function sleepSync(ms: number): void {
+  Atomics.wait(SLEEP_CELL, 0, 0, ms);
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** 跨进程文件锁：用 O_EXCL 锁文件串行化网关与 CLI 对同一 JSON/日志文件的读改写。 */
+export function withFileLock<T>(file: string, fn: () => T): T {
+  const dir = dirname(file);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  const lockPath = `${file}.lock`;
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  let fd: number | null = null;
+  for (;;) {
+    try {
+      fd = openSync(lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600);
+      writeFileSync(fd, String(process.pid));
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      const st = statSync(lockPath, { throwIfNoEntry: false });
+      if (st) {
+        const age = Date.now() - st.mtimeMs;
+        let stale = age > LOCK_STALE_MS;
+        if (!stale && age > LOCK_DEAD_GRACE_MS) {
+          try {
+            const owner = Number(readFileSync(lockPath, 'utf8').trim());
+            if (Number.isInteger(owner) && owner > 0 && !isProcessAlive(owner)) stale = true;
+          } catch { /* ignore */ }
+        }
+        if (stale) {
+          try { unlinkSync(lockPath); } catch { /* ignore */ }
+          continue;
+        }
+      }
+      if (Date.now() >= deadline) throw new Error(`lock timeout: ${basename(file)}`);
+      sleepSync(5);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (fd !== null) {
+      try { closeSync(fd); } catch { /* ignore */ }
+    }
+    try { unlinkSync(lockPath); } catch { /* ignore */ }
+  }
+}
 
 interface FileStamp {
   dev: number;
@@ -39,8 +103,13 @@ export function writeJsonAtomic(file: string, data: unknown): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   const tmp = join(dir, `.${randomBytes(6).toString('hex')}.tmp`);
-  writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
-  renameSync(tmp, file);
+  try {
+    writeFileSync(tmp, JSON.stringify(data), { mode: 0o600, flag: 'wx' });
+    renameSync(tmp, file);
+  } catch (err) {
+    try { unlinkSync(tmp); } catch { /* ignore */ }
+    throw err;
+  }
 }
 
 // 用于请求链上的异步写入。调用方按目标文件串行化，失败时清掉临时文件。
@@ -75,11 +144,20 @@ export class CachedJson<T> {
   private cached: T;
 
   /**
-   * valid 给出时为严格模式：内容损坏或形状不对就抛 DamagedFileError（用于丢了就找不回的数据，如已绑定的设备）；
+   * valid 给出且 strict 为 true 时为严格模式：内容损坏或形状不对就抛 DamagedFileError（用于丢了就找不回的数据，如已绑定的设备）；
    * 否则当作空值（用于可以重建的数据，如登录会话）。
    */
-  constructor(private readonly file: string, private readonly fallback: T, private readonly valid?: (v: unknown) => v is T) {
+  constructor(
+    private readonly file: string,
+    private readonly fallback: T,
+    private readonly valid?: (v: unknown) => v is T,
+    private readonly strict = true,
+  ) {
     this.cached = fallback;
+  }
+
+  invalidate(): void {
+    this.stamp = null;
   }
 
   read(): T {
@@ -99,7 +177,7 @@ export class CachedJson<T> {
     if (parsed === DAMAGED || (this.valid && !this.valid(parsed))) {
       this.stamp = null;
       this.cached = this.fallback;
-      if (this.valid) throw new DamagedFileError(this.file);
+      if (this.valid && this.strict) throw new DamagedFileError(this.file);
       return this.fallback;
     }
     this.cached = parsed as T;

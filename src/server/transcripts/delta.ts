@@ -18,6 +18,19 @@ export async function readSince(
   }
 }
 
+async function lastNewlineInRange(file: OpenTranscript['file'], from: number, to: number): Promise<number | null> {
+  const buf = Buffer.allocUnsafe(64 * 1024);
+  let last: number | null = null;
+  for (let pos = from; pos < to;) {
+    const { bytesRead } = await file.read(buf, 0, Math.min(buf.length, to - pos), pos);
+    if (bytesRead === 0) break;
+    const nl = buf.subarray(0, bytesRead).lastIndexOf(0x0a);
+    if (nl >= 0) last = pos + nl + 1;
+    pos += bytesRead;
+  }
+  return last;
+}
+
 export async function readOpenedSince(
   { file, size, transcriptId }: OpenTranscript, fmt: TranscriptFormat, after: number, expectedId?: string, images?: ImageContext,
 ): Promise<TranscriptDelta> {
@@ -29,7 +42,17 @@ export async function readOpenedSince(
     // Only complete records count toward the reset threshold. A large unfinished line
     // would otherwise cause the client to reload the same page repeatedly.
     const newest = await scanBackward(file, size, () => true, Math.min(size - after, LOOKBACK_BYTES));
-    tail = newest.end ?? after;
+    if (newest.end !== null) {
+      tail = newest.end;
+    } else if (size - newest.bytes <= after) {
+      tail = after;
+    } else {
+      // 未写完的尾行超过了 LOOKBACK_BYTES：从 after 往后有上限地探查，避免漏掉它前面的完整记录
+      const scannedFrom = size - newest.bytes;
+      const limit = Math.min(scannedFrom, after + DELTA_BYTES + 1);
+      const found = await lastNewlineInRange(file, after, limit);
+      tail = found ?? after;
+    }
     if (tail - after > DELTA_BYTES) return { reset: true };
   }
   if (after === tail) return { reset: false, items: [], end: after };

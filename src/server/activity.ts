@@ -2,9 +2,9 @@ import type { Activity } from '../shared/types.js';
 import type { HerdrClient } from './herdr/client.js';
 import { readVisible } from './screen.js';
 
-const STATUS = /^\s*[^\p{L}\p{N}\s]\s+[^()]+\(([^()]*)\)\s*$/u;
+const STATUS = /^\s*[^\p{L}\p{N}\s]\s+.+\(([^()]*)\)\s*$/u;
 const DURATION = /^(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?$/;
-const TOKENS = /[↓↑]\s*(\d+(?:\.\d+)?k?)\s*tokens\b/i;
+const TOKENS = /[↓↑]\s*(\d[\d,]*(?:\.\d+)?[km]?)\s*tokens\b/i;
 
 export function parseActivity(visible: string): Activity {
   for (const line of visible.split('\n').reverse()) {

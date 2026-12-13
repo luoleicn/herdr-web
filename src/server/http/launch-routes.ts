@@ -56,6 +56,7 @@ export function launchRoutes(d: ApiDeps & { launch: LaunchDeps }): FastifyPlugin
   return async (app) => {
     // 单独的回执文件：和 api-routes 的回执互不覆盖
     const receipts = new OperationReceipts({ file: join(d.config.paths.dataDir, 'launch-receipts.json') });
+    app.addHook('onClose', async () => receipts.flush());
     app.addHook('preHandler', requireSession(d));
     app.addHook('preHandler', requireSameOrigin(d.config));
 
@@ -85,8 +86,8 @@ export function launchRoutes(d: ApiDeps & { launch: LaunchDeps }): FastifyPlugin
       return ws;
     }
 
-    /** 带操作 ID 去重的写操作；同一个工作区同时只允许一个新建。 */
-    function write<T extends object>(req: FastifyRequest, lockKey: string, route: string, workspaceId: string | null, run: () => Promise<T>) {
+    /** 带操作 ID 去重的写操作；同一个工作区和同一个待恢复会话同时只允许一个新建。 */
+    function write<T extends object>(req: FastifyRequest, lockKey: string | string[], route: string, workspaceId: string | null, run: () => Promise<T>) {
       const id = req.headers['x-herdr-operation'];
       if (id !== undefined && (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id))) throw new PolicyError('bad_request');
       const key = id ? `${req.deviceId}:${id}` : null;
@@ -218,9 +219,6 @@ export function launchRoutes(d: ApiDeps & { launch: LaunchDeps }): FastifyPlugin
         if (record.agent !== launchKind || !resumeArgs) throw new PolicyError('bad_request');
         const dir = await inspectDir(record.cwd, home).catch(() => null);
         if (!dir) throw new LaunchError('session_dir_missing', 409);
-        // 确认那一刻再查一次：会话已经开着就直接打开那个窗格，绝不开第二个
-        const running = (await d.agents.liveTranscripts()).running.get(record.path);
-        if (running) return { state: 'running', paneId: running };
         cwd = dir.path;
         args = resumeArgs(record.id);
       } else {
@@ -229,7 +227,13 @@ export function launchRoutes(d: ApiDeps & { launch: LaunchDeps }): FastifyPlugin
       }
 
       const resume = record !== null;
-      return write(req, `ws:${workspaceId}`, 'start_agent', workspaceId, async () => {
+      const lockKeys = record ? [`ws:${workspaceId}`, `resume:${record.path}`] : `ws:${workspaceId}`;
+      return write<StartResponse>(req, lockKeys, 'start_agent', workspaceId, async () => {
+        if (record) {
+          // 在工作区与会话互斥锁内再查一次：会话已经开着就直接打开那个窗格，绝不开第二个
+          const running = (await d.agents.liveTranscripts()).running.get(record.path);
+          if (running) return { state: 'running', paneId: running };
+        }
         try {
           const result = await launcher.startAgent({
             workspaceId, kind: launchKind, cwd, args: [...LAUNCHABLE[launchKind].startArgs, ...args], firstMessage, rootPaneId,
@@ -238,7 +242,7 @@ export function launchRoutes(d: ApiDeps & { launch: LaunchDeps }): FastifyPlugin
           return result;
         } catch (err) {
           const unknown = err instanceof LaunchError && err.code === 'launch_outcome_unknown';
-          d.audit.write({ deviceId: req.deviceId ?? null, action: 'start_agent', workspaceId, kind: launchKind, resume, outcome: unknown ? 'unknown' : 'failed' });
+          d.audit.write({ deviceId: req.deviceId ?? null, action: 'start_agent', workspaceId, paneId: undefined, kind: launchKind, resume, outcome: unknown ? 'unknown' : 'failed' });
           throw err;
         }
       });

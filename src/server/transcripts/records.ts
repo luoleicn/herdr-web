@@ -92,7 +92,7 @@ function excerpt(text: string): string {
 }
 
 export function clipMessage(item: ChatItem): ChatItem {
-  if (item.kind === 'user' && item.text.length > EXCERPT_CHARS && Buffer.byteLength(JSON.stringify(item)) > ITEM_BUDGET_BYTES) {
+  if ((item.kind === 'user' || item.kind === 'compact') && item.text.length > EXCERPT_CHARS && Buffer.byteLength(JSON.stringify(item)) > ITEM_BUDGET_BYTES) {
     return { ...item, text: excerpt(item.text), excerpt: true };
   }
   if (item.kind === 'assistant' && item.markdown.length > EXCERPT_CHARS && Buffer.byteLength(JSON.stringify(item)) > ITEM_BUDGET_BYTES) {

@@ -11,6 +11,7 @@ import { HerdrClient } from './herdr/client.js';
 import { checkCodexTitles } from './herdr/codex-title.js';
 import { captureDialog } from './dialog-capture.js';
 import { AuditLog } from './audit.js';
+import { errorLog } from './errlog.js';
 import { DeviceStore } from './auth/devices.js';
 import { EnrollCodes } from './auth/enroll.js';
 import { SessionStore } from './auth/sessions.js';
@@ -91,10 +92,21 @@ function renderSetup(c: Config): string {
 
 function runStreaming(cmd: string, args: string[], input: string, io: CliIO): Promise<number> {
   return new Promise((resolveCode) => {
+    let settled = false;
+    const settle = (code: number) => {
+      if (settled) return;
+      settled = true;
+      resolveCode(code);
+    };
     const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     child.stdout.on('data', (d) => io.stdout(String(d)));
     child.stderr.on('data', (d) => io.stderr(String(d)));
-    child.on('close', (code) => resolveCode(code ?? 1));
+    child.stdin.on('error', () => { /* ssh 早退时忽略 EPIPE */ });
+    child.on('error', (err) => {
+      io.stderr(`错误：${err.message}\n`);
+      settle(1);
+    });
+    child.on('close', (code) => settle(code ?? 1));
     child.stdin.end(input);
   });
 }
@@ -108,7 +120,7 @@ async function cmdServerSetup(args: string[], io: CliIO): Promise<number> {
   }
   if (args.includes('--apply')) {
     const target = `${c.server.adminUser}@${c.server.host}`;
-    return runStreaming('ssh', ['-p', String(c.server.sshPort), target, 'bash -s'], script, io);
+    return runStreaming('ssh', ['-p', String(c.server.sshPort), '--', target, 'bash -s'], script, io);
   }
   io.stderr(USAGE);
   return 2;
@@ -273,21 +285,41 @@ function cmdRevoke(args: string[], io: CliIO): number {
     );
     return 1;
   }
-  const removed = store.remove(found.device.id)!;
+  const removed = store.remove(found.device.id);
+  if (!removed) {
+    io.stderr(`找不到设备：${target}\n`);
+    return 1;
+  }
   new SessionStore(join(c.paths.dataDir, 'sessions.json')).revokeDevice(removed.id);
   new AuditLog(join(c.paths.stateDir, 'audit.log')).write({ deviceId: removed.id, action: 'revoke' });
   io.stdout(`已吊销：${removed.name}\n`);
   return 0;
 }
 
+const SHUTDOWN_TIMEOUT_MS = 5000;
+
 async function cmdServe(io: CliIO): Promise<number> {
-  // 兜底：任何漏网的异步异常只记日志，不让网关进程退出（所有手机会被一起断开）
-  process.on('unhandledRejection', (e) => io.stderr(`unhandledRejection: ${(e as Error)?.stack ?? String(e)}\n`));
+  // 兜底：任何漏网的异步异常经脱敏限流日志记录，不让网关进程退出（所有手机会被一起断开）
+  process.on('unhandledRejection', (e) => errorLog.report('unhandledRejection', e));
   const { startServer } = await import('./main.js');
   const c = loadConfig();
-  await startServer(c);
+  const app = await startServer(c);
   io.stdout(`herdr-web 网关已启动：http://${c.gateway.host}:${c.gateway.port}${c.basePath}/\n`);
-  return new Promise<number>(() => {});
+  return new Promise<number>((resolveCode) => {
+    let closing = false;
+    const shutdown = () => {
+      if (closing) return;
+      closing = true;
+      const timer = setTimeout(() => resolveCode(0), SHUTDOWN_TIMEOUT_MS);
+      timer.unref();
+      void app.close().catch((e) => errorLog.report('shutdown', e)).finally(() => {
+        clearTimeout(timer);
+        resolveCode(0);
+      });
+    };
+    process.once('SIGTERM', shutdown);
+    process.once('SIGINT', shutdown);
+  });
 }
 
 export async function runCli(argv: string[], io: CliIO, deps: Partial<CliDeps> = {}): Promise<number> {

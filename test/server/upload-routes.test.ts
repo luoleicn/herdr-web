@@ -103,6 +103,10 @@ describe('upload route', () => {
     expect(kind.status).toBe(400);
     const fake = await send(port, { path: '/herdr/api/uploads?kind=image', headers: authed(cookie, { 'content-length': '6' }), data: Buffer.from('<html>') });
     expect([fake.status, JSON.parse(fake.body).error]).toEqual([415, 'not_image']);
+    const wrongType = await send(port, { headers: authed(cookie, { 'content-type': 'application/json', 'content-length': '2' }), data: Buffer.from('{}') });
+    expect(wrongType.status).toBe(415);
+    const after = await send(port, { headers: authed(cookie, { 'content-length': '1' }), data: Buffer.from('x') });
+    expect(after.status).toBe(200);
   });
 
   it('allows two uploads at a time, asks a third to wait, and removes half-sent uploads', async () => {

@@ -4,13 +4,14 @@ import { basename } from 'node:path';
 import type { ChatItem } from '../../shared/types.js';
 import { toolSummary } from './claude.js';
 import type { ReadImages } from './images.js';
-import { applyPatchDiffs, clipDiffs, INLINE_DIFF_CHARS } from './diffs.js';
+import { applyPatchDiffs, clipDiffs, INLINE_DIFF_CHARS, MAX_INLINE_DIFF_FILES } from './diffs.js';
 
 type Obj = Record<string, unknown>;
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
 
 // Codex 自己塞进对话的说明，不是用户写的（新版把 AGENTS.md 的内容作为一条用户消息，任务中途也会再塞）
 const WRAPPER_PREFIXES = ['<environment_context>', '<user_instructions>', '<permissions', '# AGENTS.md instructions'];
+const NAME_LIMIT = 120;
 const INPUT_LIMIT = 4000;
 const OUTPUT_LIMIT = 8000;
 
@@ -74,7 +75,7 @@ export function codexToolRefs(rec: unknown): { calls: string[]; results: string[
   }
 }
 
-const SCRIPT_CALL = /tools\.([A-Za-z_]\w*)\(/g;
+const SCRIPT_CALL_Y = /tools\.([A-Za-z_]\w*)\(/y;
 const PATCH_FILE = /\*\*\* (?:Update|Add|Delete) File: ([^\n\\]+)/;
 
 const ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0' };
@@ -92,9 +93,56 @@ function unescapeJs(raw: string): string {
   }
 }
 
+/** 跳过从 start 开始的 JS 字符串/模板字面量，返回闭合引号位置（未闭合则返回 src.length）。 */
+function readJsStringEnd(src: string, start: number): number {
+  const quote = src[start]!;
+  for (let i = start + 1; i < src.length; i++) {
+    if (src[i] === '\\') i++;
+    else if (src[i] === quote) return i;
+  }
+  return src.length;
+}
+
+interface ScriptCall {
+  name: string;
+  index: number;
+  argsStart: number;
+}
+
+/** 单遍扫描脚本里真正的 tools.xxx( 调用，跳过字符串字面量和注释里的文本。 */
+function scanScriptCalls(src: string): ScriptCall[] {
+  const calls: ScriptCall[] = [];
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i]!;
+    if (ch === '"' || ch === "'" || ch === '`') {
+      i = readJsStringEnd(src, i);
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '/') {
+      const nl = src.indexOf('\n', i + 2);
+      i = nl < 0 ? src.length : nl;
+      continue;
+    }
+    if (ch === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2);
+      i = end < 0 ? src.length : end + 1;
+      continue;
+    }
+    if (ch === 't' && (i === 0 || !/[A-Za-z0-9_$.]/.test(src[i - 1]!))) {
+      SCRIPT_CALL_Y.lastIndex = i;
+      const m = SCRIPT_CALL_Y.exec(src);
+      if (m) {
+        calls.push({ name: m[1]!, index: i, argsStart: i + m[0].length });
+        i += m[0].length - 1;
+      }
+    }
+  }
+  return calls;
+}
+
 /** 脚本里 `key: "…"` 的值；双引号、单引号和模板字符串都认（Codex 写命令多用模板字符串）。 */
 function quoted(key: string, text: string): string | undefined {
-  const m = new RegExp(`\\b${key}["']?\\s*:\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|'((?:[^'\\\\]|\\\\.)*)'|\`((?:[^\`\\\\]|\\\\.)*)\`)`).exec(text);
+  const m = new RegExp(`\\b${key}["']?\\s*:\\s*(?:"((?:[^"\\\\]|\\\\[\\s\\S])*)"|'((?:[^'\\\\]|\\\\[\\s\\S])*)'|\`((?:[^\`\\\\]|\\\\[\\s\\S])*)\`)`).exec(text);
   const raw = m?.[1] ?? m?.[2] ?? m?.[3];
   return raw === undefined ? undefined : unescapeJs(raw);
 }
@@ -104,11 +152,11 @@ function quoted(key: string, text: string): string | undefined {
  * 取脚本里的第一个调用说明它在做什么，其余调用只计数；认不出时仍显示工具名。
  */
 export function codexScriptSummary(name: string, input: string): string {
-  const calls = [...input.matchAll(SCRIPT_CALL)];
+  const calls = scanScriptCalls(input);
   const first = calls[0];
   if (!first) return name;
-  const inner = first[1]!;
-  const body = input.slice(first.index + first[0].length, calls[1]?.index ?? input.length);
+  const inner = first.name;
+  const body = input.slice(first.argsStart, calls[1]?.index ?? input.length);
   let summary = inner;
   if (inner === 'exec_command') {
     const cmd = quoted('cmd', body);
@@ -128,17 +176,14 @@ const QUOTES = new Set(['`', '"', "'"]);
 /** exec 脚本里每个 `tools.apply_patch(…)` 的补丁文本（参数是一个字符串字面量时）。 */
 export function scriptPatches(script: string): string[] {
   const out: string[] = [];
-  for (const call of script.matchAll(/tools\.apply_patch\(\s*/g)) {
-    const start = call.index + call[0].length;
+  for (const call of scanScriptCalls(script)) {
+    if (call.name !== 'apply_patch') continue;
+    let start = call.argsStart;
+    while (start < script.length && /\s/.test(script[start]!)) start++;
     const quote = script[start];
     if (!quote || !QUOTES.has(quote)) continue;
-    for (let i = start + 1; i < script.length; i++) {
-      if (script[i] === '\\') i++;
-      else if (script[i] === quote) {
-        out.push(unescapeJs(script.slice(start + 1, i)));
-        break;
-      }
-    }
+    const end = readJsStringEnd(script, start);
+    if (end < script.length) out.push(unescapeJs(script.slice(start + 1, end)));
   }
   return out;
 }
@@ -148,8 +193,8 @@ function patchDiff(name: string, input: string): { diff: ToolItem['diff']; onlyP
   const patches = name === 'apply_patch' ? [input] : name === 'exec' ? scriptPatches(input) : [];
   const diffs = patches.flatMap(applyPatchDiffs);
   if (!diffs.length) return null;
-  const onlyPatches = name === 'apply_patch' || [...input.matchAll(SCRIPT_CALL)].every((m) => m[1] === 'apply_patch');
-  return { diff: clipDiffs(diffs, INLINE_DIFF_CHARS), onlyPatches };
+  const onlyPatches = name === 'apply_patch' || scanScriptCalls(input).every((c) => c.name === 'apply_patch');
+  return { diff: clipDiffs(diffs, INLINE_DIFF_CHARS, MAX_INLINE_DIFF_FILES), onlyPatches };
 }
 
 function parseArgs(raw: unknown): Record<string, unknown> {
@@ -204,7 +249,7 @@ export function parseCodexRecords(records: unknown[], offsets?: number[], includ
       case 'function_call':
       case 'custom_tool_call': {
         const callId = typeof p.call_id === 'string' ? p.call_id : id;
-        const name = typeof p.name === 'string' ? p.name : 'tool';
+        const name = truncate(typeof p.name === 'string' ? p.name : 'tool', NAME_LIMIT);
         const args = p.type === 'function_call' ? parseArgs(p.arguments) : {};
         const rawInput =
           p.type === 'function_call' ? (summaryOnly ? '' : JSON.stringify(args, null, 2)) : typeof p.input === 'string' ? p.input : '';

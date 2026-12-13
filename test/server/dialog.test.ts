@@ -127,4 +127,12 @@ describe('parseDialog', () => {
     expect(d.title).toBe('需要你确认');
     expect(d.detail).toBe('');
   });
+
+  it('ignores 0. lines and detects Submit focused below the last option', () => {
+    const withZero = parseDialog('Proceed?\n  1. Yes\n  2. No\n  0. unrelated\n')!;
+    expect(withZero.options.map((o) => o.key)).toEqual(['1', '2']);
+    const afterLast = readDialog('Pick fruits?\n  1. [✔] Apple\n  2. [ ] Pear\n❯    Submit\n')!;
+    expect(afterLast.dialog.multiSelect).toBe(true);
+    expect(afterLast.submitFocused).toBe(true);
+  });
 });

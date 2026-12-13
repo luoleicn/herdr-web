@@ -80,7 +80,13 @@ export class Launcher {
     let paneId = req.rootPaneId && await this.reusableRoot(req) ? req.rootPaneId : null;
     let openedTab: string | null = null;
     if (!paneId) {
-      const tab = normalizeCreated(await this.d.herdr.request<unknown>('tab.create', { workspace_id: req.workspaceId, cwd: req.cwd, focus: false }));
+      let tab;
+      try {
+        tab = normalizeCreated(await this.d.herdr.request<unknown>('tab.create', { workspace_id: req.workspaceId, cwd: req.cwd, focus: false }));
+      } catch (err) {
+        if (err instanceof HerdrUnavailableError && err.possiblySent) throw new LaunchError('launch_outcome_unknown', 504);
+        throw err;
+      }
       paneId = tab.rootPaneId;
       openedTab = tab.tabId;
     }
