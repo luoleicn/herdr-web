@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, waitFor, fireEvent, within } from '@testing-library/preact';
 import { AgentDetail } from '../../src/web/pages/AgentDetail.js';
-import { activity, handleServerMsg, liveState, screen } from '../../src/web/state.js';
+import { activity, handleServerMsg, liveState, pendingInputs, screen } from '../../src/web/state.js';
 import type { LiveHandle } from '../../src/web/live.js';
 import { summary } from './fixtures.js';
 import { setHandoff } from '../../src/web/launch-handoff.js';
@@ -13,6 +13,7 @@ afterEach(() => {
   localStorage.clear();
   liveState.value = 'connecting';
   activity.value = null;
+  pendingInputs.value = null;
   screen.value = null;
 });
 
@@ -782,5 +783,60 @@ describe('AgentDetail attachments', () => {
     expect(uploads).toEqual([{ url: '/herdr/api/uploads?kind=file', type: 'application/octet-stream', name: 'build.log' }]);
     const [, init] = fetch.mock.calls.find(([u]) => String(u).endsWith('/prompt'))! as unknown as [string, RequestInit];
     expect(JSON.parse(String(init.body))).toEqual({ text: '看看这个日志', attachments: ['up-1'], lang: 'zh' });
+  });
+});
+
+describe('AgentDetail pending inputs', () => {
+  it('shows pending inputs above the composer, hides them behind ConfirmSheet, and enforces pane/transcript scope', async () => {
+    stubFetch();
+    const paneId = 'w1:p1';
+    const live = liveStub();
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'working' })} live={live} />);
+    await waitFor(() => expect(page.getByRole('textbox')).toBeTruthy());
+
+    // 不同 paneId / 不同 transcriptId 的消息被忽略
+    handleServerMsg({
+      type: 'pending_inputs',
+      paneId: 'w1:p2',
+      pending: { items: [{ id: 'other', text: '别的窗格', mode: 'queue', state: 'observed' }] },
+    });
+    expect(page.queryByText('别的窗格')).toBeNull();
+
+    handleServerMsg({
+      type: 'pending_inputs',
+      paneId,
+      transcriptId: 'wrong-transcript',
+      pending: { items: [{ id: 'wrong', text: '旧会话内容', mode: 'queue', state: 'observed' }] },
+    });
+    expect(page.queryByText('旧会话内容')).toBeNull();
+
+    // 匹配当前 paneId 和 transcriptId 时在输入框上方展示
+    handleServerMsg({
+      type: 'pending_inputs',
+      paneId,
+      transcriptId: 'transcript',
+      pending: { items: [{ id: 'ok-1', text: '接下来顺便跑一下类型检查', mode: 'steer', state: 'observed' }] },
+    });
+    await page.findByText('接下来顺便跑一下类型检查');
+    expect(page.getByText('本轮补充')).toBeTruthy();
+
+    // 进入等待确认（打开 ConfirmSheet）时隐藏待处理栏，恢复工作后重新显示
+    screen.value = {
+      paneId,
+      text: 'Run tests?',
+      revision: 2,
+      dialog: { id: 'd1', title: '确认执行', detail: 'npm test', options: [{ key: '1', label: 'Yes', labelZh: '允许', role: 'allow' }] },
+    };
+    page.rerender(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'blocked' })} live={live} />);
+    await page.findByText('确认执行');
+    expect(page.queryByText('接下来顺便跑一下类型检查')).toBeNull();
+
+    screen.value = { paneId, text: '', revision: 3, dialog: null };
+    page.rerender(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'working' })} live={live} />);
+    await page.findByText('接下来顺便跑一下类型检查');
+
+    // chat_reset 清空待处理栏
+    handleServerMsg({ type: 'chat_reset', paneId });
+    await waitFor(() => expect(page.queryByText('接下来顺便跑一下类型检查')).toBeNull());
   });
 });

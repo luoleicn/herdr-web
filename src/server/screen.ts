@@ -3,9 +3,13 @@ import { DEFAULT_TITLE, dialogId, readDialog } from './dialog.js';
 import type { HerdrClient } from './herdr/client.js';
 import type { PaneReadResult, RawAgent } from './herdr/types.js';
 
-export async function readVisible(herdr: HerdrClient, paneId: string): Promise<string> {
+export async function readVisibleResult(herdr: HerdrClient, paneId: string): Promise<{ text: string; truncated: boolean }> {
   const result = await herdr.request<PaneReadResult>('pane.read', { pane_id: paneId, source: 'visible', format: 'text' });
-  return result.read.text;
+  return { text: result.read.text, truncated: result.read.truncated === true };
+}
+
+export async function readVisible(herdr: HerdrClient, paneId: string): Promise<string> {
+  return (await readVisibleResult(herdr, paneId)).text;
 }
 
 /** 交互菜单保留当前屏幕布局，普通终端视图显示最近的输出。 */

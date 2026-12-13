@@ -5,7 +5,10 @@ import { dirname, join, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type WebSocket from 'ws';
 import { buildApp } from '../../src/server/http/app.js';
+import { apiRoutes } from '../../src/server/http/api-routes.js';
 import { liveRoutes } from '../../src/server/live/hub.js';
+import { PendingInputTracker } from '../../src/server/pending/tracker.js';
+import { UploadStore } from '../../src/server/uploads/store.js';
 import { AgentService } from '../../src/server/agents/service.js';
 import { HerdrClient } from '../../src/server/herdr/client.js';
 import { FORMATS, readPage } from '../../src/server/transcripts/paging.js';
@@ -13,7 +16,7 @@ import type { RawAgent } from '../../src/server/herdr/types.js';
 import type { ServerMsg } from '../../src/shared/types.js';
 import { startFakeHerdr, type FakeHerdr } from '../helpers/fakeHerdr.js';
 import { testConfig } from '../helpers/config.js';
-import { authDeps, loginCookie, staticDir } from '../helpers/auth.js';
+import { authDeps, loginCookie, ORIGIN, staticDir } from '../helpers/auth.js';
 import { prompt, reply, toolUse, toolResult, turns } from '../helpers/claudeGen.js';
 import { agyLog, agyReply } from '../helpers/agyGen.js';
 import { createErrorLog, type ErrorLog } from '../../src/server/errlog.js';
@@ -390,5 +393,190 @@ describe('live hub', () => {
     await sleep(100);
     ws.send(JSON.stringify({ type: 'ping' }));
     await until(() => of(msgs, 'pong').length === 1);
+  });
+
+  it('streams Claude queue-operation updates and sends mid-turn chat_upsert before clearing pending_inputs', async () => {
+    const config = testConfig();
+    const projects = mkdtempSync(join(tmpdir(), 'hw-proj-q-'));
+    mkdirSync(join(projects, '-repo-p'));
+    const transcript = join(projects, '-repo-p', 'sess-1.jsonl');
+    writeFileSync(transcript, [prompt('开始任务'), toolUse('t1', 'npm test')].join('\n') + '\n');
+    config.paths.claudeProjects = projects;
+    config.paths.codexSessions = mkdtempSync(join(tmpdir(), 'hw-codex-q-'));
+
+    const state = { agents: [claudeAgent('working')], visible: '✽ Running… (5s)' };
+    fake = await startFakeHerdr({
+      'session.snapshot': () => ({ type: 'session_snapshot', snapshot: { version: '0.9.5', protocol: 22 } }),
+      'workspace.list': () => ({ type: 'workspace_list', workspaces: [{ workspace_id: 'w1', number: 1, label: 'p' }] }),
+      'agent.list': () => ({ type: 'agent_list', agents: state.agents }),
+      'pane.read': () => ({ type: 'pane_read', read: { text: state.visible, revision: 1, truncated: false } }),
+      'pane.process_info': () => ({ process_info: { foreground_process_group_id: 4200, foreground_processes: [] } }),
+      'agent.prompt': () => ({ type: 'agent_prompt' }),
+    });
+    const herdr = new HerdrClient({ socketPath: fake.socketPath, timeoutMs: 1000 });
+    const auth = authDeps(config);
+    const agentsSvc = new AgentService({ herdr, config, procStart: async () => 1234 });
+    const pending = new PendingInputTracker();
+    const uploads = new UploadStore({ root: config.paths.uploadDir });
+    app = await buildApp({
+      config,
+      staticDir: staticDir(),
+      plugins: [
+        apiRoutes({ agents: agentsSvc, pending, uploads, herdr, audit: auth.audit, config, sessions: auth.sessions, devices: auth.devices }),
+        liveRoutes({ agents: agentsSvc, pending, herdr, config, sessions: auth.sessions, devices: auth.devices, intervals: { agentsMs: 40, watchMs: 30 } }),
+      ],
+    });
+    await app.ready();
+    const cookie = loginCookie(auth);
+    const page = await readPage(transcript, FORMATS.claude, {});
+    const { ws, msgs } = await connect(cookie);
+    await until(() => of(msgs, 'agents').length >= 1);
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: page.end, transcriptId: page.transcriptId }));
+    await sleep(60);
+
+    // 仅追加 queue-operation（无新气泡）：应立即推 pending_inputs，而不推空 chat_upsert
+    appendFileSync(transcript, JSON.stringify({
+      type: 'queue-operation', operation: 'enqueue', timestamp: '2026-01-01T00:00:01.000Z',
+      sessionId: 'sess-1', content: '顺便加个回归测试',
+    }) + '\n');
+    await until(() => of(msgs, 'pending_inputs').some((m) => m.pending?.items.length === 1));
+    expect(of(msgs, 'chat_upsert')).toHaveLength(0);
+    expect(of(msgs, 'pending_inputs').at(-1)?.pending?.items[0]).toMatchObject({
+      text: '顺便加个回归测试', state: 'observed', mode: 'unknown',
+    });
+
+    // mid-turn 吸收（remove + queued_command）：先收 chat_upsert(midTurn: true)，再收 pending_inputs: null
+    appendFileSync(transcript, [
+      JSON.stringify({ type: 'queue-operation', operation: 'remove', reason: 'absorbed_mid_turn', sessionId: 'sess-1', content: '顺便加个回归测试' }),
+      JSON.stringify({
+        type: 'attachment', isSidechain: false, uuid: 'mid-1', timestamp: '2026-01-01T00:00:02.000Z',
+        attachment: { type: 'queued_command', prompt: '顺便加个回归测试', commandMode: 'prompt', origin: { kind: 'human' } },
+      }),
+    ].join('\n') + '\n');
+    await until(() => of(msgs, 'chat_upsert').length === 1 && of(msgs, 'pending_inputs').at(-1)?.pending === null);
+    const upsertIdx = msgs.findIndex((m) => m.type === 'chat_upsert');
+    const clearIdx = msgs.findLastIndex((m) => m.type === 'pending_inputs' && m.pending === null);
+    expect(upsertIdx).toBeGreaterThan(-1);
+    expect(clearIdx).toBeGreaterThan(upsertIdx);
+    expect(of(msgs, 'chat_upsert')[0]!.items[0]).toMatchObject({ kind: 'user', text: '顺便加个回归测试', midTurn: true });
+  });
+
+  it('pushes submitted pending_inputs immediately on POST /prompt while working, shares Codex/AGY visible reads, and ignores unsupported kinds', async () => {
+    const config = testConfig();
+    config.paths.claudeProjects = mkdtempSync(join(tmpdir(), 'hw-proj-c-'));
+    config.paths.codexSessions = mkdtempSync(join(tmpdir(), 'hw-codex-c-'));
+
+    const codexPane = agent({ pane_id: 'w1:p2', agent: 'codex', agent_status: 'working', terminal_id: 't-codex' });
+    const agyPane = agent({ pane_id: 'w1:p3', agent: 'agy', agent_status: 'working', terminal_id: 't-agy', agent_session: { agent: 'agy', kind: 'id', value: '11111111-0000-4000-8000-000000000009' } });
+    const otherPane = agent({ pane_id: 'w1:p4', agent: 'grok', agent_status: 'working', terminal_id: 't-grok' });
+    const rule = '─'.repeat(60);
+    const state = {
+      agents: [codexPane, agyPane, otherPane],
+      visibleByPane: {
+        'w1:p2': [
+          '• Working (9s • esc to interrupt)',
+          '',
+          '  • Messages to be submitted after next tool call',
+          '    ↳ 检查边界条件',
+          '',
+          '› Ask Codex to do anything',
+        ].join('\n'),
+        'w1:p3': [
+          '⢿  Running command... 2s',
+          '▸ agy queued prompt (alt+m to send immediately)',
+          rule,
+          '>',
+          rule,
+          'Model · ~/repo · main',
+        ].join('\n'),
+      } as Record<string, string>,
+    };
+    fake = await startFakeHerdr({
+      'session.snapshot': () => ({ type: 'session_snapshot', snapshot: { version: '0.9.5', protocol: 22 } }),
+      'workspace.list': () => ({ type: 'workspace_list', workspaces: [{ workspace_id: 'w1', number: 1, label: 'p' }] }),
+      'agent.list': () => ({ type: 'agent_list', agents: state.agents }),
+      'pane.read': (p: { pane_id: string }) => ({ type: 'pane_read', read: { text: state.visibleByPane[p.pane_id] ?? '', revision: 1, truncated: false } }),
+      'pane.process_info': () => ({ process_info: { foreground_process_group_id: 5100, foreground_processes: [] } }),
+      'agent.prompt': () => ({ type: 'agent_prompt' }),
+    });
+    const herdr = new HerdrClient({ socketPath: fake.socketPath, timeoutMs: 1000 });
+    const auth = authDeps(config);
+    const agentsSvc = new AgentService({ herdr, config, procStart: async () => 5678 });
+    const pending = new PendingInputTracker();
+    const uploads = new UploadStore({ root: config.paths.uploadDir });
+    app = await buildApp({
+      config,
+      staticDir: staticDir(),
+      plugins: [
+        apiRoutes({ agents: agentsSvc, pending, uploads, herdr, audit: auth.audit, config, sessions: auth.sessions, devices: auth.devices }),
+        // 长 agentsMs 避免列表轮询干扰 pane.read 计数，短 watchMs 观察单次 WatchPoll 复用
+        liveRoutes({ agents: agentsSvc, pending, herdr, config, sessions: auth.sessions, devices: auth.devices, intervals: { agentsMs: 1000, watchMs: 40 } }),
+      ],
+    });
+    await app.ready();
+    const cookie = loginCookie(auth);
+
+    const { ws, msgs } = await connect(cookie);
+    await until(() => of(msgs, 'agents').length >= 1);
+    fake.calls.length = 0;
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p2', terminal: false }));
+
+    // 首次 Codex 屏幕观测同时拿到 activity 和 pending_inputs，且只发 1 次 pane.read
+    await until(() => of(msgs, 'activity').length >= 1 && of(msgs, 'pending_inputs').some((m) => m.paneId === 'w1:p2' && m.pending?.items.length === 1));
+    const readsAfterFirst = fake.calls.filter((c) => c.method === 'pane.read' && c.params.pane_id === 'w1:p2').length;
+    expect(readsAfterFirst).toBe(1);
+    expect(of(msgs, 'pending_inputs').at(-1)?.pending?.items[0]).toMatchObject({ text: '检查边界条件', mode: 'steer', state: 'observed' });
+
+    // HTTP POST /prompt 立即追加 submitted 项，且 receipts.json / audit.log 不落盘消息正文
+    const chatRes = await app.inject({ url: '/herdr/api/agents/w1%3Ap2/chat', headers: { ...ORIGIN, cookie } });
+    const agentId = chatRes.json().agentId as string;
+    const secretPrompt = '合成敏感排队正文-不可落盘';
+    const post = await app.inject({
+      method: 'POST',
+      url: '/herdr/api/agents/w1%3Ap2/prompt',
+      headers: { ...ORIGIN, cookie, 'x-herdr-agent': agentId, 'x-herdr-operation': '11111111-2222-4333-8444-555555555555' },
+      payload: { text: secretPrompt },
+    });
+    expect(post.statusCode).toBe(200);
+    await until(() => of(msgs, 'pending_inputs').at(-1)?.pending?.items.length === 2);
+    expect(of(msgs, 'pending_inputs').at(-1)?.pending?.items[1]).toMatchObject({ text: secretPrompt, state: 'submitted' });
+
+    // 验证 AGY 同时支持原生屏幕观测与 POST /prompt submitted 过渡态
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p3', terminal: false }));
+    await until(() => of(msgs, 'pending_inputs').some((m) => m.paneId === 'w1:p3' && m.pending?.items.length === 1));
+    expect(of(msgs, 'pending_inputs').findLast((m) => m.paneId === 'w1:p3')?.pending?.items[0]).toMatchObject({
+      text: 'agy queued prompt', mode: 'unknown', state: 'observed',
+    });
+    const agyChat = await app.inject({ url: '/herdr/api/agents/w1%3Ap3/chat', headers: { ...ORIGIN, cookie } });
+    const agyId = agyChat.json().agentId as string;
+    const agyPost = await app.inject({
+      method: 'POST',
+      url: '/herdr/api/agents/w1%3Ap3/prompt',
+      headers: { ...ORIGIN, cookie, 'x-herdr-agent': agyId },
+      payload: { text: 'agy second message' },
+    });
+    expect(agyPost.statusCode).toBe(200);
+    await until(() => of(msgs, 'pending_inputs').findLast((m) => m.paneId === 'w1:p3')?.pending?.items.length === 2);
+
+    // 未接入原生观测的 agent 仍不制造虚假排队
+    const otherChat = await app.inject({ url: '/herdr/api/agents/w1%3Ap4/chat', headers: { ...ORIGIN, cookie } });
+    const otherId = otherChat.json().agentId as string;
+    const otherPost = await app.inject({
+      method: 'POST',
+      url: '/herdr/api/agents/w1%3Ap4/prompt',
+      headers: { ...ORIGIN, cookie, 'x-herdr-agent': otherId },
+      payload: { text: 'unsupported agent prompt' },
+    });
+    expect(otherPost.statusCode).toBe(200);
+    expect(pending.snapshot('w1:p4').pending).toBeNull();
+
+    // 验证 audit.log 与 receipts.json 均不含排队消息正文
+    const auditText = readFileSync(join(config.paths.stateDir, 'audit.log'), 'utf8');
+    expect(auditText).not.toContain(secretPrompt);
+    await app.close();
+    app = null;
+    const receiptsPath = join(config.paths.dataDir, 'receipts.json');
+    const receiptsText = readFileSync(receiptsPath, 'utf8');
+    expect(receiptsText).not.toContain(secretPrompt);
   });
 });

@@ -7,6 +7,7 @@ export const snapshot = signal<AgentsSnapshot | null>(null);
 export const liveState = signal<LiveState>('connecting');
 export const screen = signal<ScreenSnapshot | null>(null);
 export const activity = signal<Pick<Extract<ServerMsg, { type: 'activity' }>, 'paneId' | 'activity'> | null>(null);
+export const pendingInputs = signal<Pick<Extract<ServerMsg, { type: 'pending_inputs' }>, 'paneId' | 'transcriptId' | 'pending'> | null>(null);
 
 type ChatListener = (m: Extract<ServerMsg, { type: 'chat_upsert' | 'chat_reset' }>) => void;
 const chatListeners = new Set<ChatListener>();
@@ -68,6 +69,7 @@ export function handleServerMsg(m: ServerMsg): false | void {
     snapshot.value = merged;
   } else if (m.type === 'screen') screen.value = m.snapshot;
   else if (m.type === 'activity') activity.value = m;
+  else if (m.type === 'pending_inputs') pendingInputs.value = m;
   else if (m.type === 'chat_upsert' || m.type === 'chat_reset') {
     for (const fn of chatListeners) fn(m);
   }
@@ -83,7 +85,10 @@ export function ensureLive(): LiveHandle {
     url: `${proto}//${location.host}/herdr/api/live?delta=1`,
     onState: (s) => {
       liveState.value = s;
-      if (s !== 'open') activity.value = null;
+      if (s !== 'open') {
+        activity.value = null;
+        pendingInputs.value = null;
+      }
     },
     onMessage: handleServerMsg,
   });
@@ -101,4 +106,5 @@ export function stopLive(): void {
   snapshot.value = null;
   screen.value = null;
   activity.value = null;
+  pendingInputs.value = null;
 }

@@ -6,11 +6,14 @@ import type { TranscriptRef } from '../agents/locate.js';
 import type { LiveDeps } from './hub.js';
 import type { AgentFeed } from './feed.js';
 import type { RawAgent } from '../herdr/types.js';
-import { readActivity } from '../activity.js';
-import { readScreen } from '../screen.js';
+import { parseActivity } from '../activity.js';
+import { readScreen, readVisibleResult } from '../screen.js';
 import { FORMATS } from '../transcripts/records.js';
 import { readOpenedSince } from '../transcripts/delta.js';
-import { openTranscript } from '../transcripts/file.js';
+import { openTranscript, type OpenTranscript } from '../transcripts/file.js';
+import type { ClaudeQueueReader } from '../pending/claude-log.js';
+import { parseAgyPendingInputs } from '../pending/agy-screen.js';
+import { parseCodexPendingInputs } from '../pending/codex-screen.js';
 import { errorLog } from '../errlog.js';
 
 const WATCH_CONCURRENCY = 4;
@@ -37,8 +40,10 @@ interface WatchReads {
   resolve: Map<string, ReturnType<AgentService['resolve']>>;
   file: Map<string, ReturnType<typeof openTranscript>>;
   delta: Map<string, ReturnType<typeof readOpenedSince>>;
-  activity: Map<string, ReturnType<typeof readActivity>>;
+  visible: Map<string, ReturnType<typeof readVisibleResult>>;
   screen: Map<string, Promise<{ snapshot: ScreenSnapshot; key: string }>>;
+  claudeQueue: Map<string, Promise<void>>;
+  screenQueue: Map<string, Promise<void>>;
 }
 
 export interface Watch {
@@ -53,6 +58,7 @@ export interface Watch {
   chatBusy: boolean;
   screenKey: string | null;
   activityKey: string | null;
+  pendingKey: string | null;
 }
 
 export class WatchPoll {
@@ -61,11 +67,15 @@ export class WatchPoll {
     private readonly clients: ReadonlySet<Client>,
     private readonly feed: AgentFeed,
     private readonly send: (client: Client, msg: ServerMsg) => void,
+    private readonly claudeQueue?: ClaudeQueueReader,
   ) {}
 
   async run(): Promise<void> {
     const clients = [...this.clients].filter((c) => c.watch);
-    const reads: WatchReads = { resolve: new Map(), file: new Map(), delta: new Map(), activity: new Map(), screen: new Map() };
+    const reads: WatchReads = {
+      resolve: new Map(), file: new Map(), delta: new Map(), visible: new Map(),
+      screen: new Map(), claudeQueue: new Map(), screenQueue: new Map(),
+    };
     for (let i = 0; i < clients.length; i += WATCH_CONCURRENCY) {
       try {
         await Promise.allSettled(clients.slice(i, i + WATCH_CONCURRENCY).map((c) => this.tickClient(c, reads)));
@@ -86,17 +96,49 @@ export class WatchPoll {
     this.send(client, { type: 'chat_reset', paneId: watch.paneId });
   }
 
+  private async observeClaudePending(
+    watch: Watch,
+    info: OpenTranscript,
+    status: RawAgent['agent_status'] | null,
+    reads: WatchReads,
+  ): Promise<void> {
+    const tracker = this.d.pending;
+    if (!tracker || !this.claudeQueue || watch.terminal || watch.chat?.format !== 'claude') return;
+    if (status !== 'working' && status !== 'blocked' && !tracker.has(watch.paneId)) return;
+    const scope = this.d.agents.sessionScope(watch.paneId);
+    if (!scope || scope.agent !== 'claude') return;
+    const queueKey = `${watch.paneId}|${info.transcriptId}|${info.size}|${info.mtimeMs}`;
+    await sharedRead(reads.claudeQueue, queueKey, async () => {
+      if (status) {
+        tracker.syncScope(watch.paneId, {
+          scopeKey: scope.scopeKey,
+          agent: 'claude',
+          status,
+          transcriptId: info.transcriptId,
+        });
+      }
+      const token = tracker.beginRead(watch.paneId);
+      if (!token) return;
+      const result = await this.claudeQueue!.read(watch.paneId, info, this.d.config.paths.uploadDir);
+      tracker.applyObservation(watch.paneId, token, result.observation, result.consumed);
+    }).catch((err) => {
+      (this.d.errorLog ?? errorLog).report('live pending claude', err);
+    });
+  }
+
   private async tickChat(client: Client, watch: Watch, reads: WatchReads): Promise<void> {
     const after = watch.end;
     if (after === null || watch.chatBusy) return;
     watch.chatBusy = true;
     try {
       let ref = this.d.agents.cachedTranscript(watch.paneId);
+      let resolvedStatus: RawAgent['agent_status'] | null = null;
       const liveCwd = this.feed.agents.get(watch.paneId)?.cwd;
       if (liveCwd !== undefined) watch.cwd = liveCwd;
       if (!watch.chat) {
         const target = await sharedRead(reads.resolve, watch.paneId, () => this.d.agents.resolve(watch.paneId));
         ref = target?.transcript;
+        resolvedStatus = target?.raw.agent_status ?? null;
         if (target?.raw.cwd !== undefined) watch.cwd = target.raw.cwd;
       }
       const cwd = watch.cwd ?? undefined;
@@ -116,19 +158,24 @@ export class WatchPoll {
       }
       watch.chat = current;
       watch.transcriptId = info.transcriptId;
-      if (info.size === after) return;
+      const status = this.statusOf(watch.paneId) ?? resolvedStatus;
       const { checked } = watch;
-      if (checked?.size === info.size && checked.mtimeMs === info.mtimeMs) return;
-      const images = cwd === undefined ? undefined : { paneId: watch.paneId, cwd, format: current.format, uploadRoot: this.d.config.paths.uploadDir };
-      const deltaKey = JSON.stringify([current.format, fileKey, info.transcriptId, info.size, info.mtimeMs, after, images]);
-      const delta = await sharedRead(reads.delta, deltaKey, () => readOpenedSince(info, FORMATS[current.format], after, info.transcriptId, images));
-      if (client.watch !== watch) return;
-      if (delta.reset) this.resetChat(client, watch);
-      else {
+      const unchanged = info.size === after || (checked?.size === info.size && checked.mtimeMs === info.mtimeMs);
+      if (!unchanged) {
+        const images = cwd === undefined ? undefined : { paneId: watch.paneId, cwd, format: current.format, uploadRoot: this.d.config.paths.uploadDir };
+        const deltaKey = JSON.stringify([current.format, fileKey, info.transcriptId, info.size, info.mtimeMs, after, images]);
+        const delta = await sharedRead(reads.delta, deltaKey, () => readOpenedSince(info, FORMATS[current.format], after, info.transcriptId, images));
+        if (client.watch !== watch) return;
+        if (delta.reset) {
+          this.resetChat(client, watch);
+          return;
+        }
         watch.checked = { size: info.size, mtimeMs: info.mtimeMs };
         watch.end = delta.end;
+        // 先推 chat_upsert 再更新 pending_inputs，避免吸收瞬间两条都不见
         if (delta.items.length > 0) this.send(client, { type: 'chat_upsert', paneId: watch.paneId, items: delta.items, end: delta.end });
       }
+      await this.observeClaudePending(watch, info, status, reads);
     } catch (err) {
       // 读取期间文件变化或 herdr 暂时不可用时，下次轮询重试
       (this.d.errorLog ?? errorLog).report('live chat', err);
@@ -138,13 +185,39 @@ export class WatchPoll {
   }
 
   private async tickView(c: Client, w: Watch, reads: WatchReads): Promise<void> {
-    const status = this.statusOf(w.paneId);
+    const agent = this.feed.agents.get(w.paneId);
+    const status = agent?.status ?? null;
     if (!w.terminal && status === 'working') {
-      const activity = await sharedRead(reads.activity, w.paneId, () => readActivity(this.d.herdr, w.paneId)).catch(() => null);
-      const key = activity ? JSON.stringify(activity) : null;
-      if (activity && c.watch === w && key !== w.activityKey) {
-        w.activityKey = key;
-        this.send(c, { type: 'activity', paneId: w.paneId, activity });
+      const vis = await sharedRead(reads.visible, w.paneId, () => readVisibleResult(this.d.herdr, w.paneId)).catch(() => null);
+      if (vis) {
+        const activity = parseActivity(vis.text);
+        const key = JSON.stringify(activity);
+        if (c.watch === w && key !== w.activityKey) {
+          w.activityKey = key;
+          this.send(c, { type: 'activity', paneId: w.paneId, activity });
+        }
+        if (this.d.pending && (agent?.kind === 'codex' || agent?.kind === 'agy')) {
+          const kind = agent.kind;
+          await sharedRead(reads.screenQueue, w.paneId, async () => {
+            const scope = this.d.agents.sessionScope(w.paneId);
+            if (!scope || scope.agent !== kind) return;
+            this.d.pending!.syncScope(w.paneId, {
+              scopeKey: scope.scopeKey,
+              agent: kind,
+              status: 'working',
+              transcriptId: w.transcriptId,
+            });
+            const token = this.d.pending!.beginRead(w.paneId);
+            if (!token) return;
+            const opts = { truncated: vis.truncated, uploadRoot: this.d.config.paths.uploadDir };
+            const obs = kind === 'codex'
+              ? parseCodexPendingInputs(vis.text, opts)
+              : parseAgyPendingInputs(vis.text, opts);
+            this.d.pending!.applyObservation(w.paneId, token, obs);
+          }).catch((err) => {
+            (this.d.errorLog ?? errorLog).report(`live pending ${kind}`, err);
+          });
+        }
       }
     } else if (w.activityKey !== null) {
       w.activityKey = null;

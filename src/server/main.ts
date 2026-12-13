@@ -12,6 +12,7 @@ import { SessionStore } from './auth/sessions.js';
 import { simpleWebAuthnVerifier } from './auth/webauthn.js';
 import { apiRoutes } from './http/api-routes.js';
 import { liveRoutes } from './live/hub.js';
+import { PendingInputTracker } from './pending/tracker.js';
 import { AgentService } from './agents/service.js';
 import { HerdrClient } from './herdr/client.js';
 import { loadIdentityKey, setIdentityKey } from './identity.js';
@@ -39,6 +40,7 @@ export function buildDeps(config: Config) {
     config,
     herdr,
     agents: new AgentService({ herdr, config }),
+    pending: new PendingInputTracker(),
     devices: new DeviceStore(join(data, 'devices.json')),
     sessions: new SessionStore(join(data, 'sessions.json')),
     enroll: new EnrollCodes(join(data, 'enroll.json')),

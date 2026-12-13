@@ -3,7 +3,7 @@ import type { AgentSummary } from '../shared/types';
 import { api, ApiError } from './api';
 import { ChatStore } from './chat-store';
 import type { LiveHandle } from './live';
-import { activity, liveState, onChat, screen } from './state';
+import { activity, liveState, onChat, pendingInputs, screen } from './state';
 import { initialPageState, pageReducer, returnsToChat } from './agent-page-state';
 
 export interface AgentContext {
@@ -36,6 +36,7 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
     generation.current++;
     store.end.value = null;
     if (screen.peek()?.paneId === paneId) screen.value = null;
+    if (pendingInputs.peek()?.paneId === paneId) pendingInputs.value = null;
     dispatch({ type: 'reload' });
     setRequest((n) => n + 1);
   }
@@ -109,10 +110,12 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
   useEffect(() => () => {
     props.live.watch(null, false);
     if (activity.peek()?.paneId === paneId) activity.value = null;
+    if (pendingInputs.peek()?.paneId === paneId) pendingInputs.value = null;
   }, [paneId, props.live]);
 
   useEffect(() => {
     if (showScreen && activity.peek()?.paneId === paneId) activity.value = null;
+    if (showScreen && pendingInputs.peek()?.paneId === paneId) pendingInputs.value = null;
     props.live.watch(paneId, showScreen, () => store.cursor(), viewport);
   }, [paneId, props.live, store, showScreen, viewport]);
 
