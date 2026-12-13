@@ -4,6 +4,8 @@
 
 [herdr](https://herdr.dev) 的**非官方**手机网页端：离开电脑时，用手机浏览器随时查看 herdr 里各个编程 agent（Claude Code、Codex、Antigravity CLI）的进展，并和它们对话。
 
+**本项目完全为手机优先（Mobile-First）开发**：界面布局、大按钮确认卡片、触控交互、首页优先级排序以及省电省流的后台断连策略全部围绕**手机浏览器**场景设计；桌面浏览器不是主要适配目标，也不替代工作站上的原生 herdr TUI。
+
 > 状态：**v1 开发完成，真机验收中**。设计文档见 [`docs/superpowers/specs/2026-12-05-herdr-web-design.md`](docs/superpowers/specs/2026-12-05-herdr-web-design.md)，实施计划见 [`docs/superpowers/plans/2026-12-05-herdr-web.md`](docs/superpowers/plans/2026-12-05-herdr-web.md)。
 
 ![手机端界面设计稿](docs/superpowers/specs/assets/2026-12-05-herdr-web-ui-mockup.png)

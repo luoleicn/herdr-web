@@ -4,6 +4,8 @@
 
 An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on coding agents such as Claude Code, Codex, and Antigravity CLI and talk to them from your phone's browser while you're away from your workstation.
 
+**Built strictly mobile-first**: Every part of this project—its layout, large-button confirmation sheets, touch interactions, home sorting, and battery- and bandwidth-saving background disconnect behavior—is designed around **phone browsers**. Desktop browsers are not a primary target, and this client is not meant to replace the native herdr TUI on your workstation.
+
 > **Status** — v1 development is complete and testing on physical devices is in progress. See the [design document](docs/superpowers/specs/2026-12-05-herdr-web-design.md) and [implementation plan](docs/superpowers/plans/2026-12-05-herdr-web.md), both in Chinese.
 
 ![Mobile UI mockup](docs/superpowers/specs/assets/2026-12-05-herdr-web-ui-mockup.png)
