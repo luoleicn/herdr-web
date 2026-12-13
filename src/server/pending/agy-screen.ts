@@ -16,6 +16,7 @@ const COMPOSER_PROMPT_RE = /^\s*>\s?/;
 const SPINNER_RE = /^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⢿⣻⣽⣾⣷⣯⣟⡿]\s+/;
 const STEP_BULLET_RE = /^\s*[○●◉]\s+/;
 const ENTRY_RE = /^(\s*)▸\s+(.*)$/;
+const NON_QUEUE_ENTRY_RE = /^Thought for \d+(?:\.\d+)?[smh]\b/i;
 const INLINE_HINT_RE = /\s*\([^()]*\b(?:to send immediately|to edit queued messages?)\)\s*$/i;
 const HINT_LINE_RE = /^\s*(?:press\s+.*to\s+edit\s+queued\s+messages?|\([^()]*\bto\s+send\s+immediately\))\s*$/i;
 const ELLIPSIS_ONLY_RE = /^(?:…|\.\.\.)$/;
@@ -81,6 +82,8 @@ export function parseAgyPendingInputs(
   let regionStart = scanEnd + 1;
   let blankRun = 0;
   let sawEntry = false;
+  let stoppedAtSpinner = false;
+  let sawQueueHint = false;
 
   for (let i = scanEnd; i >= floor; i--) {
     const line = rawLines[i]!;
@@ -93,17 +96,24 @@ export function parseAgyPendingInputs(
       continue;
     }
 
-    if (SPINNER_RE.test(line) || STEP_BULLET_RE.test(line) || RULE_RE.test(line)) break;
+    if (SPINNER_RE.test(line)) {
+      stoppedAtSpinner = true;
+      break;
+    }
+    if (STEP_BULLET_RE.test(line) || RULE_RE.test(line)) break;
 
-    if (ENTRY_RE.test(line)) {
+    const entry = ENTRY_RE.exec(line);
+    if (entry && !NON_QUEUE_ENTRY_RE.test(entry[2]!.trim())) {
       blankRun = 0;
       sawEntry = true;
+      if (INLINE_HINT_RE.test(entry[2]!)) sawQueueHint = true;
       regionStart = i;
       continue;
     }
 
     if (HINT_LINE_RE.test(line)) {
       blankRun = 0;
+      sawQueueHint = true;
       regionStart = i;
       continue;
     }
@@ -117,7 +127,8 @@ export function parseAgyPendingInputs(
     break;
   }
 
-  if (!sawEntry) {
+  // 排队区必须紧接在旋转进度行下方，或带有 AGY 的队列操作提示，避免误认回合结束时的折叠思考行（▸ Thought for ...）
+  if (!sawEntry || (!stoppedAtSpinner && !sawQueueHint)) {
     return truncatedRead ? { state: 'unknown' } : { state: 'known', items: [] };
   }
 
@@ -144,7 +155,7 @@ export function parseAgyPendingInputs(
       continue;
     }
     const entry = ENTRY_RE.exec(line);
-    if (entry) {
+    if (entry && !NON_QUEUE_ENTRY_RE.test(entry[2]!.trim())) {
       flush();
       current = {
         indent: leadingSpaces(entry[1]!),

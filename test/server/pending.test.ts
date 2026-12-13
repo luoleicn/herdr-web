@@ -373,6 +373,26 @@ describe('AGY screen pending input parser', () => {
     expect(parseAgyPendingInputs(screen, { truncated: true })).toEqual({ state: 'unknown' });
   });
 
+  it('ignores collapsed thought rows (▸ Thought for ...) when no spinner or queue hint is present', () => {
+    const collapsedThought = [
+      '▸ Thought for 6s, 562 tokens',
+      RULE,
+      '>',
+      RULE,
+      'Model X · ~/project · main · 10% used',
+    ].join('\n');
+    expect(parseAgyPendingInputs(collapsedThought)).toEqual({ state: 'known', items: [] });
+
+    const orphanBullet = [
+      '▸ unrelated collapsed section',
+      RULE,
+      '>',
+      RULE,
+      'Model X · ~/project · main · 10% used',
+    ].join('\n');
+    expect(parseAgyPendingInputs(orphanBullet)).toEqual({ state: 'known', items: [] });
+  });
+
   it('returns unknown when composer is missing or obscured by an approval dialog', () => {
     const dialog = [
       'Allow running command?',
