@@ -2,11 +2,15 @@
 
 **简体中文** · [English](README.en.md)
 
+> **Stop babysitting your coding agents.**
+>
+> Manage your AI coding agents from your phone.
+
 [herdr](https://herdr.dev) 的**非官方**手机网页端：离开电脑时，用手机浏览器随时查看 herdr 里各个编程 agent（Claude Code、Codex、Antigravity CLI）的进展，并和它们对话。
 
 **本项目完全为手机优先（Mobile-First）开发**：界面布局、大按钮确认卡片、触控交互、首页优先级排序以及省电省流的后台断连策略全部围绕**手机浏览器**场景设计；桌面浏览器不是主要适配目标，也不替代工作站上的原生 herdr TUI。
 
-> 状态：**v1 开发完成，真机验收中**。设计文档见 [`docs/superpowers/specs/2026-12-05-herdr-web-design.md`](docs/superpowers/specs/2026-12-05-herdr-web-design.md)，实施计划见 [`docs/superpowers/plans/2026-12-05-herdr-web.md`](docs/superpowers/plans/2026-12-05-herdr-web.md)。
+> 设计文档见 [`docs/superpowers/specs/2026-12-05-herdr-web-design.md`](docs/superpowers/specs/2026-12-05-herdr-web-design.md)，实施计划见 [`docs/superpowers/plans/2026-12-05-herdr-web.md`](docs/superpowers/plans/2026-12-05-herdr-web.md)。
 
 ![手机端界面设计稿](docs/superpowers/specs/assets/2026-12-05-herdr-web-ui-mockup.png)
 
@@ -28,6 +32,7 @@
 - **处理确认框和选择题**：agent 弹出确认或提问时，变成手机上的大按钮。点了没选上会提示。选择题可以在卡片下方直接写自己的回答；多选题点选项勾选，卡片下方还可以写补充的答案，点一次「提交」就一起交给 agent，不用再确认。
 - **运行进度**：运行中的 agent 在首页卡片和对话页顶部显示这一轮第几步、最新动作和已用时间。
 - **发消息和中断**：直接在手机上继续对话，或中断正在运行的 agent。没发出去的文字按 agent 保存在手机上，弹出确认卡片、换页或浏览器回收页面后都还在，退出登录时清除。
+- **排队输入预览**：Claude Code、Codex 和 Antigravity CLI 运行中，在输入框上方实时显示待处理的排队/补充消息（同步电脑端与手机端排队内容），被吸收或开始执行后自动同步到对话流。
 - **新建工作区和 agent**：开新任务，或「接着做」电脑上最近的 Claude、Codex 会话。
 - **查看图片**：显示 agent 回复和工具结果里的截图、生成图。
 - **发送图片和文件**：把手机上的截图、照片或日志交给 agent。
@@ -219,6 +224,8 @@ node dist/server/cli.js enroll
 ### 发送和确认
 
 发送期间可以继续编辑下一条消息。上一条的回执不会清掉新输入的文字。切走对话或关闭输入框时，正在上传的附件会取消，仍在处理的图片也不会继续上传。
+
+agent 运行中继续发消息（或在电脑端排队）时，输入框上方会显示紧凑的待处理消息条（区分本轮补充与后续排队，支持多条展开/收起，弹出确认卡片时自动让位），被吸收或开始下一轮后自动更新到对话流。
 
 确认卡片会核对题目、说明、选项顺序、选择模式和勾选状态。电脑上的选项变了，请在新卡片上重新确认。升级网关后请刷新旧页面，旧版卡片缺少确认标识，网关会拒绝执行。
 
