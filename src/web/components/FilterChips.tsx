@@ -5,7 +5,7 @@ const ITEMS: Array<[Filter, MessageKey]> = [
   ['all', 'all'],
   ['blocked', 'filterBlocked'],
   ['working', 'running'],
-  ['done', 'filterDone'],
+  ['recentlyDone', 'recentlyDone'],
 ];
 
 export function FilterChips(props: { value: Filter; counts: Record<Filter, number>; onChange(f: Filter): void }) {

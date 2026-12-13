@@ -183,11 +183,11 @@ export class LiveHub {
       end: after === 0 || transcriptId ? after : null,
       transcriptId,
       chat: null,
+      cwd: null,
       checked: null,
       chatBusy: false,
       screenKey: null,
       activityKey: null,
-      seen: false,
     };
     client.watch = watch;
   }

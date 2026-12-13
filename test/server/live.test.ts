@@ -7,7 +7,6 @@ import type WebSocket from 'ws';
 import { buildApp } from '../../src/server/http/app.js';
 import { liveRoutes } from '../../src/server/live/hub.js';
 import { AgentService } from '../../src/server/agents/service.js';
-import { SeenStore } from '../../src/server/agents/seen.js';
 import { HerdrClient } from '../../src/server/herdr/client.js';
 import { FORMATS, readPage } from '../../src/server/transcripts/paging.js';
 import type { RawAgent } from '../../src/server/herdr/types.js';
@@ -62,7 +61,7 @@ async function setup(agents: RawAgent[], heartbeatMs = 30_000, errorLog?: ErrorL
   });
   const herdr = new HerdrClient({ socketPath: fake.socketPath, timeoutMs: 1000 });
   const auth = authDeps(config);
-  const agentsSvc = new AgentService({ herdr, config, seen: new SeenStore(join(config.paths.dataDir, 'seen.json')) });
+  const agentsSvc = new AgentService({ herdr, config });
   app = await buildApp({
     config,
     staticDir: staticDir(),

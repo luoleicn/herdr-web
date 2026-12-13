@@ -7,7 +7,6 @@ import { dialogId, readDialog } from '../../src/server/dialog.js';
 import { buildApp } from '../../src/server/http/app.js';
 import { apiRoutes } from '../../src/server/http/api-routes.js';
 import { AgentService } from '../../src/server/agents/service.js';
-import { SeenStore } from '../../src/server/agents/seen.js';
 import { HerdrClient } from '../../src/server/herdr/client.js';
 import type { RawAgent } from '../../src/server/herdr/types.js';
 import { startFakeHerdr, type FakeHerdr } from '../helpers/fakeHerdr.js';
@@ -68,7 +67,7 @@ async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unkno
   });
   const herdr = new HerdrClient({ socketPath: fake.socketPath, timeoutMs });
   const auth = authDeps(config);
-  const agentsSvc = new AgentService({ herdr, config, seen: new SeenStore(join(config.paths.dataDir, 'seen.json')), procStart: async (pid) => pid * 100 });
+  const agentsSvc = new AgentService({ herdr, config, procStart: async (pid) => pid * 100 });
   const uploads = new UploadStore({ root: config.paths.uploadDir });
   app = await buildApp({
     config,

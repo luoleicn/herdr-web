@@ -92,7 +92,6 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       if (raw !== undefined && !isIdentity(transcriptId)) throw new TranscriptChangedError();
       const r = await d.agents.resolve(req.params.paneId, before === undefined);
       if (!r) throw new PolicyError('not_agent_pane');
-      d.agents.markSeen(req.params.paneId, r.raw);
       if (!r.transcript.format) {
         if (before !== undefined) throw new TranscriptChangedError();
         return { mode: 'terminal', reason: r.transcript.reason, agentId: r.agentId };

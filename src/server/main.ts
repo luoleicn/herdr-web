@@ -13,7 +13,6 @@ import { simpleWebAuthnVerifier } from './auth/webauthn.js';
 import { apiRoutes } from './http/api-routes.js';
 import { liveRoutes } from './live/hub.js';
 import { AgentService } from './agents/service.js';
-import { SeenStore } from './agents/seen.js';
 import { HerdrClient } from './herdr/client.js';
 import { loadIdentityKey, setIdentityKey } from './identity.js';
 import { launchRoutes } from './http/launch-routes.js';
@@ -39,7 +38,7 @@ export function buildDeps(config: Config) {
   return {
     config,
     herdr,
-    agents: new AgentService({ herdr, config, seen: new SeenStore(join(data, 'seen.json')) }),
+    agents: new AgentService({ herdr, config }),
     devices: new DeviceStore(join(data, 'devices.json')),
     sessions: new SessionStore(join(data, 'sessions.json')),
     enroll: new EnrollCodes(join(data, 'enroll.json')),

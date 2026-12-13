@@ -39,10 +39,11 @@ describe('this turn of a running agent', () => {
 describe('agents view logic', () => {
   it('filters', () => {
     const g = snapshot().groups;
-    expect(counts(g)).toEqual({ all: 5, blocked: 1, working: 2, done: 1 });
+    expect(counts(g)).toEqual({ all: 5, blocked: 1, working: 2, recentlyDone: 1 });
     const working = applyFilter(g, 'working');
     expect(working[0]!.agents.map((a) => a.paneId)).toEqual(['w1:p2', 'w1:p3']);
     expect(working).toHaveLength(2);
+    expect(applyFilter(g, 'recentlyDone')[0]!.agents.map((a) => a.paneId)).toEqual(['w1:p4']);
     expect(applyFilter(g, 'all')).toEqual(g);
   });
 

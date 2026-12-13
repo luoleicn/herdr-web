@@ -1,13 +1,13 @@
 import { t, type MessageKey } from './locale';
 import type { AgentStatus, AgentSummary, WorkspaceGroup } from '../shared/types';
 
-export type Filter = 'all' | 'blocked' | 'working' | 'done';
+export type Filter = 'all' | 'blocked' | 'working' | 'recentlyDone';
 
 const MATCH: Record<Filter, (a: AgentSummary) => boolean> = {
   all: () => true,
   blocked: (a) => a.status === 'blocked',
   working: (a) => a.status === 'working',
-  done: (a) => a.status === 'done' || (a.unseen && a.status !== 'blocked' && a.status !== 'working'),
+  recentlyDone: (a) => a.recentlyDone,
 };
 
 /** 这一轮跑了多久，精确到分钟；不知道开始时间时为空。 */
@@ -36,7 +36,7 @@ export function counts(groups: WorkspaceGroup[]): Record<Filter, number> {
     all: all.length,
     blocked: all.filter(MATCH.blocked).length,
     working: all.filter(MATCH.working).length,
-    done: all.filter(MATCH.done).length,
+    recentlyDone: all.filter(MATCH.recentlyDone).length,
   };
 }
 
