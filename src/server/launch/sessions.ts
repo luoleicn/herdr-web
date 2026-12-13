@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import type { Config } from '../config.js';
 import { isIdentity, opaqueIdentity } from '../identity.js';
 import { parseClaudeRecords } from '../transcripts/claude.js';
-import { codexStateDb } from '../transcripts/codex.js';
+import { stateQuery } from '../transcripts/codex.js';
 import { directoryEntries, mapLimited, PROJECT_ENTRIES, READ_CONCURRENCY } from '../bounded-fs.js';
 import { openTranscript, resolveTranscriptFile } from '../transcripts/file.js';
 import { FORMATS, lastAssistantLine } from '../transcripts/paging.js';
@@ -91,7 +91,7 @@ async function claudeRecord(root: string, file: { path: string; id: string; mtim
   }
 }
 
-interface CatalogScan { truncated: boolean }
+interface CatalogScan { truncated: boolean; codexBusy?: boolean }
 
 /** 最近 30 天的 Claude 会话。先限制目录枚举和 stat，再读取候选中最新的 500 份。 */
 export async function listClaudeSessions(projectsDir: string, now: number, scan: CatalogScan = { truncated: false }): Promise<SessionRecord[]> {
@@ -129,26 +129,20 @@ export async function listClaudeSessions(projectsDir: string, now: number, scan:
 /** 最近 30 天的 Codex 用户线程：读版本号最大的状态库；读不了就当没有。 */
 export async function listCodexSessions(sessionsDir: string, now: number, scan: CatalogScan = { truncated: false }): Promise<SessionRecord[]> {
   const root = await realpath(sessionsDir).catch(() => null);
-  const dbFile = root && await codexStateDb(root);
-  if (!root || !dbFile) return [];
-  let rows: Record<string, unknown>[];
-  try {
-    const { DatabaseSync } = await import('node:sqlite');
-    const db = new DatabaseSync(dbFile, { readOnly: true });
-    try {
-      rows = db.prepare(`SELECT id, rollout_path, cwd, substr(name, 1, 4096) AS name, substr(title, 1, 4096) AS title,
-        substr(first_user_message, 1, 4096) AS first_user_message, recency_at_ms FROM threads
-        WHERE archived = 0 AND thread_source = 'user' AND recency_at_ms >= ? ORDER BY recency_at_ms DESC LIMIT ${CODEX_MAX_ROWS + 1}`)
-        .all(now - SESSION_WINDOW_DAYS * DAY_MS);
-    } finally {
-      db.close();
-    }
-  } catch {
+  if (!root) return [];
+  const rows = await stateQuery(root, (db) => db.prepare(
+    `SELECT id, rollout_path, cwd, substr(name, 1, 4096) AS name, substr(title, 1, 4096) AS title,
+      substr(first_user_message, 1, 4096) AS first_user_message, recency_at_ms FROM threads
+      WHERE archived = 0 AND thread_source = 'user' AND recency_at_ms >= ? ORDER BY recency_at_ms DESC LIMIT ${CODEX_MAX_ROWS + 1}`,
+  ).all(now - SESSION_WINDOW_DAYS * DAY_MS));
+  if (rows === 'busy') {
+    scan.codexBusy = true;
     return [];
   }
+  if (!rows) return [];
   scan.truncated ||= rows.length > CODEX_MAX_ROWS;
   const records = await mapLimited(rows.slice(0, CODEX_MAX_ROWS), READ_CONCURRENCY, async (row): Promise<SessionRecord | null> => {
-    if (typeof row.id !== 'string' || typeof row.rollout_path !== 'string' || typeof row.cwd !== 'string' || !row.cwd) return null;
+    if (typeof row.id !== 'string' || !UUID.test(row.id) || typeof row.rollout_path !== 'string' || typeof row.cwd !== 'string' || !row.cwd) return null;
     const path = await resolveTranscriptFile(row.rollout_path, root);
     if (!path) return null;
     const title = titleLine(row.name) || titleLine(row.title) || titleLine(row.first_user_message);
@@ -157,9 +151,11 @@ export async function listCodexSessions(sessionsDir: string, now: number, scan: 
   return records.filter((r): r is SessionRecord => r !== null);
 }
 
+const CODEX_BUSY_TTL_MS = 2000;
+
 export class SessionCatalog {
   get truncated() { return this.cached?.truncated ?? false; }
-  private cached: { at: number; list: SessionRecord[]; truncated: boolean } | null = null;
+  private cached: { at: number; until: number; list: SessionRecord[]; truncated: boolean } | null = null;
   private loading: Promise<SessionRecord[]> | null = null;
   private readonly now: () => number;
 
@@ -167,16 +163,19 @@ export class SessionCatalog {
     this.now = opts.now ?? Date.now;
   }
 
-  /** Claude 和 Codex 的会话合在一起，按最后活动时间倒序；缓存 CATALOG_TTL_MS。 */
+  /** Claude 和 Codex 的会话合在一起，按最后活动时间倒序；缓存 CATALOG_TTL_MS（Codex 状态库忙时保留旧记录并缩短缓存）。 */
   all(force = false): Promise<SessionRecord[]> {
-    if (!force && this.cached && this.now() - this.cached.at < CATALOG_TTL_MS) return Promise.resolve(this.cached.list);
-    const scan = { truncated: false };
+    if (!force && this.cached && this.now() < this.cached.until) return Promise.resolve(this.cached.list);
+    const scan: CatalogScan = { truncated: false };
+    const previousCodex = this.cached?.list.filter((r) => r.agent === 'codex') ?? [];
     this.loading ??= Promise.all([
       listClaudeSessions(this.opts.config.paths.claudeProjects, this.now(), scan),
       listCodexSessions(this.opts.config.paths.codexSessions, this.now(), scan),
     ]).then(([claude, codex]) => {
-      const list = [...claude, ...codex].sort((a, b) => b.lastActiveAt - a.lastActiveAt);
-      this.cached = { at: this.now(), list, truncated: scan.truncated };
+      const mergedCodex = scan.codexBusy ? previousCodex : codex;
+      const list = [...claude, ...mergedCodex].sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+      const at = this.now();
+      this.cached = { at, until: at + (scan.codexBusy ? CODEX_BUSY_TTL_MS : CATALOG_TTL_MS), list, truncated: scan.truncated };
       return list;
     }).finally(() => { this.loading = null; });
     return this.loading;

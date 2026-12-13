@@ -9,7 +9,8 @@ export class TokenBucket {
 
   take(now: number): boolean {
     if (this.last !== null) {
-      this.tokens = Math.min(this.o.capacity, this.tokens + (now - this.last) * this.o.refillPerMs);
+      const elapsed = Math.max(0, now - this.last);
+      this.tokens = Math.min(this.o.capacity, this.tokens + elapsed * this.o.refillPerMs);
     }
     this.last = now;
     if (this.tokens >= 1) {

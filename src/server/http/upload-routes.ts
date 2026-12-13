@@ -34,7 +34,8 @@ const isStream = (v: unknown): v is Readable => typeof (v as Readable | null)?.p
 
 export function uploadRoutes(d: UploadDeps): FastifyPluginAsync {
   return async (app) => {
-    // 请求体不读进内存：把数据流原样交给处理函数
+    // 请求体不读进内存：移除内置缓冲解析器，只把 octet-stream 数据流原样交给处理函数
+    app.removeAllContentTypeParsers();
     app.addContentTypeParser('application/octet-stream', (_req, payload, done) => done(null, payload));
     const session = requireSession(d);
     const origin = requireSameOrigin(d.config);
@@ -56,6 +57,8 @@ export function uploadRoutes(d: UploadDeps): FastifyPluginAsync {
       if ((kind !== 'image' && kind !== 'file') || req.query.name !== undefined || uploadName(req) === null) {
         return reply.code(400).send({ error: 'bad_request' });
       }
+      const contentType = req.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase();
+      if (contentType !== 'application/octet-stream') return reply.code(415).send({ error: 'unsupported_media_type' });
       const length = req.headers['content-length'];
       if (typeof length !== 'string' || !/^\d{1,12}$/.test(length)) return reply.code(411).send({ error: 'length_required' });
       const size = Number(length);
@@ -67,7 +70,6 @@ export function uploadRoutes(d: UploadDeps): FastifyPluginAsync {
     }
 
     app.post<{ Querystring: { kind?: string; name?: string } }>('/api/uploads', {
-      bodyLimit: UPLOAD_LIMITS.file,
       onRequest: guard,
       onResponse: async (req) => release(req),
       onRequestAbort: async (req) => release(req),

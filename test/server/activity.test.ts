@@ -9,6 +9,8 @@ describe('working status line', () => {
     ['• Working (1h 02m 03s • esc to interrupt)', 3723, null],
     ['✶ Working… (1h 2m · esc to interrupt)', 3720, null],
     ['✶ Working… (↓ 14 tokens)', null, '14'],
+    ['✽ Reading (cached)… (1m 5s · ↓ 1,250 tokens)', 65, '1,250'],
+    ['✽ Thinking… (2m · ↓ 1.2m tokens)', 120, '1.2m'],
   ])('parses %s', (line, elapsedSec, tokens) => {
     expect(parseActivity(`● 上一段回复\n\n${line}\n────────\n❯ `)).toEqual({ elapsedSec, tokens });
   });

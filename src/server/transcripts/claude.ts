@@ -11,6 +11,7 @@ type Obj = Record<string, unknown>;
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
 
 const WRAPPER_PREFIXES = ['<command-', '<local-command-', '<system-reminder>', '<bash-', '<task-notification>'];
+const NAME_LIMIT = 120;
 const INPUT_LIMIT = 4000;
 const OUTPUT_LIMIT = 8000;
 
@@ -51,7 +52,7 @@ export function toolSummary(name: string, input: Record<string, unknown>): strin
       break;
     case 'Grep':
     case 'Glob':
-      detail = pick('pattern');
+      detail = truncate(firstLine(pick('pattern')), 60);
       break;
     case 'WebFetch':
       try {
@@ -183,7 +184,7 @@ export function parseClaudeRecords(records: unknown[], offsets?: number[], inclu
     content.forEach((b, idx) => {
       if (!isObj(b)) return;
       if (b.type === 'tool_use' && typeof b.id === 'string') {
-        const name = typeof b.name === 'string' ? b.name : 'tool';
+        const name = truncate(typeof b.name === 'string' ? b.name : 'tool', NAME_LIMIT);
         const input = isObj(b.input) ? b.input : {};
         const tool: ToolItem = {
           kind: 'tool',

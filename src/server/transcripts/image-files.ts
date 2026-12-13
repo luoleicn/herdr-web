@@ -12,23 +12,65 @@ import { attachmentLocator, imageLocator, imageMime, imageSource, MAX_IMAGE_RECO
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const MAX_PIXELS = 32 * 1024 * 1024;
 const HEADER_BYTES = 64 * 1024;
+const MAX_JPEG_SEGMENTS = 128;
 const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i;
 
 type Raster = { mime: string; width: number; height: number };
 type Attachment = { mime: string; size: number } & ({ bytes: Buffer } | { file: FileHandle });
 
 function jpegSize(data: Buffer): Raster | null {
-  for (let offset = 2; offset + 8 < data.length;) {
+  for (let offset = 2; offset + 2 <= data.length;) {
     if (data[offset++] !== 0xff) return null;
-    while (data[offset] === 0xff) offset++;
+    while (offset < data.length && data[offset] === 0xff) offset++;
     const marker = data[offset++];
-    if (marker === undefined || marker === 0xd9 || marker === 0xda || offset + 2 > data.length) return null;
+    if (marker === undefined || marker === 0x00 || marker === 0xd8 || marker === 0xd9 || marker === 0xda) return null;
+    if ((marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) continue;
+    if (offset + 2 > data.length) return null;
     const length = data.readUInt16BE(offset);
     if (length < 2 || offset + length > data.length) return null;
     if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc && length >= 8) {
       return { mime: 'image/jpeg', width: data.readUInt16BE(offset + 5), height: data.readUInt16BE(offset + 3) };
     }
     offset += length;
+  }
+  return null;
+}
+
+async function jpegSizeFromFile(file: FileHandle, size: number): Promise<Raster | null> {
+  const probe = Buffer.allocUnsafe(16);
+  let offset = 2;
+  for (let seg = 0; seg < MAX_JPEG_SEGMENTS && offset + 4 <= size; seg++) {
+    const { bytesRead } = await file.read(probe, 0, Math.min(probe.length, size - offset), offset);
+    if (bytesRead < 2 || probe[0] !== 0xff) return null;
+    let i = 1;
+    while (i < bytesRead && probe[i] === 0xff) i++;
+    if (i >= bytesRead) return null;
+    const marker = probe[i++]!;
+    if (marker === 0x00 || marker === 0xd8 || marker === 0xd9 || marker === 0xda) return null;
+    if ((marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
+      offset += i;
+      continue;
+    }
+    const lenOffset = offset + i;
+    if (lenOffset + 2 > size) return null;
+    let lenBuf = probe.subarray(i, bytesRead);
+    if (lenBuf.length < 2) {
+      const r = await file.read(probe, 0, Math.min(probe.length, size - lenOffset), lenOffset);
+      if (r.bytesRead < 2) return null;
+      lenBuf = probe.subarray(0, r.bytesRead);
+    }
+    const length = lenBuf.readUInt16BE(0);
+    if (length < 2 || lenOffset + length > size) return null;
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc && length >= 8) {
+      let sof = lenBuf;
+      if (sof.length < 7) {
+        const r = await file.read(probe, 0, 7, lenOffset);
+        if (r.bytesRead < 7) return null;
+        sof = probe.subarray(0, 7);
+      }
+      return { mime: 'image/jpeg', width: sof.readUInt16BE(5), height: sof.readUInt16BE(3) };
+    }
+    offset = lenOffset + length;
   }
   return null;
 }
@@ -60,10 +102,27 @@ export function imageMimeOf(data: Buffer): string | null {
   return mimeWithinBudget(data, undefined);
 }
 
-function mimeWithinBudget(data: Buffer, expected: string | null | undefined): string | null {
-  const image = raster(data);
+function rasterWithinBudget(image: Raster | null, expected?: string | null): string | null {
   return image && (!expected || expected === image.mime) && image.width > 0 && image.height > 0 &&
     image.width * image.height <= MAX_PIXELS ? image.mime : null;
+}
+
+function mimeWithinBudget(data: Buffer, expected: string | null | undefined): string | null {
+  return rasterWithinBudget(raster(data), expected);
+}
+
+/** 从已打开的图片文件里核对文件头和像素上限；支持超过 64 KiB 元数据头的 JPEG。 */
+export async function imageMimeOfFile(file: FileHandle, size: number, expected?: string | null): Promise<string | null> {
+  if (size < 16 || size > MAX_FILE_BYTES) return null;
+  const head = Buffer.allocUnsafe(Math.min(HEADER_BYTES, size));
+  const { bytesRead } = await file.read(head, 0, head.length, 0);
+  const slice = head.subarray(0, bytesRead);
+  const quick = raster(slice);
+  if (quick) return rasterWithinBudget(quick, expected);
+  if (size > bytesRead && bytesRead >= 2 && slice[0] === 0xff && slice[1] === 0xd8) {
+    return rasterWithinBudget(await jpegSizeFromFile(file, size), expected);
+  }
+  return null;
 }
 
 async function readRecord(file: FileHandle, offset: number, size: number): Promise<unknown> {
@@ -163,10 +222,7 @@ async function openImageFile(path: string, root: string, expected: string | null
   const image = await openTranscript({ path, root });
   let keepOpen = false;
   try {
-    if (image.size > MAX_FILE_BYTES || image.size < 16) return null;
-    const header = Buffer.allocUnsafe(Math.min(HEADER_BYTES, image.size));
-    const { bytesRead } = await image.file.read(header, 0, header.length, 0);
-    const mime = mimeWithinBudget(header.subarray(0, bytesRead), expected);
+    const mime = await imageMimeOfFile(image.file, image.size, expected);
     if (!mime) return null;
     keepOpen = true;
     return { file: image.file, mime, size: image.size };

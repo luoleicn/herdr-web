@@ -112,6 +112,14 @@ describe('a turn of Codex edits', () => {
     expect(r.groups[0]!.edits.map((e) => [e.op, e.risks])).toEqual([['edit', []], ['delete', ['delete']]]);
     expect(r.checks).toEqual([{ kind: 'test', command: 'pytest -q', ok: true, passed: 12, failed: null }]);
   });
+
+  it('clips oversized check commands', async () => {
+    const cmd = `npm test # ${'x'.repeat(500)}`;
+    const f = file(prompt('跑测试'), toolUse('t1', cmd), toolResult('t1', '1 passed'));
+    const r = await readChanges(f, 'claude', scope);
+    expect(r.checks[0]!.command.length).toBeLessThanOrEqual(301);
+    expect(r.checks[0]!.command.endsWith('…')).toBe(true);
+  });
 });
 
 describe('risk flags', () => {
@@ -121,6 +129,8 @@ describe('risk flags', () => {
   it('flags deletions, files outside the project, dependencies, secret files and deploy files', () => {
     expect(risksOf(d(`${ROOT}/a.ts`, ['-a'], 'delete'), scope)).toEqual(['delete']);
     expect(risksOf(d('/etc/hosts', ['+a']), scope)).toEqual(['outside']);
+    expect(risksOf(d('../other/a.ts', ['+a']), scope)).toEqual(['outside']);
+    expect(risksOf(d('src/local.ts', ['+a']), scope)).toEqual([]);
     expect(risksOf(d(`${ROOT}/package.json`, ['+a']), scope)).toEqual(['deps']);
     expect(risksOf(d(`${ROOT}/web/pnpm-lock.yaml`, ['+a']), scope)).toEqual(['deps']);
     expect(risksOf(d(`${ROOT}/.env.local`, ['+a']), scope)).toEqual(['secretFile']);

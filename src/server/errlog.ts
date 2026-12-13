@@ -35,7 +35,7 @@ export function createErrorLog(opts: { write?: (line: string) => void; now?: () 
       const key = `${where}|${name}|${code}`;
       const t = now();
       const last = recent.get(key);
-      if (last && t - last.at < WINDOW_MS) {
+      if (last && t >= last.at && t - last.at < WINDOW_MS) {
         last.more++;
         return;
       }

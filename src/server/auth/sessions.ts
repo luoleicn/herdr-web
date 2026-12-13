@@ -1,12 +1,22 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { CachedJson } from '../jsonfile.js';
+import { CachedJson, withFileLock } from '../jsonfile.js';
 
 export const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
+export const MAX_SESSIONS = 256;
+export const MAX_SESSIONS_PER_DEVICE = 32;
 
 interface SessionRow {
   hash: string;
   deviceId: string;
   expiresAt: number;
+}
+
+function isSessionList(v: unknown): v is SessionRow[] {
+  return Array.isArray(v) && v.every((r) =>
+    typeof r === 'object' && r !== null &&
+    typeof (r as SessionRow).hash === 'string' && /^[0-9a-f]{64}$/i.test((r as SessionRow).hash) &&
+    typeof (r as SessionRow).deviceId === 'string' &&
+    typeof (r as SessionRow).expiresAt === 'number' && Number.isFinite((r as SessionRow).expiresAt));
 }
 
 export function sha256(s: string): string {
@@ -23,8 +33,17 @@ function sameHash(a: string, b: string): boolean {
 export class SessionStore {
   private readonly store: CachedJson<SessionRow[]>;
 
-  constructor(file: string) {
-    this.store = new CachedJson<SessionRow[]>(file, []);
+  constructor(private readonly file: string) {
+    this.store = new CachedJson<SessionRow[]>(file, [], isSessionList, false);
+  }
+
+  private mutate<T>(fn: (all: readonly SessionRow[]) => { next?: SessionRow[]; result: T }): T {
+    return withFileLock(this.file, () => {
+      this.store.invalidate();
+      const { next, result } = fn(this.rows);
+      if (next !== undefined) this.rows = next;
+      return result;
+    });
   }
 
   private get rows(): readonly SessionRow[] {
@@ -37,9 +56,19 @@ export class SessionStore {
 
   create(deviceId: string, now: number): string {
     const token = randomBytes(32).toString('base64url');
-    this.rows = this.rows
-      .filter((r) => r.expiresAt > now)
-      .concat({ hash: sha256(token), deviceId, expiresAt: now + SESSION_TTL_MS });
+    const row: SessionRow = { hash: sha256(token), deviceId, expiresAt: now + SESSION_TTL_MS };
+    this.mutate((all) => {
+      const active = all.filter((r) => r.expiresAt > now);
+      const others = active.filter((r) => r.deviceId !== deviceId);
+      const own = active
+        .filter((r) => r.deviceId === deviceId)
+        .sort((a, b) => a.expiresAt - b.expiresAt)
+        .slice(-(MAX_SESSIONS_PER_DEVICE - 1));
+      const merged = [...others, ...own, row]
+        .sort((a, b) => a.expiresAt - b.expiresAt)
+        .slice(-MAX_SESSIONS);
+      return { next: merged, result: undefined };
+    });
     return token;
   }
 
@@ -52,11 +81,16 @@ export class SessionStore {
 
   revoke(token: string): void {
     const h = sha256(token);
-    const all = this.rows;
-    if (all.some((r) => r.hash === h)) this.rows = all.filter((r) => r.hash !== h);
+    this.mutate((all) => {
+      if (!all.some((r) => r.hash === h)) return { result: undefined };
+      return { next: all.filter((r) => r.hash !== h), result: undefined };
+    });
   }
 
   revokeDevice(deviceId: string): void {
-    this.rows = this.rows.filter((r) => r.deviceId !== deviceId);
+    this.mutate((all) => {
+      if (!all.some((r) => r.deviceId === deviceId)) return { result: undefined };
+      return { next: all.filter((r) => r.deviceId !== deviceId), result: undefined };
+    });
   }
 }

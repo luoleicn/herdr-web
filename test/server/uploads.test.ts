@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { attachmentLine, cleanName, splitAttachmentLines, UploadStore } from '../../src/server/uploads/store.js';
+import { uploadFile } from '../../src/server/uploads/files.js';
 
 vi.mock('node:fs/promises', async (original) => ({ ...await original<typeof import('node:fs/promises')>() }));
 
@@ -23,8 +24,12 @@ describe('upload file names', () => {
     expect(cleanName('x\u009By.txt', 'file')).toBe('xy.txt');
     expect(cleanName('', 'image')).toBe('image.jpg');
     const long = cleanName(`${'名'.repeat(150)}.txt`, 'file');
-    expect([...long].length).toBe(100);
+    expect(Buffer.byteLength(long)).toBeLessThanOrEqual(200);
+    expect([...long].length).toBeLessThanOrEqual(100);
     expect(long.endsWith('.txt')).toBe(true);
+    const longAscii = cleanName(`${'a'.repeat(150)}.txt`, 'file');
+    expect([...longAscii].length).toBe(100);
+    expect(longAscii.endsWith('.txt')).toBe(true);
   });
 });
 
@@ -175,6 +180,23 @@ describe('upload store', () => {
     expect(await store.resolve(second.id, 'd')).toBeNull();
     expect(existsSync(join(root, 'not-ours.txt'))).toBe(true);
   });
+
+  it('saves long CJK filenames without ENAMETOOLONG and accepts JPEGs with >64 KiB EXIF metadata', async () => {
+    const root = fresh();
+    const store = new UploadStore({ root: `${root}/` });
+    const cjk = await store.save(body('ok'), { name: `${'名'.repeat(150)}.txt`, kind: 'file', size: 2, deviceId: 'd' });
+    expect(Buffer.byteLength(cjk.name)).toBeLessThanOrEqual(200);
+    expect(await store.resolve(cjk.id, 'd')).not.toBeNull();
+
+    // Build a synthetic JPEG with two 40 KiB APP1 segments before SOF0 (>64 KiB metadata header).
+    const app1Payload = Buffer.alloc(40_000, 0x41);
+    const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, (app1Payload.length + 2) >> 8, (app1Payload.length + 2) & 0xff]), app1Payload]);
+    const sof0 = Buffer.from([0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x10, 0x00, 0x20, 0x01, 0x01, 0x11, 0x00]);
+    const bigExifJpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), app1, app1, sof0, Buffer.from([0xff, 0xd9])]);
+    const img = await store.save(body(bigExifJpeg), { name: 'camera.jpg', kind: 'image', size: bigExifJpeg.length, deviceId: 'd' });
+    expect(img).toMatchObject({ name: 'camera.jpg', kind: 'image', size: bigExifJpeg.length });
+    expect(await uploadFile(root, '../escape')).toBeNull();
+  });
 });
 
 describe('attachment lines', () => {
@@ -188,6 +210,7 @@ describe('attachment lines', () => {
       text: '看一下这个日志\n\n附件：/etc/passwd',
       paths: [path, `${root}/0123456789abcdef01234567/shot.png`],
     });
+    expect(splitAttachmentLines(text, `${root}/`).paths).toEqual([path, `${root}/0123456789abcdef01234567/shot.png`]);
     expect(splitAttachmentLines('plain', root)).toEqual({ text: 'plain', paths: [] });
   });
 });

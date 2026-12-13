@@ -3,7 +3,7 @@ import { opaqueIdentity } from './identity.js';
 import { DEFAULT_DIALOG_TITLE } from '../shared/generated-copy.js';
 import type { Dialog, DialogOption } from '../shared/types.js';
 
-const OPTION_RE = /^([❯›>]\s*)?(\d)\.\s+(.+?)\s*$/;
+const OPTION_RE = /^([❯›>]\s*)?([1-9])\.\s+(.+?)\s*$/;
 const BOX_EDGES = /^[\s│┃|╭╮╰╯─━]+|[\s│┃|╭╮╰╯─━]+$/g;
 const KEY_HINT = /\s*\((?:esc|enter|tab|shift\+tab|ctrl\+\w+|[a-z])\)$/i;
 const MAX_GAP = 6;
@@ -79,7 +79,7 @@ function answerRows(rows: string[], start: number, end: number, multi: boolean):
   const result: string[] = [];
   for (let i = start; i < end; i++) {
     let part = rows[i]!.trim();
-    if (i > start && /^Enter to select\s+·.*Esc to cancel$/i.test(part)) break;
+    if (i > start && /^(?:Enter to select\s+·.*Esc to cancel|Press enter to confirm.*|Esc to cancel|Enter to (?:confirm|submit).*)$/i.test(part)) break;
     if (i > start && (!part || /^[╭╮╰╯─━]+$/.test(part) || (multi && SUBMIT_ROW.test(part)))) continue;
     const border = /^([│┃|])\s*(.*?)\s*\1$/u.exec(part);
     if (border) part = border[2]!;
@@ -174,6 +174,16 @@ export function readDialog(screen: string, inputKey?: string): ScreenDialog | nu
     return { key: String(f.num), label, ...classify(label), ...(box ? { checked: box[1] !== ' ' } : {}) };
   });
   const multiSelect = options.filter((o) => o.checked !== undefined).length >= 2;
+  if (multiSelect && !submitFocused) {
+    const afterGap = String(first.num) === inputKey ? MAX_FORM_ROWS : MAX_GAP;
+    for (let j = last + 1; j <= Math.min(lines.length - 1, last + afterGap); j++) {
+      const line = lines[j]!.trim();
+      if (SUBMIT_ROW.test(line)) {
+        submitFocused = line.startsWith('❯');
+        break;
+      }
+    }
+  }
 
   const optStart = found[0]!.index;
   const inputAt = inputKey ? found.findIndex((o) => String(o.num) === inputKey) : -1;

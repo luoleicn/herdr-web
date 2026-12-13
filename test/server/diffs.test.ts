@@ -99,8 +99,12 @@ describe('apply_patch text', () => {
     ]);
   });
 
-  it('reads nothing from text that is not a patch', () => {
+  it('reads nothing from text that is not a patch and stops after End Patch', () => {
     expect(applyPatchDiffs('ls -la')).toEqual([]);
+    const patch = '*** Begin Patch\n*** Add File: /a.ts\n+one\n*** End Patch\n+trailing outside patch\n';
+    expect(applyPatchDiffs(patch)).toEqual([
+      { path: '/a.ts', op: 'add', added: 1, removed: 0, hunks: [{ oldStart: null, newStart: null, lines: ['+one'] }] },
+    ]);
   });
 });
 
@@ -118,5 +122,11 @@ describe('diff size limit', () => {
     expect(out[0]!.hunks[0]!.lines.length).toBeGreaterThan(0);
     expect(out[0]!.hunks[0]!.lines.length).toBeLessThan(50);
     expect(out[1]).toEqual({ path: '/b', op: 'add', added: 50, removed: 0, hunks: [], cut: true });
+  });
+
+  it('caps the file count when maxFiles is provided and marks the last kept entry cut', () => {
+    const out = clipDiffs([big('/a', 1), big('/b', 1), big('/c', 1)], 1000, 2);
+    expect(out).toHaveLength(2);
+    expect(out[1]).toMatchObject({ path: '/b', cut: true });
   });
 });

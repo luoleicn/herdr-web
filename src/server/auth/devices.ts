@@ -1,4 +1,4 @@
-import { CachedJson } from '../jsonfile.js';
+import { CachedJson, withFileLock } from '../jsonfile.js';
 
 export interface Device {
   id: string;
@@ -17,9 +17,18 @@ function isDeviceList(v: unknown): v is Device[] {
 export class DeviceStore {
   private readonly store: CachedJson<Device[]>;
 
-  constructor(file: string) {
+  constructor(private readonly file: string) {
     // 设备丢了只能重新绑定：文件损坏时报错，不当成空列表（否则下次绑定会把旧设备覆盖掉）
     this.store = new CachedJson<Device[]>(file, [], isDeviceList);
+  }
+
+  private mutate<T>(fn: (all: readonly Device[]) => { next?: Device[]; result: T }): T {
+    return withFileLock(this.file, () => {
+      this.store.invalidate();
+      const { next, result } = fn(this.devices);
+      if (next !== undefined) this.devices = next;
+      return result;
+    });
   }
 
   private get devices(): readonly Device[] {
@@ -40,7 +49,7 @@ export class DeviceStore {
   }
 
   add(d: Device): void {
-    this.devices = this.devices.filter((x) => x.id !== d.id).concat(d);
+    this.mutate((all) => ({ next: all.filter((x) => x.id !== d.id).concat(d), result: undefined }));
   }
 
   /** 名称已被占用时追加序号：「我的手机 2」。 */
@@ -64,15 +73,16 @@ export class DeviceStore {
   }
 
   remove(idOrName: string): Device | null {
-    const all = this.devices;
-    const hit = all.find((d) => d.id === idOrName || d.name === idOrName) ?? null;
-    if (hit) this.devices = all.filter((d) => d.id !== hit.id);
-    return hit;
+    return this.mutate((all) => {
+      const hit = all.find((d) => d.id === idOrName || d.name === idOrName) ?? null;
+      return { next: hit ? all.filter((d) => d.id !== hit.id) : undefined, result: hit };
+    });
   }
 
   updateCounter(id: string, n: number): void {
-    const all = this.devices;
-    if (!all.some((x) => x.id === id)) return;
-    this.devices = all.map((x) => (x.id === id ? { ...x, counter: n } : x));
+    this.mutate((all) => {
+      if (!all.some((x) => x.id === id)) return { result: undefined };
+      return { next: all.map((x) => (x.id === id ? { ...x, counter: n } : x)), result: undefined };
+    });
   }
 }

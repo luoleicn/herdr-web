@@ -64,17 +64,28 @@ export class HerdrClient {
         if (nl < 0) return;
         const line = buf.slice(0, nl);
         finish(() => {
-          let msg: { result?: unknown; error?: { code?: string; message?: string } };
+          let msg: { id?: unknown; result?: unknown; error?: unknown };
           try {
             msg = JSON.parse(line);
           } catch {
             reject(new HerdrUnavailableError('herdr sent invalid JSON', sent));
             return;
           }
-          if (!msg || typeof msg !== 'object' || (!msg.error && !Object.hasOwn(msg, 'result'))) {
+          if (!msg || typeof msg !== 'object') {
             reject(new HerdrUnavailableError('herdr sent an incomplete reply', sent));
-          } else if (msg.error) {
-            reject(new HerdrError(msg.error.code ?? 'unknown', msg.error.message ?? ''));
+          } else if (Object.hasOwn(msg, 'id') && msg.id !== id) {
+            reject(new HerdrUnavailableError('herdr sent a mismatched reply', sent));
+          } else if (msg.error !== undefined && msg.error !== null) {
+            if (typeof msg.error !== 'object' || Array.isArray(msg.error)) {
+              reject(new HerdrUnavailableError('herdr sent a malformed error', sent));
+            } else {
+              const err = msg.error as { code?: unknown; message?: unknown };
+              const code = typeof err.code === 'string' && err.code ? err.code : 'unknown';
+              const message = typeof err.message === 'string' ? err.message : '';
+              reject(new HerdrError(code, message));
+            }
+          } else if (!Object.hasOwn(msg, 'result')) {
+            reject(new HerdrUnavailableError('herdr sent an incomplete reply', sent));
           } else {
             resolve(msg.result as T);
           }

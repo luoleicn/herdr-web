@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { TOOL_IMAGE_LABEL } from '../../shared/generated-copy.js';
 import { basename, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -217,10 +218,15 @@ function attachmentImageId(scope: ImageScope, dir: string): string {
   return `a.${dir}.${signature(scope, `a.${dir}`)}`;
 }
 
+function equalHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
+}
+
 /** 附件图片的 id 换回上传目录里的随机子目录名；签名不对就不认。 */
 export function attachmentLocator(scope: ImageScope, id: string): string | null {
   const match = /^a\.([a-f0-9]{24})\.([a-f0-9]{64})$/.exec(id);
-  return match && signature(scope, `a.${match[1]}`) === match[2] ? match[1]! : null;
+  return match && equalHex(signature(scope, `a.${match[1]}`), match[2]!) ? match[1]! : null;
 }
 
 export function imageLocator(scope: ImageScope, id: string) {
@@ -229,7 +235,7 @@ export function imageLocator(scope: ImageScope, id: string) {
   const [, position, ordinal, , mac] = match;
   const key = match[3]!;
   const offset = Number(position);
-  if (!Number.isSafeInteger(offset) || signature(scope, `${position}.${ordinal}.${key}`) !== mac) return null;
+  if (!Number.isSafeInteger(offset) || !equalHex(signature(scope, `${position}.${ordinal}.${key}`), mac!)) return null;
   return { offset, index: Number(ordinal), key };
 }
 

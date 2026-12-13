@@ -111,4 +111,13 @@ describe('codex script summary', () => {
       input: '*** Begin Patch\n*** Add File: /repo/my-project/n.md\n+新\n*** End Patch' } };
     expect(parseCodexRecords([rec])[0]).toMatchObject({ input: '', diff: [{ path: '/repo/my-project/n.md', op: 'add', added: 1 }] });
   });
+
+  it('ignores tools.* mentions inside string literals when summarizing and parsing patches', () => {
+    const patch = '*** Begin Patch\\n*** Update File: /repo/my-project/src/a.ts\\n@@\\n-old\\n+tools.exec_command({cmd:"x"}); tools.apply_patch("nested")\\n*** End Patch';
+    const script = `text(await tools.apply_patch("${patch}"))`;
+    expect(s(script)).toBe('apply_patch · a.ts');
+    const rec = { type: 'response_item', payload: { type: 'custom_tool_call', call_id: 'c4', name: 'exec', input: script } };
+    const [parsed] = parseCodexRecords([rec]);
+    expect(parsed).toMatchObject({ kind: 'tool', input: '', diff: [{ path: '/repo/my-project/src/a.ts', op: 'edit', added: 1, removed: 1 }] });
+  });
 });
