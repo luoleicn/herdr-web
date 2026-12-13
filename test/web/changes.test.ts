@@ -36,9 +36,11 @@ describe('entry counts', () => {
     expect(editCounts(items, null)).toEqual({ files: 2, added: 2, removed: 0 });
   });
 
-  it('does not know the counts when the prompt has not been loaded yet', () => {
+  it('does not know the counts when the prompt has not been loaded yet or window is trimmed', () => {
     expect(editCounts([tool('t1', [file(`${ROOT}/a.ts`, 1, 0)])], 120)).toBeNull();
     expect(editCounts([tool('t1', [file(`${ROOT}/a.ts`, 1, 0)])], null)).toEqual({ files: 1, added: 1, removed: 0 });
+    expect(editCounts([tool('t1', [file(`${ROOT}/a.ts`, 1, 0)])], null, true, false)).toBeNull();
+    expect(editCounts([user('u1', '提问'), tool('t1', [file(`${ROOT}/a.ts`, 1, 0)])], null, true, true)).toBeNull();
   });
 });
 

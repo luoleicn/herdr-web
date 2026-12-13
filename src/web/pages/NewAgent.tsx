@@ -30,17 +30,24 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
   const searching = !!query.trim();
   const sessions = results?.query === query.trim() ? results.list : null;
   const [resuming, setResuming] = useState<SessionItem | null>(null);
+  const [sessionRetry, setSessionRetry] = useState(0);
   const loadedQuery = useRef<string | null>(null);
   const sessionRequest = useRef(0);
+  const mounted = useRef(true);
+
+  useEffect(() => () => { mounted.current = false; }, []);
 
   useEffect(() => {
+    let active = true;
     Promise.all([api.workspaceLaunch(props.workspaceId), api.launchOptions()]).then(([i, o]) => {
+      if (!active) return;
       setInfo(i);
       setOptions(o);
       setDir(i.defaultDir);
       const last = lastKind();
       setKind(o.agents.some((a) => a.kind === last) ? last : o.agents[0]?.kind ?? null);
-    }, (err) => setLoadError(launchErrorText(err)));
+    }, (err) => { if (active) setLoadError(launchErrorText(err)); });
+    return () => { active = false; };
   }, [props.workspaceId]);
 
   // 「接着做」：第一次立即加载；之后输入停止 300 ms 再到网关搜索
@@ -53,8 +60,13 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
       const request = ++sessionRequest.current;
       setSessionError('');
       api.sessions(props.workspaceId, q || undefined).then(
-        (list) => { if (request === sessionRequest.current) setResults({ query: q, list }); },
-        (err) => { if (request === sessionRequest.current) setSessionError(launchErrorText(err)); },
+        (list) => { if (mounted.current && request === sessionRequest.current) setResults({ query: q, list }); },
+        (err) => {
+          if (mounted.current && request === sessionRequest.current) {
+            loadedQuery.current = null;
+            setSessionError(launchErrorText(err));
+          }
+        },
       );
     };
     if (loadedQuery.current === null) {
@@ -63,7 +75,7 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
     }
     const timer = setTimeout(run, 300);
     return () => clearTimeout(timer);
-  }, [tab, query, props.workspaceId]);
+  }, [tab, query, props.workspaceId, sessionRetry]);
 
   const home = options?.home ?? '';
   const label = info?.label ?? '';
@@ -77,6 +89,7 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
 
   async function launch(body: StartBody, draft: string | null) {
     const result: StartResponse = await api.startAgent(props.workspaceId, body);
+    if (!mounted.current) return;
     if (result.state === 'running') {
       navigate(agentHash(result.paneId));
       return;
@@ -97,15 +110,24 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
     try {
       await launch(body, message);
     } catch (err) {
-      setError(launchErrorText(err));
-      setBusy(false);
+      if (mounted.current) {
+        setError(launchErrorText(err));
+        setBusy(false);
+      }
     }
   }
 
   async function resume(item: SessionItem) {
+    if (busy) return;
+    setBusy(true);
     const body: StartBody = { kind: item.agent, session: item.token };
     if (props.rootPaneId) body.rootPaneId = props.rootPaneId;
-    await launch(body, null);
+    try {
+      await launch(body, null);
+    } catch (err) {
+      if (mounted.current) setBusy(false);
+      throw err;
+    }
   }
 
   const now = Date.now();
@@ -125,8 +147,8 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
             <span class="p">{`${it.cwdName} · ${relativeTime(it.lastActiveAt, now)}`}</span>
           </span>
           {it.runningPaneId
-            ? <button type="button" class="act run" onClick={() => navigate(agentHash(it.runningPaneId!))}>{t('openRunning')}</button>
-            : <button type="button" class="act" onClick={() => setResuming(it)}>{t('resume')}</button>}
+            ? <button type="button" class="act run" disabled={busy} onClick={() => navigate(agentHash(it.runningPaneId!))}>{t('openRunning')}</button>
+            : <button type="button" class="act" disabled={busy} onClick={() => setResuming(it)}>{t('resume')}</button>}
         </div>
       ))}
     </div>
@@ -199,28 +221,40 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
         <>
           <input
             class="field name-field search"
+            maxLength={100}
             placeholder={t('searchSessions')}
             value={query}
             onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
           />
-          {sessionError && <div class="launch-error">{sessionError}</div>}
-          {!sessions && !sessionError && <div class="note">{t('loading')}</div>}
-          {sessions && here.length === 0 && other.length === 0 ? (
-            <div class="note" role="status">
-              <div>{t(searching ? 'noSessionMatches' : sessions.truncated ? 'noAvailableSessions' : 'noSessions')}</div>
-              {sessions.truncated && <div>{t(searching ? 'limitedSearch' : 'limitedHistory')}</div>}
+          {sessionError && (
+            <div class="launch-error">
+              <span>{sessionError}</span>{' '}
+              <button type="button" class="link" onClick={() => { loadedQuery.current = null; setSessionRetry((n) => n + 1); }}>
+                {t('retryShort')}
+              </button>
             </div>
-          ) : sessions?.truncated && <div class="note">{t('sessionLimit')}</div>}
-          {here.length > 0 && (
-            <>
-              <div class="sect">{t('sessionsHere')}</div>
-              {sessionRows(here)}
-            </>
           )}
-          {other.length > 0 && (
+          {(!sessions || !info || !options) && !sessionError && !loadError && <div class="note">{t('loading')}</div>}
+          {sessions && info && options && (
             <>
-              <div class="sect">{t('sessionsElsewhere')}</div>
-              {sessionRows(other)}
+              {here.length === 0 && other.length === 0 ? (
+                <div class="note" role="status">
+                  <div>{t(searching ? 'noSessionMatches' : sessions.truncated ? 'noAvailableSessions' : 'noSessions')}</div>
+                  {sessions.truncated && <div>{t(searching ? 'limitedSearch' : 'limitedHistory')}</div>}
+                </div>
+              ) : sessions.truncated && <div class="note">{t('sessionLimit')}</div>}
+              {here.length > 0 && (
+                <>
+                  <div class="sect">{t('sessionsHere')}</div>
+                  {sessionRows(here)}
+                </>
+              )}
+              {other.length > 0 && (
+                <>
+                  <div class="sect">{t('sessionsElsewhere')}</div>
+                  {sessionRows(other)}
+                </>
+              )}
             </>
           )}
         </>
@@ -246,9 +280,10 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
           item={resuming}
           workspaceLabel={label}
           home={home}
+          busy={busy}
           onConfirm={() => resume(resuming)}
           onOpenPane={(paneId) => navigate(agentHash(paneId))}
-          onClose={() => setResuming(null)}
+          onClose={() => { if (!busy) setResuming(null); }}
         />
       )}
     </div>

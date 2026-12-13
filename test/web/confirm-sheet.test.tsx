@@ -193,6 +193,30 @@ describe('ConfirmSheet', () => {
     fireEvent.click(getByText('去终端视图处理'));
     expect(opened).toBe(1);
   });
+
+  it('hides the extra-answer box on multi-select dialogs without an input option and normalizes tabs', async () => {
+    const noInput: Dialog = {
+      title: 'Pick fruits?', detail: '', multiSelect: true,
+      options: [
+        { key: '1', label: 'Apple', labelZh: null, role: 'other', checked: false },
+        { key: '2', label: 'Pear', labelZh: null, role: 'other', checked: true },
+      ],
+    };
+    const { container, unmount } = render(
+      <ConfirmSheet dialog={noInput} agentKind="claude" onChoose={noop} onSubmit={noop} onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+    );
+    expect(container.querySelector('textarea')).toBeNull();
+    unmount();
+
+    const submitted: Array<string | undefined> = [];
+    const withInput = render(
+      <ConfirmSheet dialog={fruit} agentKind="claude" onChoose={noop} onSubmit={async (v) => void submitted.push(v)} onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+    );
+    fireEvent.input(withInput.container.querySelector('textarea')!, { target: { value: 'a\tb\nc' } });
+    fireEvent.click(withInput.getByText('提交'));
+    await withInput.findByText('已发送，等待 agent 继续…');
+    expect(submitted).toEqual(['a b c']);
+  });
 });
 
 describe('KeyBar', () => {

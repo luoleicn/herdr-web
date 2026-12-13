@@ -1,6 +1,6 @@
 import { t, terminalReasonText } from '../locale';
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import type { AgentSummary } from '../../shared/types';
+import type { AgentSummary, Dialog } from '../../shared/types';
 import { api } from '../api';
 import type { AgentContext } from '../use-agent-chat';
 import { useAgentTerminal } from '../use-agent-terminal';
@@ -27,6 +27,12 @@ function TurnLine({ agent }: { agent: AgentSummary }) {
   }, []);
   const text = [turnLine(agent), turnDuration(agent.turn?.startedAt ?? null, now)].filter(Boolean).join(' · ');
   return text ? <div class="turn-line">{text}</div> : null;
+}
+
+/** 多选题切换勾选不重挂确认卡片，避免清掉已输入的补充文字。 */
+function dialogKey(d: Dialog): string {
+  if (!d.multiSelect) return d.id ?? JSON.stringify(d);
+  return JSON.stringify([d.title, d.detail, true, d.options.map((o) => [o.key, o.label, o.role])]);
 }
 
 export function AgentDetail(props: AgentContext) {
@@ -57,7 +63,7 @@ export function AgentDetail(props: AgentContext) {
   const currentActivity = activity.value;
   const details = currentActivity?.paneId === paneId ? currentActivity.activity : null;
   // 「改动」入口：这一轮用编辑工具改过文件，或这一轮的开头还没加载、不知道有没有改
-  const counts = editCounts(store.items.value, store.before.value);
+  const counts = editCounts(store.items.value, store.before.value, store.trimmed.value, store.tailDropped.value);
   const canShowChanges = (agent?.kind === 'claude' || agent?.kind === 'codex') && !reason && loadState === 'ready';
   const showChanges = canShowChanges && (counts === null || counts.files > 0);
   const edited = showChanges && counts ? counts : null;
@@ -107,6 +113,7 @@ export function AgentDetail(props: AgentContext) {
               {t('reconfirm')}
             </button>
           )}
+          <button type="button" class="reconfirm-btn" aria-label={t('closeNotice')} onClick={reset}>×</button>
         </div>
       )}
       {command?.outcome === 'unknown' && <div class="comp-error" role="alert">{t('commandUnknown')}</div>}
@@ -157,7 +164,7 @@ export function AgentDetail(props: AgentContext) {
           note={terminalReasonText(reason)}
           disabled={loadState === 'loading'}
           onKey={sendKey}
-          onText={(text) => sendInput(text, true)}
+          onText={async (text) => { await sendInput(text, true); reset(); }}
           onReconfirm={reconfirm}
         />
       )}
@@ -176,7 +183,7 @@ export function AgentDetail(props: AgentContext) {
           />
         ) : dialog ? (
           <ConfirmSheet
-            key={JSON.stringify(dialog)}
+            key={dialogKey(dialog)}
             dialog={dialog}
             agentKind={kind}
             {...actions}
@@ -193,7 +200,7 @@ export function AgentDetail(props: AgentContext) {
             placeholder={t('messageAgent', { name })}
             working={working}
             disabled={loadState === 'loading'}
-            onSend={(text, attachments) => sendInput(text, false, attachments)}
+            onSend={async (text, attachments) => { await sendInput(text, false, attachments); reset(); }}
             onUpload={api.upload}
             onInterrupt={async () => sendKey('Esc')}
             onReconfirm={reconfirm}

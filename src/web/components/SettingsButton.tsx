@@ -24,11 +24,20 @@ export function SettingsButton(props: {
     else dialog.setAttribute('open', '');
   }, [open]);
 
+  const closing = useRef(false);
+
   function close() {
-    panel.current?.close?.();
+    if (closing.current) return;
+    closing.current = true;
+    try {
+      if (panel.current?.open) panel.current.close?.();
+    } catch {
+      // ignore in non-browser DOM mocks
+    }
     setOpen(false);
     props.onOpenChange?.(false);
     trigger.current?.focus();
+    closing.current = false;
   }
 
   return (
@@ -56,6 +65,7 @@ export function SettingsButton(props: {
           class="settings-dialog"
           aria-labelledby="settings-title"
           onCancel={(e) => { e.preventDefault(); close(); }}
+          onClose={() => { if (open) close(); }}
           onClick={(e) => { if (e.target === e.currentTarget) close(); }}
         >
           <div class="settings-content">

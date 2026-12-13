@@ -126,7 +126,7 @@ export function ChatView(props: {
   newer?: boolean;
   onReload?(): void;
   onAtBottom?(): void;
-  onLoadOlder(): Promise<void>;
+  onLoadOlder(): Promise<boolean | void>;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
@@ -172,7 +172,8 @@ export function ChatView(props: {
     setLoadError('');
     anchor.current = captureAnchor(el, props.before);
     try {
-      await props.onLoadOlder();
+      const changed = await props.onLoadOlder();
+      if (changed === false) anchor.current = null;
     } catch {
       anchor.current = null;
       setLoadError(t('loadHistoryFailed'));
@@ -231,7 +232,7 @@ export function ChatView(props: {
                 <ChatImages images={it.images} paneId={props.paneId} />
               </div> : <AssistantMessage id={it.id} markdown={messageExcerpt(it.markdown, it.excerpt)} />
             )}
-            {it.kind === 'compact' && <CompactNote id={it.id} text={it.text} />}
+            {it.kind === 'compact' && <CompactNote id={it.id} text={messageExcerpt(it.text, it.excerpt)} />}
             {it.kind === 'tool' && <ToolRow item={it} paneId={props.paneId} />}
           </Fragment>
         );

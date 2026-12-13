@@ -36,11 +36,19 @@ describe('ChatStore', () => {
     const s = new ChatStore();
     s.setInitial({
       mode: 'chat', transcriptId: 'transcript', before: 100, end: 220, limited: true,
-      items: [{ ...tool('t', 'ok'), summary: '工具结果', input: '', resultOnly: true } as ChatItem, u('new')],
+      items: [{
+        ...tool('t', 'ok'), summary: '工具结果', input: '', resultOnly: true,
+        images: [{ id: 'img-1', label: 'shot.png' }],
+        diff: [{ path: '/a.ts', op: 'edit', added: 1, removed: 0, hunks: [] }],
+      } as ChatItem, u('new')],
     });
     s.prependOlder({ mode: 'chat', transcriptId: 'transcript', before: null, end: 100, items: [u('old'), tool('t', 'pending')] });
     expect(s.items.value.map((item) => item.id)).toEqual(['old', 't', 'new']);
-    expect(s.items.value[1]).toMatchObject({ summary: 'Bash · x', input: '{}', status: 'ok', output: 'done' });
+    expect(s.items.value[1]).toMatchObject({
+      summary: 'Bash · x', input: '', status: 'ok', output: 'done',
+      images: [{ id: 'img-1', label: 'shot.png' }],
+      diff: [{ path: '/a.ts', op: 'edit', added: 1, removed: 0, hunks: [] }],
+    });
     expect(s.items.value[1]).not.toHaveProperty('resultOnly');
     expect(s.transcriptLimited.value).toBe(true);
   });
@@ -108,5 +116,17 @@ describe('ChatStore', () => {
     const s = new ChatStore();
     s.setInitial({ mode: 'chat', transcriptId: 'transcript', items: [u('a'), { kind: 'compact', id: 'c', ts: null, text: '合成摘要' }], before: null, end: 100 });
     expect(s.items.value.map((i) => i.id)).toEqual(['a', 'c']);
+  });
+
+  it('never stitches unseen items after a char-trimmed tail gap', () => {
+    const s = new ChatStore();
+    const big = (id: string): ChatItem => ({ kind: 'user', id, ts: null, text: 'x'.repeat(200_000) });
+    s.setInitial({ mode: 'chat', transcriptId: 'transcript', items: [big('n1'), big('n2')], before: 100, end: 200 });
+    s.prependOlder({ mode: 'chat', transcriptId: 'transcript', items: [big('o1'), big('o2')], before: null, end: 100 });
+    expect(s.tailDropped.value).toBe(true);
+    expect(s.items.value.map((i) => i.id)).toEqual(['o1', 'o2']);
+    s.upsert([u('after-gap')], 250);
+    expect(s.items.value.map((i) => i.id)).toEqual(['o1', 'o2']);
+    expect(s.newer.value).toBe(true);
   });
 });

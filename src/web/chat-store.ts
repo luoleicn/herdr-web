@@ -30,9 +30,10 @@ export class ChatStore {
   readonly transcriptLimited = signal(false);
   /** 看历史时窗口已满、新消息放不下：界面要提示或自动回到最新，不能悄悄丢掉。 */
   readonly newer = signal(false);
+  /** 看历史时最新一端已被窗口裁掉。 */
+  readonly tailDropped = signal(false);
   private transcriptId: string | null = null;
   private reviewingHistory = false;
-  private tailDropped = false;
 
   cursor(): ChatCursor | null {
     const after = this.end.peek();
@@ -42,9 +43,9 @@ export class ChatStore {
   setInitial(p: ChatPage): void {
     this.transcriptId = p.transcriptId;
     this.reviewingHistory = false;
-    this.tailDropped = false;
     batch(() => {
       this.newer.value = false;
+      this.tailDropped.value = false;
       const items = bounded(p.items, false);
       this.items.value = items;
       this.trimmed.value = items.length < p.items.length;
@@ -64,7 +65,13 @@ export class ChatStore {
       const existing = have.get(item.id);
       if (!existing) older.push(item);
       else if (existing.kind === 'tool' && existing.resultOnly && item.kind === 'tool' && !item.resultOnly) {
-        older.push({ ...item, status: existing.status, output: existing.output });
+        older.push({
+          ...item,
+          status: existing.status,
+          output: existing.output,
+          ...(existing.images ? { images: existing.images } : {}),
+          ...(existing.diff?.length ? { diff: existing.diff, input: '' } : {}),
+        });
         joined.add(item.id);
       }
     }
@@ -74,7 +81,7 @@ export class ChatStore {
       this.items.value = items;
       if (items.length < all.length) {
         this.trimmed.value = true;
-        this.tailDropped = true;
+        this.tailDropped.value = true;
       }
       if (p.limited) this.transcriptLimited.value = true;
       this.before.value = p.before;
@@ -83,7 +90,7 @@ export class ChatStore {
 
   /** 用户自己滚回底部且尾部尚未被历史窗口裁掉时，恢复实时跟随。 */
   followLive(): void {
-    if (!this.tailDropped && !this.newer.peek()) {
+    if (!this.tailDropped.peek() && !this.newer.peek()) {
       this.reviewingHistory = false;
     }
   }
@@ -92,25 +99,32 @@ export class ChatStore {
   upsert(items: ChatItem[], end?: number): void {
     batch(() => {
       if (items.length > 0) {
+        const dropped = this.tailDropped.peek();
         const next = [...this.items.value];
         const index = new Map(next.map((i, n) => [i.id, n]));
+        let skippedNew = false;
         for (const it of items) {
           const at = index.get(it.id);
           if (at === undefined) {
-            index.set(it.id, next.length);
-            next.push(it);
+            if (dropped) {
+              skippedNew = true;
+            } else {
+              index.set(it.id, next.length);
+              next.push(it);
+            }
           } else {
             next[at] = it;
           }
         }
         const kept = bounded(next, this.reviewingHistory);
         this.items.value = kept;
+        if (skippedNew) this.newer.value = true;
         if (kept.length < next.length) {
           this.trimmed.value = true;
           if (!this.reviewingHistory) this.before.value = null;
           // 看历史时保留的是最早的一段，被截掉的正是最新的消息
           else {
-            this.tailDropped = true;
+            this.tailDropped.value = true;
             this.newer.value = true;
           }
         }

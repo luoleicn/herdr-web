@@ -1,5 +1,5 @@
 import { t } from '../locale';
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { DirInfo, LaunchOptions } from '../../shared/types';
 import { api, launchErrorText } from '../api';
 import { DirPicker, DirRows, DirWarningBar, type Taken } from '../components/DirPicker';
@@ -15,9 +15,17 @@ export function NewWorkspace() {
   const [busy, setBusy] = useState<'continue' | 'only' | null>(null);
   const [error, setError] = useState('');
   const [picker, setPicker] = useState(false);
+  const mounted = useRef(true);
+
+  useEffect(() => () => { mounted.current = false; }, []);
 
   useEffect(() => {
-    api.launchOptions().then(setOptions, (err) => setLoadError(launchErrorText(err)));
+    let active = true;
+    api.launchOptions().then(
+      (o) => { if (active) setOptions(o); },
+      (err) => { if (active) setLoadError(launchErrorText(err)); },
+    );
+    return () => { active = false; };
   }, []);
 
   const taken: Taken = useMemo(() => new Map((options?.workspaces ?? [])
@@ -41,10 +49,13 @@ export function NewWorkspace() {
     setError('');
     try {
       const created = await api.createWorkspace(dir.path, name.trim());
+      if (!mounted.current) return;
       navigate(mode === 'continue' ? newAgentHash(created.workspaceId, created.rootPaneId) : '#/');
     } catch (err) {
-      setError(launchErrorText(err));
-      setBusy(null);
+      if (mounted.current) {
+        setError(launchErrorText(err));
+        setBusy(null);
+      }
     }
   }
 

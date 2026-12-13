@@ -1,5 +1,5 @@
 import { t } from '../locale';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { SessionItem } from '../../shared/types';
 import { api, launchErrorText } from '../api';
 import { kindName, relativeTime } from '../agents-view';
@@ -11,34 +11,47 @@ export function ResumeSheet(props: {
   item: SessionItem;
   workspaceLabel: string;
   home: string;
+  busy?: boolean;
   onConfirm(): Promise<void>;
   onOpenPane(paneId: string): void;
   onClose(): void;
 }) {
   const { item } = props;
   const [last, setLast] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [localBusy, setLocalBusy] = useState(false);
   const [error, setError] = useState('');
+  const mounted = useRef(true);
+  const working = Boolean(props.busy || localBusy);
+
+  useEffect(() => () => { mounted.current = false; }, []);
 
   useEffect(() => {
-    api.sessionDetail(item.token).then((r) => setLast(r.lastMessage), () => setLast(''));
+    let active = true;
+    setLast(null);
+    api.sessionDetail(item.token).then(
+      (r) => { if (active) setLast(r.lastMessage); },
+      () => { if (active) setLast(''); },
+    );
+    return () => { active = false; };
   }, [item.token]);
 
   async function confirm() {
-    if (busy) return;
-    setBusy(true);
+    if (working) return;
+    setLocalBusy(true);
     setError('');
     try {
       await props.onConfirm();
     } catch (err) {
-      setError(launchErrorText(err));
-      setBusy(false);
+      if (mounted.current) {
+        setError(launchErrorText(err));
+        setLocalBusy(false);
+      }
     }
   }
 
   return (
     <>
-      <div class="menu-backdrop" onClick={props.onClose} />
+      <div class="menu-backdrop" onClick={() => { if (!working) props.onClose(); }} />
       <div class="sheet resume-sheet" role="dialog" aria-label={t('resumeQuestion')}>
         <div class="grab" />
         <div class="ask-h">
@@ -57,14 +70,14 @@ export function ResumeSheet(props: {
         {item.maybeRunningPaneId && (
           <div class="warn-bar">
             {t('possiblyRunning')}
-            <button type="button" class="link" onClick={() => props.onOpenPane(item.maybeRunningPaneId!)}>{t('openPane')}</button>
+            <button type="button" class="link" disabled={working} onClick={() => props.onOpenPane(item.maybeRunningPaneId!)}>{t('openPane')}</button>
           </div>
         )}
         <div class="where">{t('resumeHint', { workspace: props.workspaceLabel })}</div>
         {error && <div class="launch-error">{error}</div>}
         <div class="sheet-actions">
-          <button class="btn pri" disabled={busy} onClick={() => void confirm()}>{busy ? t('starting') : t('resumeAndOpen')}</button>
-          <button class="btn sec" onClick={props.onClose}>{t('cancel')}</button>
+          <button class="btn pri" disabled={working} onClick={() => void confirm()}>{working ? t('starting') : t('resumeAndOpen')}</button>
+          <button class="btn sec" disabled={working} onClick={() => { if (!working) props.onClose(); }}>{t('cancel')}</button>
         </div>
       </div>
     </>

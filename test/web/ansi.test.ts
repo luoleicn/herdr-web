@@ -55,4 +55,12 @@ describe('renderAnsi', () => {
     expect(spans[1]!.style.color).toBe('rgb(12, 34, 56)');
     expect(codexInputVisible('────────\n\x1b[38:2::120:120:120m› Ask Codex to do anything\x1b[0m\n────────')).toBe(true);
   });
+
+  it('treats empty SGR parameters as reset (0)', () => {
+    const el = render('\x1b[1mBold\x1b[;31mRedOnly');
+    const spans = [...el.querySelectorAll('span')];
+    expect(spans[0]!.style.fontWeight).toBe('700');
+    expect(spans[1]!.style.fontWeight).toBe('');
+    expect(spans[1]!.style.color).not.toBe('');
+  });
 });

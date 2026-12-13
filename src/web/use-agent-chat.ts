@@ -121,17 +121,22 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
     if (!viewport) dispatch({ type: 'panelClosed' });
   }, [viewport]);
 
-  async function loadOlder() {
+  async function loadOlder(): Promise<boolean> {
     const b = store.before.peek();
     const cursor = store.cursor();
-    if (b === null || !cursor) return;
+    if (b === null || !cursor) return false;
     const started = generation.current;
     try {
       const r = await api.chat(paneId, { before: b, transcriptId: cursor.transcriptId });
-      if (r.mode === 'chat' && started === generation.current && store.before.peek() === b) store.prependOlder(r);
+      if (r.mode === 'chat' && started === generation.current && store.before.peek() === b) {
+        store.prependOlder(r);
+        return r.before !== b;
+      }
+      return false;
     } catch (err) {
       if (!(err instanceof ApiError) || err.code !== 'transcript_changed') throw err;
       if (started === generation.current) reload();
+      return false;
     }
   }
 

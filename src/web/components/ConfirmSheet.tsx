@@ -51,8 +51,9 @@ export function ConfirmSheet(props: {
   const typed = !d.multiSelect && props.onAnswer ? d.options.find((o) => o.role === 'input') : undefined;
   const shown = d.multiSelect ? d.options.filter((o) => o.role !== 'input') : d.options;
   const multi = d.multiSelect && props.onSubmit ? props.onSubmit : undefined;
-  // 选择题的输入框只有一行：换行并成空格
-  const oneLine = () => text.replace(/\s*\n\s*/g, ' ').trim();
+  const multiInput = Boolean(multi && d.options.some((o) => o.role === 'input' && o.checked !== undefined));
+  // 选择题的输入框只有一行：换行和制表符并成空格
+  const oneLine = () => text.replace(/\s+/g, ' ').trim();
   function submitMulti() {
     const extra = oneLine();
     void run(async () => {
@@ -157,7 +158,7 @@ export function ConfirmSheet(props: {
           )}
         </div>
       ) : null}
-      {d.options.length > 0 && (
+      {d.options.length > 0 && (!d.multiSelect || multiInput) && (
         <div key="sheet-comp" class="comp sheet-comp">
           <textarea
             ref={input}

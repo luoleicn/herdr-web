@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
-import { AttachmentTooLarge, prepareAttachment } from '../../src/web/attachments.js';
+import { AttachmentEmpty, AttachmentTooLarge, prepareAttachment } from '../../src/web/attachments.js';
 
 const sized = (file: File, size: number) => Object.defineProperty(file, 'size', { value: size });
 
@@ -26,5 +26,7 @@ describe('preparing a file to send', () => {
     await expect(prepareAttachment(big, async () => null)).rejects.toBeInstanceOf(AttachmentTooLarge);
     const image = sized(new Blob(['x'], { type: 'image/jpeg' }), 9 * 1024 * 1024);
     await expect(prepareAttachment(new File(['p'], 'p.png', { type: 'image/png' }), async () => image)).rejects.toBeInstanceOf(AttachmentTooLarge);
+    await expect(prepareAttachment(new File([], 'empty.txt'), async () => null)).rejects.toBeInstanceOf(AttachmentEmpty);
+    expect(await prepareAttachment(new File(['x'], '', { type: 'text/plain' }), async () => null)).toMatchObject({ name: 'file', kind: 'file' });
   });
 });

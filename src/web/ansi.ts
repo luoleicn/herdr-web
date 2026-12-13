@@ -120,8 +120,8 @@ function applySgrString(s: Style, raw: string): void {
     if (part.includes(':')) {
       flush();
       applyColonSgr(s, part);
-    } else if (part !== '') {
-      numeric.push(Number(part));
+    } else {
+      numeric.push(part === '' ? 0 : Number(part));
     }
   }
   flush();

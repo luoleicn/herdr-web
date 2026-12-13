@@ -97,6 +97,7 @@ export function stopLive(): void {
   live = null;
   window.removeEventListener('pointerdown', touch);
   window.removeEventListener('keydown', touch);
+  liveState.value = 'connecting';
   snapshot.value = null;
   screen.value = null;
   activity.value = null;
