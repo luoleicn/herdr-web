@@ -75,6 +75,10 @@ acquire_lock() {
   if ! mkdir -m 700 "$LOCK_DIR" 2>/dev/null; then
     local owner
     owner=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+    if [ -z "$owner" ]; then
+      sleep 0.1
+      owner=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+    fi
     if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
       echo "已有 herdr-web 配置事务在运行（锁：$LOCK_DIR，进程 $owner）" >&2
       return 1
@@ -277,6 +281,15 @@ else
   else
     adduser -S -D -s "$NOLOGIN" "$TUNNEL_USER"
   fi
+  # 禁用密码登录但允许公钥登录：避免 Alpine / UsePAM no 将 "!" 视为锁定账号而拒绝公钥
+  if command -v usermod >/dev/null 2>&1; then
+    usermod -p '*' "$TUNNEL_USER"
+  elif [ -w /etc/shadow ]; then
+    SHADOW_TMP=$(mktemp)
+    awk -F: -v OFS=: -v u="$TUNNEL_USER" '$1 == u && $2 == "!" { $2 = "*" } { print }' /etc/shadow > "$SHADOW_TMP"
+    cat "$SHADOW_TMP" > /etc/shadow
+    rm -f "$SHADOW_TMP"
+  fi
   ACCOUNT_CREATED=yes
 fi
 TUNNEL_HOME=$(getent passwd "$TUNNEL_USER" | cut -d: -f6)
@@ -309,6 +322,9 @@ fi
 read -r SSH_MAJ SSH_MIN <<<"$( (sshd -V 2>&1 || true) | sed -n 's/^OpenSSH_\([0-9]*\)\.\([0-9]*\).*/\1 \2/p' | head -1)"
 if [ -z "${SSH_MAJ:-}" ]; then
   read -r SSH_MAJ SSH_MIN <<<"$( (ssh -V 2>&1 || true) | sed -n 's/^OpenSSH_\([0-9]*\)\.\([0-9]*\).*/\1 \2/p')"
+fi
+if [ -s "$SSHD_CONF" ] && [ -n "$(tail -c 1 "$SSHD_CONF")" ]; then
+  printf '\n' >> "$SSHD_CONF"
 fi
 {
   echo '# BEGIN herdr-web'
@@ -380,7 +396,11 @@ HERDR_WEB_SITE_TLS
     if [ -n "$a" ] && [ -x "$a" ]; then ACME_SH=$a; break; fi
   done
   if [ -n "$ACME_SH" ]; then
-    ACME_HOME=$(dirname "$ACME_SH")
+    ACME_REAL=$(readlink -f "$ACME_SH" 2>/dev/null || printf '%s' "$ACME_SH")
+    case "$(dirname "$ACME_REAL")" in
+      /bin|/sbin|/usr/bin|/usr/sbin|/usr/local/bin|/usr/local/sbin) ACME_HOME="${HOME:-/root}/.acme.sh" ;;
+      *) ACME_HOME=$(dirname "$ACME_REAL") ;;
+    esac
     if [ "$HAVE_CERT" = no ]; then
       if [ -L "$TLS_DIR/key.pem" ] || [ -L "$TLS_DIR/fullchain.pem" ]; then
         echo '拒绝向符号链接安装 acme.sh 证书' >&2
@@ -433,7 +453,7 @@ else
 fi
 
 echo "== 4/4 自检"
-CODE=$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $RP_ID" http://127.0.0.1/herdr/ || true)
+CODE=$(curl -q -s --noproxy "*" --connect-timeout 2 --max-time 5 -o /dev/null -w '%{http_code}' -H "Host: $RP_ID" http://127.0.0.1/herdr/ || true)
 if [ "$CODE" != 301 ]; then
   echo "明文 HTTP 访问 /herdr/ 应返回 301，实际为 $CODE" >&2
   exit 1
@@ -443,11 +463,12 @@ if [ "$SITE_MODE" = dedicated ]; then
     *:*) TLS_HOST=${TLS_LISTEN%:*}; TLS_PORT=${TLS_LISTEN##*:} ;;
     *) TLS_HOST=127.0.0.1; TLS_PORT=$TLS_LISTEN ;;
   esac
+  if [ "$TLS_HOST" = 0.0.0.0 ]; then TLS_HOST=127.0.0.1; fi
   # 访问站点根路径：由 nginx 自己返回 302，只检查证书和站点配置，不依赖隧道和网关。
   # reload 后旧 worker 可能还在处理新连接，重试几次。
   CODE=000
   for i in $(seq 1 10); do
-    CODE=$(curl -s -o /dev/null -w '%{http_code}' --resolve "$RP_ID:$TLS_PORT:$TLS_HOST" "https://$RP_ID:$TLS_PORT/" || true)
+    CODE=$(curl -q -s --noproxy "*" --connect-timeout 2 --max-time 5 -o /dev/null -w '%{http_code}' --resolve "$RP_ID:$TLS_PORT:$TLS_HOST" "https://$RP_ID:$TLS_PORT/" || true)
     [ "$CODE" = 302 ] && break
     sleep 0.5
   done

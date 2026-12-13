@@ -59,6 +59,11 @@ function port(t: Table, key: string, name: string): number {
   throw new Error(`config: missing or invalid ${name}`);
 }
 
+const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}$/;
+const RP_ID_RE = /^[A-Za-z0-9.-]+$/;
+const ADMIN_USER_RE = /^[A-Za-z_][A-Za-z0-9._-]{0,31}$/;
+const TUNNEL_USER_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
+
 function parseOrigin(raw: string): { origin: string; rpId: string } {
   let url: URL;
   try {
@@ -70,7 +75,16 @@ function parseOrigin(raw: string): { origin: string; rpId: string } {
   if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) {
     throw new Error('config: public_origin must be https (http allowed only for localhost)');
   }
+  if (!RP_ID_RE.test(url.hostname)) {
+    throw new Error('config: invalid public_origin hostname');
+  }
   return { origin: url.origin, rpId: url.hostname };
+}
+
+function checkedStr(t: Table, key: string, name: string, re: RegExp): string {
+  const v = str(t, key, name);
+  if (!re.test(v)) throw new Error(`config: invalid ${name}`);
+  return v;
 }
 
 function siteMode(t: Table): 'shared' | 'dedicated' {
@@ -99,7 +113,8 @@ function uploadDir(t: Table): string {
   const v = t.upload_dir;
   if (v === undefined) return join(tmpdir(), `herdr-web-${process.getuid?.() ?? 'user'}`, 'uploads');
   if (typeof v !== 'string' || !/^(?:\/|~\/).+/.test(v)) throw new Error('config: paths.upload_dir must be an absolute directory');
-  return expandHome(v);
+  const expanded = expandHome(v);
+  return expanded.length > 1 ? expanded.replace(/\/+$/, '') || '/' : expanded;
 }
 
 function launchAgents(t: Table): LaunchKind[] | null {
@@ -126,10 +141,10 @@ export function loadConfig(path: string = defaultConfigPath()): Config {
     gateway: { host: '127.0.0.1', port: port(gateway, 'port', 'gateway.port') },
     herdr: { socket: expandHome(str(herdr, 'socket', 'herdr.socket', '~/.config/herdr/herdr.sock')) },
     server: {
-      host: str(server, 'host', 'server.host'),
+      host: checkedStr(server, 'host', 'server.host', HOST_RE),
       sshPort: port(server, 'ssh_port', 'server.ssh_port'),
-      adminUser: str(server, 'admin_user', 'server.admin_user'),
-      tunnelUser: str(server, 'tunnel_user', 'server.tunnel_user'),
+      adminUser: checkedStr(server, 'admin_user', 'server.admin_user', ADMIN_USER_RE),
+      tunnelUser: checkedStr(server, 'tunnel_user', 'server.tunnel_user', TUNNEL_USER_RE),
       remotePort: port(server, 'remote_port', 'server.remote_port'),
       nginxConf: str(server, 'nginx_conf', 'server.nginx_conf'),
       siteMode: siteMode(server),

@@ -107,4 +107,12 @@ describe('config', () => {
     expect(() => testConfig((t) => `${t}\n[launch]\nagents = ["gemini"]\n`)).toThrow('launch.agents');
     expect(() => testConfig((t) => `${t}\n[launch]\nagents = "claude"\n`)).toThrow('launch.agents');
   });
+
+  it('rejects unsafe server host/user values and normalizes upload_dir trailing slashes', () => {
+    expect(() => testConfig((t) => t.replace('host = "203.0.113.10"', 'host = "-oProxyCommand=id"'))).toThrow(/server\.host/);
+    expect(() => testConfig((t) => t.replace('admin_user = "root"', 'admin_user = "-bad"'))).toThrow(/server\.admin_user/);
+    expect(() => testConfig((t) => t.replace('tunnel_user = "herdrtun"', 'tunnel_user = "bad user"'))).toThrow(/server\.tunnel_user/);
+    const slash = example.replace('# upload_dir = "~/.cache/herdr-web/uploads"', 'upload_dir = "~/.cache/herdr-web/uploads///"');
+    expect(loadConfig(writeTmp(slash)).paths.uploadDir).toBe(join(homedir(), '.cache/herdr-web/uploads'));
+  });
 });

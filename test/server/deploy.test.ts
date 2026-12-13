@@ -32,7 +32,7 @@ describe('deploy rendering', () => {
       '-N', '-T', '-o', `IdentityFile="${key}"`, '-p', '22', '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
       '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2',
       '-o', 'StrictHostKeyChecking=yes', '-o', `UserKnownHostsFile="${kh}"`,
-      '-R', '127.0.0.1:18080:127.0.0.1:8080', 'herdrtun@203.0.113.10',
+      '-R', '127.0.0.1:18080:127.0.0.1:8080', '--', 'herdrtun@203.0.113.10',
     ]);
   });
 
@@ -43,7 +43,7 @@ describe('deploy rendering', () => {
     expect(script).toContain('example.com:8443:127.0.0.1:443');
     const mock = [
       'nginx() { test "$1" = -t; }',
-      'curl() { if [[ "$*" = *--connect-to* ]]; then echo 503; return 63; else echo \'{"ok":true}200\'; fi; }',
+      'curl() { if [[ "$*" = *--connect-to* ]]; then printf "%02000d503" 0; return 63; else echo \'{"ok":true}200\'; fi; }',
     ].join('\n');
     const run = spawnSync('bash', ['-c', mock + '\n' + script], { encoding: 'utf8' });
     expect(run.status).toBe(0);

@@ -14,14 +14,15 @@ export function proxyScript(c: Config): string {
   const endpoint = c.basePath + '/healthz';
   return [
     'set -o pipefail',
+    'PATH="/usr/local/sbin:/usr/sbin:/sbin:$PATH"',
     'probe() {',
     '  local name=$1 reply rc',
     '  shift',
-    '  reply=$(curl -q -s --noproxy "*" --connect-timeout 2 --max-time 5 --max-filesize 1024 -w "%{http_code}" "$@" | head -c 1024)',
+    '  reply=$(curl -q -s --noproxy "*" --connect-timeout 2 --max-time 5 --max-filesize 1024 -w "%{http_code}" "$@" | awk \'{ if (NR > 1) { n++; s = s "\\n" } n += length($0); s = s $0; if (length(s) > 64) s = substr(s, length(s) - 63) } END { printf "%d:%s", n, s }\')',
     '  rc=$?',
     '  case "$rc" in',
     '    0|63) case "$reply" in',
-    '      \'{"ok":true}200\') echo "$name=ok" ;;',
+    '      \'14:{"ok":true}200\') echo "$name=ok" ;;',
     '      *200) echo "$name=unexpected" ;;',
     '      *[1-5][0-9][0-9]) echo "$name=http-${reply: -3}" ;;',
     '      *) echo "$name=unexpected" ;;',
