@@ -1,4 +1,5 @@
 import type { ChatItem, ChatPage } from '../../shared/types.js';
+import { compactTools, type ToolScope } from './tool-details.js';
 import { openTranscript, type TranscriptFile } from './file.js';
 import { scanBackward, type Scan, type RecordLine } from './scan.js';
 import {
@@ -24,19 +25,27 @@ function shownBytes(items: ChatItem[]): number {
   return Buffer.byteLength(JSON.stringify(items.map(clipMessage)));
 }
 
-function pageCut(scan: Scan, fmt: TranscriptFormat, minItems: number, maxBytes: number, allowSplit = false): number | undefined {
-  // Prefer keeping tool interactions together. When the scan cannot find a safe boundary,
-  // choose a page from the complete records it has rather than rejecting the conversation.
-  const relaxed = scan.bytes >= LOOKBACK_BYTES;
-  const records = scan.records;
-  const cuts = allowSplit ? records.map((_, i) => i) : legalCuts(scan, fmt, relaxed);
-  const shown = (cut: number) => parse(fmt, records.slice(cut));
+// 一次请求的尾边界固定。向前扩展时相同偏移对应相同后缀，只记数量和大小，不保留正文。
+const MAX_PAGE_MEASURES = 128;
+type Measures = Map<number, { count: number; bytes: number }>;
+
+function pageCut(scan: Scan, fmt: TranscriptFormat, cuts: number[], minItems: number, maxBytes: number, memo: Measures) {
+  const shown = (cut: number) => {
+    const key = scan.records[cut]!.offset;
+    const known = memo.get(key);
+    if (known) return known;
+    const items = parse(fmt, scan.records.slice(cut));
+    // 超过数量目标时两处判断都不需要序列化。
+    const result = { count: items.length, bytes: items.length > minItems ? 0 : shownBytes(items) };
+    if (memo.size < MAX_PAGE_MEASURES) memo.set(key, result);
+    return result;
+  };
   let low = 0;
   let high = cuts.length;
   while (low < high) {
     const mid = Math.floor((low + high) / 2);
     const items = shown(cuts[mid]!);
-    if (items.length >= minItems || shownBytes(items) >= maxBytes) low = mid + 1;
+    if (items.count >= minItems || items.bytes >= maxBytes) low = mid + 1;
     else high = mid;
   }
   if (low > 0) {
@@ -45,18 +54,18 @@ function pageCut(scan: Scan, fmt: TranscriptFormat, minItems: number, maxBytes: 
     if (smaller !== undefined) {
       const items = shown(cut);
       // 较小的一页只有在确实有内容可显示时才优先：只剩隐藏记录的空页不如稍大的一页。
-      if ((items.length > minItems || shownBytes(items) > maxBytes) && shown(smaller).length > 0) return smaller;
+      if ((items.count > minItems || items.bytes > maxBytes) && shown(smaller).count > 0) return smaller;
     }
     return cut;
   }
-  return scan.atStart || relaxed ? cuts[0] : undefined;
+  return scan.atStart || scan.bytes >= LOOKBACK_BYTES ? cuts[0] : undefined;
 }
 
 /** 最近一次提问处或更早的最近合法截断点：这一轮的页面从这里开始。 */
-function turnCut(scan: Scan, fmt: TranscriptFormat): number | undefined {
+function turnCut(scan: Scan, fmt: TranscriptFormat, cuts: number[]): number | undefined {
   const prompt = scan.records.findLastIndex((r) => fmt.startsTurn(r.value));
   if (prompt < 0) return undefined;
-  return legalCuts(scan, fmt, scan.bytes >= LOOKBACK_BYTES).findLast((c) => c <= prompt);
+  return cuts.findLast((c) => c <= prompt);
 }
 
 function turnFits(items: ChatItem[]): boolean {
@@ -64,9 +73,7 @@ function turnFits(items: ChatItem[]): boolean {
 }
 
 /** 第一页：整轮放得下就从提问开始；这一轮很短时照常补足页面；放不下时只显示最新的一部分。 */
-function firstPageCut(scan: Scan, fmt: TranscriptFormat, minItems: number, maxBytes: number): number | undefined {
-  const fill = pageCut(scan, fmt, minItems, maxBytes);
-  const turn = turnCut(scan, fmt);
+function firstPageCut(scan: Scan, fmt: TranscriptFormat, fill: number | undefined, turn: number | undefined) {
   if (turn === undefined || (fill !== undefined && fill <= turn)) return fill;
   return turnFits(parse(fmt, scan.records.slice(turn))) ? turn : fill;
 }
@@ -123,7 +130,7 @@ function boundedPage(fmt: TranscriptFormat, records: RecordLine[], historical: b
 export async function readPage(
   source: TranscriptFile,
   fmt: TranscriptFormat,
-  opts: { before?: number; minItems?: number; maxBytes?: number; transcriptId?: string; images?: ImageContext },
+  opts: { before?: number; minItems?: number; maxBytes?: number; transcriptId?: string; images?: ImageContext; tools?: ToolScope },
 ): Promise<ChatPage> {
   const { file, size, transcriptId } = await openTranscript(source);
   try {
@@ -133,25 +140,36 @@ export async function readPage(
     const maxBytes = opts.maxBytes ?? PAGE_BYTES;
     const first = opts.before === undefined;
     // 判断够不够要解析已读的记录，所以只在读取量翻倍时检查一次（64 KiB、128 KiB……）。
+    const memo: Measures = new Map();
+    function measure(s: Scan) {
+      const cuts = legalCuts(s, fmt, s.bytes >= LOOKBACK_BYTES);
+      const fill = pageCut(s, fmt, cuts, minItems, maxBytes, memo);
+      const turn = first ? turnCut(s, fmt, cuts) : undefined;
+      return { fill, turn, bytes: s.bytes };
+    }
     let nextCheck = 0;
+    let last: ReturnType<typeof measure> | undefined;
     const scan = await scanBackward(file, boundary, (s) => {
       if (!s.atStart && s.bytes < nextCheck) return false;
       nextCheck = s.bytes * 2;
-      if (pageCut(s, fmt, minItems, maxBytes) === undefined) return false;
-      if (!first || s.atStart || turnCut(s, fmt) !== undefined) return true;
+      last = measure(s);
+      if (last.fill === undefined) return false;
+      if (!first || s.atStart || last.turn !== undefined) return true;
       // 还没找到这一轮的提问：已读的部分都属于这一轮，放不下整轮时就不必再往前找。
       return !turnFits(parse(fmt, s.records));
     }, first ? TURN_SCAN_BYTES : PAGE_SCAN_BYTES);
-    const cut = first ? firstPageCut(scan, fmt, minItems, maxBytes) : pageCut(scan, fmt, minItems, maxBytes);
+    const { fill, turn } = last?.bytes === scan.bytes ? last : measure(scan);
+    const cut = first ? firstPageCut(scan, fmt, fill, turn) : fill;
     const forced = cut === undefined && !scan.atStart;
-    const start = cut ?? (forced ? pageCut(scan, fmt, minItems, maxBytes, true) : undefined) ?? 0;
+    const start = cut ?? (forced ? pageCut(scan, fmt, scan.records.map((_, i) => i), minItems, maxBytes, memo) : undefined) ?? 0;
     const records = scan.records.slice(start);
     const page = boundedPage(fmt, records, opts.before !== undefined && boundary < size, forced, view(opts.images, transcriptId));
     // If the window contains only a fragment of one huge record, advance the older cursor
     // by a full window so the next page can reach records before it.
     const before = records[page.start]?.offset ?? (scan.atStart ? 0 : boundary - scan.bytes);
+    const items = opts.tools ? compactTools(page.items, records.slice(page.start), fmt, opts.tools, transcriptId) : page.items;
     return {
-      mode: 'chat', items: page.items, before: before || null, end: scan.end ?? 0, transcriptId,
+      mode: 'chat', items, before: before || null, end: scan.end ?? 0, transcriptId,
       ...((forced || page.limited) ? { limited: true as const } : {}),
     };
   } finally {

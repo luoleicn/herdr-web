@@ -76,10 +76,10 @@ async function setup(agents: RawAgent[], heartbeatMs = 30_000, errorLog?: ErrorL
   return { app, state, cookie: loginCookie(auth), transcript, auth, config, agentsSvc };
 }
 
-async function connect(cookie: string, origin = 'https://example.com', delta = false) {
+async function connect(cookie: string, origin = 'https://example.com', delta = false, compact = false) {
   const msgs: ServerMsg[] = [];
   // 缓存快照可能在握手完成的同一刻到达。
-  const ws = await app!.injectWS('/herdr/api/live' + (delta ? '?delta=1' : ''), { headers: { host: 'example.com', origin, cookie } }, {
+  const ws = await app!.injectWS('/herdr/api/live' + (compact ? '?delta=1&compact=1' : delta ? '?delta=1' : ''), { headers: { host: 'example.com', origin, cookie } }, {
     onInit: (socket) => { socket.on('message', (d) => msgs.push(JSON.parse(String(d)) as ServerMsg)); },
   });
   sockets.push(ws);
@@ -233,6 +233,46 @@ describe('live hub', () => {
     await sleep(100);
     expect(of(command.msgs, 'screen')).toHaveLength(3);
     expect(of(terminal.msgs, 'screen')).toHaveLength(1);
+  });
+
+  it('streams only changed approval cards in compact chat, and full ANSI on switching to terminal', async () => {
+    const { cookie, state } = await setup([claudeAgent('blocked')]);
+    const { ws, msgs } = await connect(cookie, undefined, true, true);
+    const watch = (terminal: boolean) => ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal }));
+    watch(false);
+    await until(() => of(msgs, 'screen').length === 1);
+    const card = of(msgs, 'screen')[0]!.snapshot;
+    expect(card).toMatchObject({ dialogOnly: true, text: '', dialog: { id: expect.any(String) } });
+    state.revision++;
+    await sleep(100);
+    expect(of(msgs, 'screen')).toHaveLength(1);
+    expect(fake!.calls.some((c) => c.method === 'pane.read' && c.params.format === 'ansi')).toBe(false);
+    state.visible = 'Choose?\n1. Alpha\n2. Beta';
+    await until(() => of(msgs, 'screen').length === 2);
+    expect(of(msgs, 'screen')[1]!.snapshot.dialog?.title).toBe('Choose?');
+    const other = await connect(cookie);
+    other.ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: true }));
+    await until(() => of(other.msgs, 'screen').length === 1);
+    expect(of(other.msgs, 'screen')[0]!.snapshot.text).toBe('screen');
+    expect(of(msgs, 'screen')).toHaveLength(2);
+    watch(true);
+    await until(() => of(msgs, 'screen').length === 3);
+    expect(of(msgs, 'screen')[2]!.snapshot.text).toBe('screen');
+  });
+
+  it('sends a deferred tool update and legacy output on the same transcript cursor', async () => {
+    const { cookie, transcript } = await setup([claudeAgent()]);
+    appendFileSync(transcript, toolUse('long', 'npm test') + '\n');
+    const page = await readPage(transcript, FORMATS.claude, {});
+    const compact = await connect(cookie, undefined, true, true);
+    const legacy = await connect(cookie);
+    const watch = { type: 'watch', paneId: 'w1:p1', terminal: false, after: page.end, transcriptId: page.transcriptId };
+    for (const c of [compact, legacy]) c.ws.send(JSON.stringify(watch));
+    const text = 'result'.repeat(1000);
+    appendFileSync(transcript, toolResult('long', text) + '\n');
+    await until(() => [compact, legacy].every((c) => of(c.msgs, 'chat_upsert').length > 0));
+    expect(of(compact.msgs, 'chat_upsert')[0]!.items[0]).toMatchObject({ id: 'long', output: null, detailToken: expect.any(String) });
+    expect(of(legacy.msgs, 'chat_upsert')[0]!.items[0]).toMatchObject({ id: 'long', output: text });
   });
 
   it('blocked pushes dialog', async () => {

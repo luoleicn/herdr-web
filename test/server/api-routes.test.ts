@@ -12,7 +12,7 @@ import type { RawAgent } from '../../src/server/herdr/types.js';
 import { startFakeHerdr, type FakeHerdr } from '../helpers/fakeHerdr.js';
 import { testConfig } from '../helpers/config.js';
 import { authDeps, loginCookie, staticDir, ORIGIN } from '../helpers/auth.js';
-import { edit, prompt, reply } from '../helpers/claudeGen.js';
+import { edit, prompt, reply, toolUse, toolResult } from '../helpers/claudeGen.js';
 import { agyLog, agyReply } from '../helpers/agyGen.js';
 import { Readable } from 'node:stream';
 import { UploadStore } from '../../src/server/uploads/store.js';
@@ -586,6 +586,36 @@ describe('agent api', () => {
     expect(sent('agent.prompt')).toHaveLength(0);
   });
 
+  it('defers large tool results only for compact clients and verifies session, pane, signature and content', async () => {
+    const session = { agent: 'claude', kind: 'id' as const, value: 'sess-1' };
+    const { app, cookie, config, state } = await setup(['w1:p1', 'w1:p2'].map((pane_id) => agent({ pane_id, agent_session: session })));
+    const file = join(config.paths.claudeProjects, '-repo-p', 'sess-1.jsonl');
+    const output = 'large output '.repeat(400);
+    const lines = [prompt('test'), toolUse('a', 'echo hi'), toolResult('a', 'hi'), toolUse('b', 'npm test'), toolResult('b', output)];
+    writeFileSync(file, lines.join('\n') + '\n');
+    const full = (await app.inject({ url: P + '/chat', headers: W(cookie) })).json();
+    const compact = (await app.inject({ url: P + '/chat', headers: { ...W(cookie), 'x-herdr-compact': '1' } })).json();
+    expect(compact.items[1]).toEqual(full.items[1]);
+    expect(compact.items[2]).toMatchObject({ id: 'b', status: 'ok', input: '', output: null, detailToken: expect.any(String) });
+    expect(JSON.stringify(compact)).not.toContain('large output');
+    expect(full.items[2].output).toBe(output);
+    const token = compact.items[2].detailToken;
+    const get = (key: string, base = P) => app.inject({ url: base + '/tool', headers: { ...W(cookie), 'x-herdr-tool': key } });
+    expect((await app.inject({ url: P + '/tool', headers: { ...ORIGIN, 'x-herdr-tool': token } })).statusCode).toBe(401);
+    expect((await get(token, '/herdr/api/agents/w1%3Ap2')).statusCode).toBe(409);
+    expect((await get(token.replace(/.$/, (x: string) => x === '0' ? '1' : '0'))).statusCode).toBe(409);
+    appendFileSync(file, reply('more') + '\n');
+    const details = await get(token);
+    expect(details.headers['cache-control']).toBe('no-store');
+    expect(details.json()).toEqual({ input: full.items[2].input, output });
+    writeFileSync(file, lines.join('\n').replace('large output', 'other output') + '\n');
+    expect((await get(token)).statusCode).toBe(409);
+    const other = join(dirname(file), 'sess-2.jsonl');
+    writeFileSync(other, lines.join('\n') + '\n');
+    state.agents[0]!.agent_session = { ...session, value: 'sess-2' };
+    expect((await get(token)).statusCode).toBe(409);
+  });
+
   it('chat page and terminal-only', async () => {
     const { app, cookie } = await setup([
       agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind: 'id', value: 'sess-1' } }),
@@ -738,6 +768,17 @@ describe('agent api', () => {
       const result = await app.inject({ url: `${P}/chat`, headers: W(cookie) });
       expect(result.json().mode).toBe(mode);
     }
+  });
+
+  it('returns a dialog without reading ANSI history in compact chat mode', async () => {
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'blocked' })]);
+    const headers = { ...W(cookie), 'x-herdr-compact': '1' };
+    const card = await app.inject({ url: P + '/screen', headers });
+    expect(card.json()).toMatchObject({ dialogOnly: true, text: '', dialog: { id: pin(claudeScreen).id } });
+    expect(sent('pane.read').map((c) => c.params.source)).toEqual(['visible']);
+    const menu = await app.inject({ url: P + '/screen?view=visible', headers });
+    expect(menu.json().viewport).toBe(true);
+    expect(menu.json().text).not.toBe('');
   });
 
   it('screen with dialog', async () => {

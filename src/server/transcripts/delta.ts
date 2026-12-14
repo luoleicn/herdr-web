@@ -1,3 +1,4 @@
+import { compactTools, type ToolScope } from './tool-details.js';
 import { openTranscript, type OpenTranscript, type TranscriptFile } from './file.js';
 import { scanBackward } from './scan.js';
 import { LOOKBACK_BYTES, clipMessage, fitsResponse, legalCuts, parse, view, type ImageContext, type TranscriptFormat } from './records.js';
@@ -32,7 +33,7 @@ async function lastNewlineInRange(file: OpenTranscript['file'], from: number, to
 }
 
 export async function readOpenedSince(
-  { file, size, transcriptId }: OpenTranscript, fmt: TranscriptFormat, after: number, expectedId?: string, images?: ImageContext,
+  { file, size, transcriptId }: OpenTranscript, fmt: TranscriptFormat, after: number, expectedId?: string, images?: ImageContext, tools?: ToolScope,
 ): Promise<TranscriptDelta> {
   if (expectedId !== undefined && transcriptId !== expectedId) return { reset: true };
   if (!Number.isSafeInteger(after) || after < 0 || after > size) return { reset: true };
@@ -72,6 +73,7 @@ export async function readOpenedSince(
   const v = view(images, transcriptId);
   const older = parse(fmt, records.filter((r) => r.next <= after), false, v);
   const previous = new Map(older.map((item) => [item.id, JSON.stringify(item)]));
-  const items = parse(fmt, records, false, v).filter((item) => previous.get(item.id) !== JSON.stringify(item)).map(clipMessage);
+  const changed = parse(fmt, records, false, v).filter((item) => previous.get(item.id) !== JSON.stringify(item)).map(clipMessage);
+  const items = tools ? compactTools(changed, records, fmt, tools, transcriptId) : changed;
   return fitsResponse(items) ? { reset: false, items, end } : { reset: true };
 }

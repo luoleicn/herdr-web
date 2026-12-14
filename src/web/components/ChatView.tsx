@@ -2,10 +2,10 @@ import { CHAT_EXCERPT_SUFFIX } from '../../shared/generated-copy';
 import { language, t } from '../locale';
 import { Fragment, type ComponentChildren } from 'preact';
 import { memo } from 'preact/compat';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ChatItem } from '../../shared/types';
 import { renderMarkdown, renderMessageText } from '../markdown';
-import { ToolRow } from './ToolRow';
+import { ToolDetailCache, ToolRow } from './ToolRow';
 import { ChatImages } from './ChatImages';
 
 const AssistantMessage = memo(({ id, markdown }: { id?: string; markdown: string }) => (
@@ -128,6 +128,10 @@ export function ChatView(props: {
   onAtBottom?(): void;
   onLoadOlder(): Promise<boolean | void>;
 }) {
+  const reloadRef = useRef(props.onReload);
+  reloadRef.current = props.onReload;
+  const reload = useCallback(() => reloadRef.current?.(), []);
+  const detailCache = useMemo(() => new ToolDetailCache(), [props.paneId]);
   const box = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -233,7 +237,7 @@ export function ChatView(props: {
               </div> : <AssistantMessage id={it.id} markdown={messageExcerpt(it.markdown, it.excerpt)} />
             )}
             {it.kind === 'compact' && <CompactNote id={it.id} text={messageExcerpt(it.text, it.excerpt)} />}
-            {it.kind === 'tool' && <ToolRow item={it} paneId={props.paneId} />}
+            {it.kind === 'tool' && <ToolRow item={it} paneId={props.paneId} cache={detailCache} onReload={reload} />}
           </Fragment>
         );
       })}

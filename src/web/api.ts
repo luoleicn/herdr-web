@@ -12,10 +12,12 @@ import type {
   ScreenSnapshot,
   SessionList,
   StartResponse,
+  ToolDetails,
   WorkspaceLaunchInfo,
 } from '../shared/types';
 
 const BASE = '/herdr/api';
+const compactHeaders = { 'x-herdr-compact': '1' };
 
 /** 任何接口返回 401（会话过期或设备被吊销）时派发，应用据此回到登录页。 */
 export const UNAUTHORIZED_EVENT = 'herdr-web:unauthorized';
@@ -231,9 +233,13 @@ export const api = {
   me: () => apiFetch<Me>('/me'),
   agents: () => apiFetch<AgentsSnapshot>('/agents'),
   chat: (paneId: string, older?: Pick<ChatCursor, 'transcriptId'> & { before: number }) =>
-    apiFetch<AgentPage>(`${pane(paneId)}/chat${older ? `?before=${older.before}&transcriptId=${encodeURIComponent(older.transcriptId)}` : ''}`),
+    apiFetch<AgentPage>(`${pane(paneId)}/chat${older ? `?before=${older.before}&transcriptId=${encodeURIComponent(older.transcriptId)}` : ''}`, { headers: compactHeaders }),
   changes: (paneId: string) => apiFetch<ChangesResponse>(`${pane(paneId)}/changes`),
-  screen: (paneId: string, viewport = false) => apiFetch<ScreenSnapshot>(`${pane(paneId)}/screen${viewport ? '?view=visible' : ''}`),
+  tool: (paneId: string, token: string, signal: AbortSignal) =>
+    apiFetch<ToolDetails>(pane(paneId) + '/tool', { headers: { 'x-herdr-tool': token }, signal }),
+  screen: (paneId: string, viewport = false, dialogOnly = false) =>
+    apiFetch<ScreenSnapshot>(pane(paneId) + '/screen' + (viewport ? '?view=visible' : ''),
+      dialogOnly && !viewport ? { headers: compactHeaders } : {}),
   prompt: (paneId: string, text: string, agentId: string, attachments?: string[]) =>
     post<Ok>(`${pane(paneId)}/prompt`, attachments?.length ? { text, attachments, lang: language.value } : { text }, agentId),
   upload: uploadAttachment,

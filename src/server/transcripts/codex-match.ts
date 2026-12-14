@@ -1,10 +1,9 @@
 import { openTranscript, resolveTranscriptFile } from './file.js';
-import { metadata, stateQuery } from './codex-threads.js';
+import { metadata, screenCandidates, type CodexBatch } from './codex-threads.js';
 import { codexPromptText } from './codex-records.js';
 
 const SCREEN_MIN_CHARS = 12;
 const SCREEN_MESSAGES = 3;
-const SCREEN_CANDIDATES = 20;
 const SCREEN_TAIL_BYTES = 512 * 1024;
 const SCREEN_MEMO_MS = 30_000;
 const SCREEN_MEMO_MAX = 32;
@@ -68,15 +67,13 @@ const screenMemo = new Map<string, { at: number; result: CodexScreenMatch }>();
  * 没有线程 ID 的旧窗格：拿屏幕上最近几条已发出的消息，到这个目录最近活跃的用户线程里找。
  * 只有一个线程包含全部这些消息时才算找到；分叉出来、内容相同的两个线程不认。
  */
-export async function matchCodexScreen(text: string, cwd: string, root: string, now = Date.now()): Promise<CodexScreenMatch> {
+export async function matchCodexScreen(text: string, cwd: string, root: string, now = Date.now(), batch?: CodexBatch): Promise<CodexScreenMatch> {
   const prompts = codexScreenPrompts(text).slice(-SCREEN_MESSAGES);
   if (prompts.length < 2) return { status: 'none' };
   const key = JSON.stringify([root, cwd, prompts]);
   const memo = screenMemo.get(key);
   if (memo && now - memo.at < SCREEN_MEMO_MS) return memo.result;
-  const rows = await stateQuery(root, (db) => db.prepare(
-    "SELECT id, cwd, rollout_path FROM threads WHERE cwd = ? AND archived = 0 AND thread_source = 'user' ORDER BY recency_at_ms DESC LIMIT ?",
-  ).all(cwd, SCREEN_CANDIDATES));
+  const rows = await screenCandidates(root, cwd, batch);
   if (rows === 'busy') return { status: 'busy' };
   let result: CodexScreenMatch = { status: 'none' };
   for (const row of rows ?? []) {

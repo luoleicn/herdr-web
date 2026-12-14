@@ -5,7 +5,7 @@ import type { Config } from '../config.js';
 import type { HerdrClient } from '../herdr/client.js';
 import type { PaneReadResult, RawAgent } from '../herdr/types.js';
 import { CLAUDE_SESSION_ID, findClaudeTranscript } from '../transcripts/claude.js';
-import { codexTitleThreadId, findCodexThread, matchCodexScreen } from '../transcripts/codex.js';
+import { type CodexBatch, codexTitleThreadId, findCodexThread, matchCodexScreen } from '../transcripts/codex.js';
 import { insideDirectory, resolveTranscriptFile } from '../transcripts/file.js';
 
 /** threadId：Codex 对话的线程 ID，只留在工作站。 */
@@ -36,6 +36,7 @@ export async function procStartMs(pid: number): Promise<number | null> {
 }
 
 export interface LocateContext {
+  codexBatch?: CodexBatch;
   herdr: HerdrClient;
   config: Config;
 }
@@ -72,14 +73,14 @@ export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Pro
     // 共享后台里跑的 Hook 会把会话报到别的窗格，Codex 只认窗格自己标题里的线程 ID
     const titleId = codexTitleThreadId(agent.terminal_title_stripped);
     if (titleId) {
-      const r = await findCodexThread(titleId, agent.cwd, root);
+      const r = await findCodexThread(titleId, agent.cwd, root, ctx.codexBatch);
       if (r.status === 'found') return { format: 'codex', path: r.path, root, threadId: r.id };
       if (r.status === 'pending') return { format: null, reason: 'noConversation' };
       return { format: null, reason: r.status === 'busy' ? 'codexBusy' : 'codexUnconfirmed' };
     }
     const screen = await codexScreen(ctx.herdr, agent.pane_id);
     if (screen !== null) {
-      const m = await matchCodexScreen(screen, agent.cwd, root);
+      const m = await matchCodexScreen(screen, agent.cwd, root, Date.now(), ctx.codexBatch);
       if (m.status === 'found') return { format: 'codex', path: m.path, root, threadId: m.id };
       if (m.status === 'busy') return { format: null, reason: 'codexBusy' };
     }

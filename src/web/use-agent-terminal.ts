@@ -6,8 +6,8 @@ import { api, ApiError, OfflineError } from './api';
 import { screen } from './state';
 import { useAgentChat, type AgentContext } from './use-agent-chat';
 
-function matchingScreen(snap: ScreenSnapshot | null, paneId: string, viewport: boolean) {
-  return snap?.paneId === paneId && (snap.viewport === true) === viewport ? snap : null;
+function matchingScreen(snap: ScreenSnapshot | null, paneId: string, viewport: boolean, dialogOnly = false) {
+  return snap?.paneId === paneId && (!snap.dialogOnly || dialogOnly) && (snap.viewport === true) === viewport ? snap : null;
 }
 
 export function useAgentTerminal(props: AgentContext) {
@@ -33,9 +33,10 @@ export function useAgentTerminal(props: AgentContext) {
   const blocked = agent?.status === 'blocked';
   async function refreshScreen(viewport: boolean, active: () => boolean) {
     const before = screen.peek();
-    const snap = await api.screen(paneId, viewport);
-    if (!active() || !matchingScreen(snap, paneId, viewport)) return;
-    const current = matchingScreen(screen.peek(), paneId, viewport);
+    const dialogOnly = !showScreen && !viewport;
+    const snap = await api.screen(paneId, viewport, dialogOnly);
+    if (!active() || !matchingScreen(snap, paneId, viewport, dialogOnly)) return;
+    const current = matchingScreen(screen.peek(), paneId, viewport, dialogOnly);
     if (current && current !== before && current.revision >= snap.revision) return current;
     screen.value = snap;
     return snap;
@@ -56,7 +57,7 @@ export function useAgentTerminal(props: AgentContext) {
     if (blocked && command) setCommand(null);
   }, [blocked, command]);
 
-  const scr = matchingScreen(screen.value, paneId, viewport);
+  const scr = matchingScreen(screen.value, paneId, viewport, !showScreen);
   const dialog = blocked && !command ? scr?.dialog ?? null : null;
   const codexModel = command?.model && agent?.kind === 'codex';
   const modelMenu = codexModel && scr ? codexModelMenu(scr.text) : null;

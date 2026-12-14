@@ -13,11 +13,12 @@ import type { SessionStore } from '../auth/sessions.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
 import { PolicyError, assertAgentPane, assertAgentTarget, textParam, toHerdrKeys } from '../policy.js';
 import { dialogActions } from './dialog-actions.js';
-import { readScreen } from '../screen.js';
+import { readDialogScreen, readScreen } from '../screen.js';
 import { FORMATS, TranscriptChangedError, readPage } from '../transcripts/paging.js';
 import { UploadExpired } from '../uploads/files.js';
 import { openImage } from '../transcripts/image-files.js';
 import { imageMime } from '../transcripts/images.js';
+import { readToolDetails } from '../transcripts/tool-details.js';
 import { readChanges } from '../transcripts/changes.js';
 import { isIdentity } from '../identity.js';
 import { requireSameOrigin, requireSession } from './guard.js';
@@ -56,6 +57,7 @@ const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
 export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
   return async (app) => {
     let imageRequests = 0;
+    let toolRequests = 0;
     app.addHook('preHandler', requireSession(d));
     app.addHook('preHandler', requireSameOrigin(d.config));
 
@@ -102,8 +104,30 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         return { mode: 'terminal', reason: r.transcript.reason, agentId: r.agentId };
       }
       const images = { paneId: r.raw.pane_id, cwd: r.raw.cwd, format: r.transcript.format, uploadRoot: d.config.paths.uploadDir };
-      const page = await readPage(r.transcript, FORMATS[r.transcript.format], { before, transcriptId, images });
+      const tools = req.headers['x-herdr-compact'] === '1' ? images : undefined;
+      const page = await readPage(r.transcript, FORMATS[r.transcript.format], { before, transcriptId, images, tools });
       return { ...page, agentId: r.agentId };
+    });
+
+    // 标识放在请求头，避免在访问日志中出现。只从当前窗格已确认的对话读取。
+    app.get<PaneParams>('/api/agents/:paneId/tool', async (req, reply) => {
+      const token = req.headers['x-herdr-tool'];
+      if (typeof token !== 'string' || !token || token.length > 200) throw new PolicyError('bad_request');
+      if (toolRequests >= 4) return reply.code(503).send({ error: 'tool_busy' });
+      toolRequests++;
+      try {
+        const r = await d.agents.resolve(req.params.paneId);
+        if (!r?.transcript.format) throw new TranscriptChangedError();
+        const scope = { paneId: r.raw.pane_id, cwd: r.raw.cwd, format: r.transcript.format };
+        const details = await readToolDetails(r.transcript, scope, token).catch((err: NodeJS.ErrnoException) => {
+          if (err.code === 'ENOENT') return null;
+          throw err;
+        });
+        if (!details) throw new TranscriptChangedError();
+        return details;
+      } finally {
+        toolRequests--;
+      }
     });
 
     // 这一轮用编辑工具改了什么：只读对话记录，不读项目文件
@@ -144,6 +168,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
 
     app.get<PaneParams & { Querystring: { view?: string } }>('/api/agents/:paneId/screen', async (req) => {
       const raw = await assertAgentPane(d.agents, req.params.paneId);
+      if (req.headers['x-herdr-compact'] === '1' && req.query.view !== 'visible') return readDialogScreen(d.herdr, raw);
       return readScreen(d.herdr, raw, req.query.view === 'visible');
     });
 

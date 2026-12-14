@@ -28,6 +28,24 @@ describe('transcript paging', () => {
     expect(page.before).toBeGreaterThan(0);
   });
 
+  it('measures a repeated candidate suffix only once per request', async () => {
+    const f = file(turns(100, 'x'.repeat(1000)));
+    const seen = new Map<number, number>();
+    const counted: typeof fmt = {
+      ...fmt,
+      parse(records, offsets, ...rest) {
+        const start = offsets?.[0];
+        if (start !== undefined) seen.set(start, (seen.get(start) ?? 0) + 1);
+        return fmt.parse(records, offsets, ...rest);
+      },
+    };
+    const first = await readPage(f, counted, {});
+    // 最终选中的后缀还会再解析一次，以附加图片和附件。
+    expect([...seen].filter(([, n]) => n > 1)).toEqual([[first.before, 2]]);
+    appendFileSync(f, reply('最新回复') + '\n');
+    expect((await readPage(f, counted, {})).items.at(-1)).toMatchObject({ markdown: '最新回复' });
+  });
+
   it('paging continues', async () => {
     const f = file(turns(100));
     const all: ChatItem[] = [];

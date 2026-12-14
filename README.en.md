@@ -29,6 +29,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 ## Features
 
 - **Chat view with a terminal fallback.** Agent transcripts appear as chat bubbles. When a conversation can't be confirmed, the phone shows the terminal, where you can still type.
+- **Tool details on demand.** Chat shows the tool summary, status, images and edit counts first. Expand a row to fetch longer inputs, outputs or patches. Each chat view caches up to 16 responses totaling at most 256 KiB. Reload the chat if the transcript was replaced.
 - **Confirmation prompts and questions.** Agent prompts and questions appear as large buttons you can tap. The phone tells you when a choice did not take. To answer a question in your own words, type in the box under the card. For a question with several choices, tap options to tick them, add your own answer in the box if you like, and tap Submit once. You don't need to confirm again.
 - **Progress of running agents.** The home card and the top of the chat show this turn's step count, latest action, and elapsed time.
 - **Messages and interrupts.** Continue a conversation or interrupt a running agent. Unsent text is saved on the phone for each agent, so it survives a confirmation prompt, switching pages or the browser unloading the page. Signing out clears it.
@@ -51,6 +52,7 @@ Phone browser ─HTTPS─▶ public server: nginx /herdr/ ─▶ 127.0.0.1:<REMO
 - **Limited actions.** The gateway allows reading agent status and conversations, sending messages, responding to confirmation prompts, and interrupting an agent.
 - **Lightweight public server.** The server reuses nginx and SSH. The application, conversation history, and application state stay on the workstation.
 - **Live updates on demand.** Each connection starts with a snapshot. A single card change sends just that card, with the new ordering when needed. The connection closes in the background. Connections and retries pause after 10 minutes of inactivity.
+- **Approval cards.** Chat receives changed cards only. Opening the terminal loads its history. The gateway rechecks the current screen before acting on a selection.
 - **Static assets.** The workstation precompresses assets with gzip during the build. The home page, chat and math renderer load separately. Browsers cache fingerprinted files for a year, revalidate the entry HTML and never cache API responses.
 
 Before you deploy, check these security assumptions:
