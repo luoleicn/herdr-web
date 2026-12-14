@@ -531,6 +531,26 @@ describe('AgentDetail', () => {
     expect(queryByText(/正在输出/)).toBeNull();
   });
 
+  it('loads terminal history only when switching away from the compact approval', async () => {
+    const paneId = 'w1:p1';
+    const requests: boolean[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (url.endsWith('/chat')) return Response.json({ mode: 'chat', items: [], before: null, end: 1, transcriptId: 'test', agentId: 'agent' });
+      const compact = new Headers(init.headers).get('x-herdr-compact') === '1';
+      requests.push(compact);
+      return Response.json({
+        paneId, revision: 1, text: compact ? '' : 'synthetic terminal history', dialogOnly: compact,
+        dialog: { title: 'Proceed?', detail: 'example', options: [{ key: '1', label: 'Yes', role: 'allow', labelZh: '允许' }] },
+      });
+    });
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'blocked' })} live={liveStub()} />);
+    await page.findByText('Proceed?');
+    expect(requests).toEqual([true]);
+    fireEvent.click(page.getByRole('button', { name: '终端' }));
+    await page.findByText('synthetic terminal history');
+    expect(requests).toEqual([true, false]);
+  });
+
   it('keeps ConfirmSheet in sent state when screen revision increments with the same dialog', async () => {
     const paneId = 'w1:p1';
     const dialog = {

@@ -166,6 +166,12 @@ export interface TurnChanges {
 
 export type ChangesResponse = TurnChanges | { mode: 'unsupported' };
 
+export interface ToolDetails {
+  input: string;
+  output: string | null;
+  diff?: FileDiff[];
+}
+
 export type ChatItem = (
   | { kind: 'user'; id: string; ts: number | null; text: string; excerpt?: true; midTurn?: true }
   | { kind: 'assistant'; id: string; ts: number | null; markdown: string; excerpt?: true }
@@ -180,6 +186,8 @@ export type ChatItem = (
       status: 'ok' | 'error' | 'pending' | 'unavailable';
       input: string;
       output: string | null;
+      /** 大段输入、输出和补丁按需读取。此时 diff 只带文件及增删统计。 */
+      detailToken?: string;
       resultOnly?: true;
       /** 编辑工具改的文件；有它时不再显示原始输入。 */
       diff?: FileDiff[];
@@ -264,6 +272,8 @@ export interface ScreenSnapshot {
   text: string;
   revision: number;
   dialog: Dialog | null;
+  /** 仅供聊天视图使用，不含终端历史。 */
+  dialogOnly?: true;
   viewport?: true;
 }
 

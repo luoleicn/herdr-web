@@ -7,7 +7,7 @@ import type { LiveDeps } from './hub.js';
 import type { AgentFeed } from './feed.js';
 import type { RawAgent } from '../herdr/types.js';
 import { parseActivity } from '../activity.js';
-import { readScreen, readVisibleResult } from '../screen.js';
+import { readDialogScreen, readScreen, readVisibleResult } from '../screen.js';
 import { FORMATS } from '../transcripts/records.js';
 import { readOpenedSince } from '../transcripts/delta.js';
 import { openTranscript, type OpenTranscript } from '../transcripts/file.js';
@@ -21,6 +21,7 @@ const WATCH_CONCURRENCY = 4;
 export interface Client {
   socket: WebSocket;
   delta: boolean;
+  compact: boolean;
   token: string | null;
   watch: Watch | null;
   alive: boolean;
@@ -163,8 +164,8 @@ export class WatchPoll {
       const unchanged = info.size === after || (checked?.size === info.size && checked.mtimeMs === info.mtimeMs);
       if (!unchanged) {
         const images = cwd === undefined ? undefined : { paneId: watch.paneId, cwd, format: current.format, uploadRoot: this.d.config.paths.uploadDir };
-        const deltaKey = JSON.stringify([current.format, fileKey, info.transcriptId, info.size, info.mtimeMs, after, images]);
-        const delta = await sharedRead(reads.delta, deltaKey, () => readOpenedSince(info, FORMATS[current.format], after, info.transcriptId, images));
+        const deltaKey = JSON.stringify([current.format, fileKey, info.transcriptId, info.size, info.mtimeMs, after, images, client.compact]);
+        const delta = await sharedRead(reads.delta, deltaKey, () => readOpenedSince(info, FORMATS[current.format], after, info.transcriptId, images, client.compact ? images : undefined));
         if (client.watch !== watch) return;
         if (delta.reset) {
           this.resetChat(client, watch);
@@ -225,17 +226,27 @@ export class WatchPoll {
     }
     if (status && (w.terminal || status === 'blocked')) {
       const raw = { pane_id: w.paneId, agent_status: status } as RawAgent;
-      const frame = await sharedRead(reads.screen, `${w.paneId}|${status}|${w.viewport}`, async () => {
-        const snapshot = await readScreen(this.d.herdr, raw, w.viewport);
+      const dialogOnly = c.compact && !w.terminal;
+      const frameKey = JSON.stringify([w.paneId, status, w.viewport, dialogOnly]);
+      const frame = await sharedRead(reads.screen, frameKey, async () => {
+        const visible = () => sharedRead(reads.visible, w.paneId, () => readVisibleResult(this.d.herdr, w.paneId));
+        if (dialogOnly) {
+          const snapshot = await readDialogScreen(this.d.herdr, raw, visible);
+          return { snapshot, key: JSON.stringify(snapshot.dialog) };
+        }
+        const snapshot = await readScreen(this.d.herdr, raw, w.viewport, visible);
         // Herdr can redraw a menu without changing the pane revision.
         const digest = createHash('sha256').update(snapshot.text).digest('base64url');
-        const key = `${snapshot.revision}|${status}|${digest}|${JSON.stringify(snapshot.dialog)}`;
+        const key = JSON.stringify([status, digest, snapshot.dialog]);
         return { snapshot, key };
       }).catch(() => null);
       if (frame && c.watch === w && frame.key !== w.screenKey) {
         w.screenKey = frame.key;
         this.send(c, { type: 'screen', snapshot: frame.snapshot });
       }
+    } else {
+      // 同一问题在下一次进入 blocked 时仍应推送。
+      w.screenKey = null;
     }
   }
 

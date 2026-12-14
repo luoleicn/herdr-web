@@ -82,7 +82,7 @@ export function ensureLive(): LiveHandle {
   if (live) return live;
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   live = createLive({
-    url: `${proto}//${location.host}/herdr/api/live?delta=1`,
+    url: `${proto}//${location.host}/herdr/api/live?delta=1&compact=1`,
     onState: (s) => {
       liveState.value = s;
       if (s !== 'open') {

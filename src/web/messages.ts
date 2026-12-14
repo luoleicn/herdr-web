@@ -172,6 +172,7 @@ export const messages = {
   hoursMinutes: ['{hours}时{minutes}分', '{hours}h {minutes}m'],
   toolUnavailable: ['本页缺少工具结果', 'Tool result unavailable on this page'],
   toolEarlier: ['对应的工具调用在更早的记录中', 'The matching tool call is in earlier messages.'],
+  toolStale: ['对话记录已变化，点击重新加载', 'Chat changed. Tap to reload.'],
   toolInput: ['输入', 'Input'],
   toolOutput: ['输出', 'Output'],
   toolNoOutput: ['（无输出）', '(No output)'],

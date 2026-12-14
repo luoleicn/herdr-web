@@ -57,7 +57,7 @@ export class LiveHub {
       : null;
   }
 
-  add(socket: WebSocket, token: string | null, delta = false): void {
+  add(socket: WebSocket, token: string | null, delta = false, compact = false): void {
     if (this.clients.size >= CLIENT_LIMIT) {
       socket.close(1013, 'client limit');
       return;
@@ -65,6 +65,7 @@ export class LiveHub {
     const client: Client = {
       socket,
       delta,
+      compact,
       token,
       watch: null,
       alive: true,
@@ -290,7 +291,8 @@ export function liveRoutes(d: LiveDeps): FastifyPluginAsync {
           socket.close(4401, 'unauthorized');
           return;
         }
-        hub.add(socket, token, (req.query as { delta?: string }).delta === '1');
+        const query = req.query as { delta?: string; compact?: string };
+        hub.add(socket, token, query.delta === '1', query.compact === '1');
       },
     );
   };

@@ -136,6 +136,68 @@ export function stripCodexThreadId(title: string): string {
   return title.split(' | ').filter((part) => titleThreadId(part) === null).join(' | ');
 }
 
+type Rows = Record<string, unknown>[];
+type QueryResult = Rows | 'busy' | null;
+const BY_ID = 'SELECT id, cwd, rollout_path, thread_source FROM threads WHERE id >= ? AND id < ? LIMIT 2';
+const BY_CWD = "SELECT id, cwd, rollout_path FROM threads WHERE cwd = ? AND archived = 0 AND thread_source = 'user' ORDER BY recency_at_ms DESC LIMIT 20";
+
+// 每个子查询保留独立的 LIMIT，短前缀冲突不会占用其他窗格的候选名额。
+// 批次大小同时限制 SQL 长度、绑定参数数量和同步查询占用时间。
+const SQL_BATCH_SIZE = 32;
+
+function queryGroups(db: import('node:sqlite').DatabaseSync, keys: Set<string>, sql: string) {
+  const rowsByKey = new Map<string, Rows>();
+  const all = [...keys];
+  for (let start = 0; start < all.length; start += SQL_BATCH_SIZE) {
+    const batch = all.slice(start, start + SQL_BATCH_SIZE);
+    const query = batch.map(() => 'SELECT ? AS lookup_key, * FROM (' + sql + ')').join(' UNION ALL ');
+    const params = batch.flatMap((key) => sql === BY_ID ? [key, key, key + '~'] : [key, key]);
+    for (const key of batch) rowsByKey.set(key, []);
+    for (const row of db.prepare(query).all(...params)) {
+      if (typeof row.lookup_key === 'string') rowsByKey.get(row.lookup_key)?.push(row);
+    }
+  }
+  return rowsByKey;
+}
+
+/** 一批窗格共用一次只读快照。按前缀和旧窗格目录去重，文件头校验仍由各窗格独立完成。 */
+export class CodexBatch {
+  private reading?: Promise<{ ids: Map<string, Rows>; dirs: Map<string, Rows> } | null | 'busy'>;
+  private root?: string;
+
+  constructor(private readonly prefixes: Set<string>, private readonly directories: Set<string>) {}
+
+  async query(root: string, kind: 'ids' | 'dirs', key: string): Promise<QueryResult> {
+    this.root ??= root;
+    // 目录在刷新期间被替换、或单个窗格刚好在批次中途过期，不能使用另一份快照。
+    if (root !== this.root || !(kind === 'ids' ? this.prefixes : this.directories).has(key)) {
+      return singleQuery(root, kind, key);
+    }
+    this.reading ??= stateQuery(root, (db) => {
+      const ids = queryGroups(db, this.prefixes, BY_ID);
+      let dirs = new Map<string, Rows>();
+      try {
+        dirs = queryGroups(db, this.directories, BY_CWD);
+      } catch (err) {
+        // 旧库缺少屏幕匹配需要的列时，仍能验证带标题 ID 的会话。
+        if (!(err instanceof Error && /no such column/i.test(err.message))) throw err;
+      }
+      return { ids, dirs };
+    });
+    const result = await this.reading;
+    if (result === 'busy' || !result) return result;
+    return result[kind].get(key) ?? null;
+  }
+}
+
+function singleQuery(root: string, kind: 'ids' | 'dirs', key: string): Promise<QueryResult> {
+  return stateQuery(root, (db) => kind === 'ids' ? db.prepare(BY_ID).all(key, key + '~') : db.prepare(BY_CWD).all(key));
+}
+
+export function screenCandidates(root: string, cwd: string, batch?: CodexBatch) {
+  return batch ? batch.query(root, 'dirs', cwd) : singleQuery(root, 'dirs', cwd);
+}
+
 export type CodexThreadMatch =
   | { status: 'found'; path: string; id: string }
   | { status: 'pending' }
@@ -146,10 +208,9 @@ export type CodexThreadMatch =
  * 按标题里的线程 ID（或前缀）在状态库找线程：恰好一条、属于这个目录的用户线程，
  * 且 rollout_path 指向的文件头与之一致，才算找到。还没写入状态库时是 pending（还没有对话）。
  */
-export async function findCodexThread(prefix: string, cwd: string, root: string): Promise<CodexThreadMatch> {
+export async function findCodexThread(prefix: string, cwd: string, root: string, batch?: CodexBatch): Promise<CodexThreadMatch> {
   const id = prefix.toLowerCase();
-  const rows = await stateQuery(root, (db) =>
-    db.prepare('SELECT id, cwd, rollout_path, thread_source FROM threads WHERE id >= ? AND id < ? LIMIT 2').all(id, `${id}~`));
+  const rows = await (batch ? batch.query(root, 'ids', id) : singleQuery(root, 'ids', id));
   if (rows === 'busy') return { status: 'busy' };
   if (rows === null || rows.length > 1) return { status: 'ambiguous' };
   const [row] = rows;

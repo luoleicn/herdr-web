@@ -26,6 +26,23 @@ describe('api client', () => {
     expect(f.mock.calls[1]![0]).toBe('/herdr/api/agents/w1%3Ap3/chat?before=1234&transcriptId=transcript');
   });
 
+  it('negotiates compact chat and dialog payloads without putting tool tokens in URLs', async () => {
+    const calls: Array<{ url: string; headers: Headers }> = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      calls.push({ url, headers: new Headers(init.headers) });
+      return Response.json({});
+    });
+    await api.chat('p');
+    await api.chat('p', { before: 1, transcriptId: 'test' });
+    await api.screen('p', false, true);
+    await api.screen('p', false);
+    await api.screen('p', true);
+    await api.tool('p', 'sample-token', new AbortController().signal);
+    expect(calls.map((v) => v.headers.get('x-herdr-compact'))).toEqual(['1', '1', '1', null, null, null]);
+    expect(calls.at(-1)!.headers.get('x-herdr-tool')).toBe('sample-token');
+    expect(calls.at(-1)!.url).toBe('/herdr/api/agents/p/tool');
+  });
+
   it('posts json', async () => {
     const f = respond(200, '{"ok":true}');
     vi.stubGlobal('fetch', f);

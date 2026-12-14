@@ -8,7 +8,7 @@ import { FORMATS } from '../transcripts/records.js';
 import { readPreview } from '../transcripts/preview.js';
 import { openTranscript, type OpenTranscript } from '../transcripts/file.js';
 import { readOpenedTurn, type TurnState } from '../transcripts/turn.js';
-import { codexTitleThreadId, stripCodexThreadId } from '../transcripts/codex.js';
+import { CodexBatch, codexTitleThreadId, stripCodexThreadId } from '../transcripts/codex.js';
 import { parseDialog } from '../dialog.js';
 import { readVisible } from '../screen.js';
 import { isPendingReason, locateTranscript, procStartMs, type TranscriptRef } from './locate.js';
@@ -148,8 +148,8 @@ export class AgentService {
       const pollGap = this.lastListAt === null ? null : Math.max(0, this.now() - this.lastListAt);
       const summaries: AgentSummary[] = [];
       const meta = new Map<string, SortMeta>();
-      for (let i = 0; i < agents.length; i += SUMMARY_CONCURRENCY) {
-        const batch = await Promise.allSettled(agents.slice(i, i + SUMMARY_CONCURRENCY).map((a) => this.summarize(a, pollGap)));
+      for (const { panes, codexBatch } of this.batches(agents)) {
+        const batch = await Promise.allSettled(panes.map((a) => this.summarize(a, pollGap, codexBatch)));
         for (const item of batch) {
           if (item.status === 'rejected') throw item.reason;
           summaries.push(item.value.summary);
@@ -235,10 +235,9 @@ export class AgentService {
     const agents = normalizeAgents(await this.d.herdr.request<unknown>('agent.list', {}));
     const running = new Map<string, string>();
     const unconfirmed: Array<{ paneId: string; kind: string; cwd: string }> = [];
-    for (let i = 0; i < agents.length; i += SUMMARY_CONCURRENCY) {
-      const batch = agents.slice(i, i + SUMMARY_CONCURRENCY);
-      const refs = await Promise.all(batch.map((a) => this.ref(a)));
-      batch.forEach((a, j) => {
+    for (const { panes, codexBatch } of this.batches(agents)) {
+      const refs = await Promise.all(panes.map((a) => this.ref(a, codexBatch)));
+      panes.forEach((a, j) => {
         const ref = refs[j]!;
         if (ref.format) running.set(ref.path, a.pane_id);
         else if (a.agent === 'claude' || a.agent === 'codex') unconfirmed.push({ paneId: a.pane_id, kind: a.agent, cwd: a.cwd });
@@ -274,8 +273,8 @@ export class AgentService {
     return { scopeKey, agent: a.agent, path };
   }
 
-  private async summarize(a: RawAgent, pollGap: number | null): Promise<{ summary: AgentSummary; meta: SortMeta }> {
-    const ref = await this.ref(a);
+  private async summarize(a: RawAgent, pollGap: number | null, codexBatch: CodexBatch): Promise<{ summary: AgentSummary; meta: SortMeta }> {
+    const ref = await this.ref(a, codexBatch);
     this.scopeOf(a, ref);
     const observed = this.observe(a);
     const opened = ref.format ? await openTranscript(ref).catch(() => null) : null;
@@ -394,7 +393,27 @@ export class AgentService {
     return { recentlyDone, completedAt: recentlyDone ? at : null };
   }
 
-  private async ref(a: RawAgent): Promise<TranscriptRef> {
+  /** SQLite 批次与文件读取并发分开限制。只计划需要重新定位的 Codex 窗格。 */
+  private *batches(agents: RawAgent[]) {
+    for (let offset = 0; offset < agents.length; offset += MAX_CACHE_PANES) {
+      const group = agents.slice(offset, offset + MAX_CACHE_PANES);
+      const prefixes = new Set<string>();
+      const dirs = new Set<string>();
+      for (const a of group) {
+        if (a.agent !== 'codex') continue;
+        const { cached, titleId } = this.refInfo(a);
+        if (cached) continue;
+        if (titleId) prefixes.add(titleId);
+        else dirs.add(a.cwd);
+      }
+      const codexBatch = new CodexBatch(prefixes, dirs);
+      for (let i = 0; i < group.length; i += SUMMARY_CONCURRENCY) {
+        yield { panes: group.slice(i, i + SUMMARY_CONCURRENCY), codexBatch };
+      }
+    }
+  }
+
+  private refInfo(a: RawAgent) {
     // Codex 按标题里的线程 ID 定位，换线程时 ID 变了就立即重新定位；没有 ID 的旧窗格按屏幕比对，herdr 的 revision 变了再比
     const titleId = a.agent === 'codex' ? codexTitleThreadId(a.terminal_title_stripped) : null;
     const legacy = a.agent === 'codex' && !titleId ? a.revision : null;
@@ -403,13 +422,17 @@ export class AgentService {
     const cached = this.refs.get(a.pane_id);
     const pendingRef = cached?.ref.format === null && isPendingReason(cached.ref.reason);
     const ttl = pendingRef ? AGY_LOG_PENDING_MS : REF_TTL_MS;
-    if (cached && cached.key === key && (cached.ref.format === 'claude' || this.now() - cached.at < ttl)) {
-      return cached.ref;
-    }
+    const valid = cached && cached.key === key && (cached.ref.format === 'claude' || this.now() - cached.at < ttl);
+    return { key, titleId, cached: valid ? cached.ref : undefined };
+  }
+
+  private async ref(a: RawAgent, codexBatch?: CodexBatch): Promise<TranscriptRef> {
+    const { key, cached } = this.refInfo(a);
+    if (cached) return cached;
     const gen = this.refsGeneration;
     const seq = (this.refSeq.get(a.pane_id) ?? 0) + 1;
     setBounded(this.refSeq, a.pane_id, seq);
-    const ref = await locateTranscript(a, { herdr: this.d.herdr, config: this.d.config });
+    const ref = await locateTranscript(a, { herdr: this.d.herdr, config: this.d.config, codexBatch });
     if (gen === this.refsGeneration && this.refSeq.get(a.pane_id) === seq) {
       setBounded(this.refs, a.pane_id, { key, ref, at: this.now() });
     }
