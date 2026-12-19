@@ -246,6 +246,8 @@ For a running agent, the card's top-right corner shows how long this turn has ru
 
 ### Home screen order
 
+For chats, idle and completed cards use the timestamp of the latest user message or agent reply. Only a reply can date a completion. Renaming a chat, updating its queue or writing background events does not change the message time. A blocked card uses the time the gateway saw it start waiting, falling back to the latest message if it was already waiting at startup. The time stays blank when unknown.
+
 Workspaces follow their Herdr numbers. Within each workspace, agents are grouped in 5 tiers: needs your input, just done (finished a task within the last 10 minutes without starting a new turn or switching sessions), running, done/idle, and unknown. Within each tier, the newest come first: blocked agents by when they entered waiting, just-done agents by completion time, running agents by when the current turn started, and the rest by last activity time; ties and unknown times fall back to pane creation order. "Just done" is independent of whether you already viewed the pane on desktop or another device.
 
 ### Create workspaces and agents
