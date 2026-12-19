@@ -1,6 +1,7 @@
 import { openTranscript, type OpenTranscript, type TranscriptFile } from './file.js';
+import { imageReader, type ImageScope } from './images.js';
 import { CHUNK, scanBackward, type RecordLine } from './scan.js';
-import { LOOKBACK_BYTES, type TranscriptFormat } from './records.js';
+import { FORMATS, LOOKBACK_BYTES, type TranscriptFormat } from './records.js';
 
 function plainLine(md: string): string {
   const line = md.slice(0, 8192)
@@ -17,6 +18,41 @@ function plainLine(md: string): string {
     .replace(/[*_`~]/g, '')
     .trim();
   return text.length > 120 ? `${text.slice(0, 120)}…` : text;
+}
+
+export interface CardMessage {
+  text: string;
+  at: number | null;
+  isReply: boolean;
+}
+
+/** 首页只认对话中实际显示的用户消息和回复。时间、摘要取自同一条完整记录。 */
+export async function readCardMessage(
+  { file, size, transcriptId }: OpenTranscript, scope: Omit<ImageScope, 'transcriptId'>,
+): Promise<CardMessage | null> {
+  const fmt = FORMATS[scope.format];
+  const images = imageReader({ ...scope, transcriptId });
+  let checked = 0;
+  let message: CardMessage | null = null;
+  await scanBackward(file, size, ({ records }) => {
+    const fresh = records.length - checked;
+    checked = records.length;
+    for (let i = fresh - 1; i >= 0; i--) {
+      const { value, offset } = records[i]!;
+      const items = fmt.parse([value], [offset], false, images, true);
+      const item = items.findLast((it) => it.kind === 'assistant' || it.kind === 'user');
+      if (!item) continue;
+      // 用户刚发出新问题时不沿用上一轮回复，也不把输入内容或附件路径展示在列表。
+      message = {
+        text: item.kind === 'assistant' ? plainLine(item.markdown) : '',
+        at: item.ts,
+        isReply: item.kind === 'assistant',
+      };
+      return true;
+    }
+    return false;
+  }, LOOKBACK_BYTES);
+  return message;
 }
 
 // 由新到旧检查已完整读出的记录。单独解析结果行不会配对之前的调用，也不构建 diff。

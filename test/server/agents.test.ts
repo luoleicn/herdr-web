@@ -74,6 +74,7 @@ async function setup(s: Setup) {
 }
 
 const sess = (value: string) => ({ agent: 'claude', kind: 'id' as const, value });
+const stamped = (record: string, at: number) => JSON.stringify({ ...JSON.parse(record), timestamp: new Date(at).toISOString() });
 
 describe('AgentService', () => {
   it('maps live agent panes to their transcript files', async () => {
@@ -106,8 +107,7 @@ describe('AgentService', () => {
       ],
     });
     const recent = join(config.paths.claudeProjects, '-repo-my-project', 'sess-recent.jsonl');
-    writeFileSync(recent, [prompt('跑测试'), reply('完成')].join('\n') + '\n');
-    utimesSync(recent, (clock.now - 2 * 60_000) / 1000, (clock.now - 2 * 60_000) / 1000);
+    writeFileSync(recent, [prompt('跑测试'), stamped(reply('完成'), clock.now - 2 * 60_000)].join('\n') + '\n');
     const unk = join(config.paths.claudeProjects, '-repo-my-project', 'sess-unknown.jsonl');
     writeFileSync(unk, [prompt('旧任务'), reply('好')].join('\n') + '\n');
     utimesSync(unk, clock.now / 1000, clock.now / 1000);
@@ -134,7 +134,7 @@ describe('AgentService', () => {
         agent({ pane_id: 'w1:p6', agent_status: 'blocked' }),
       ],
     });
-    const written = (session: string, at: number, record = prompt('合成任务')) => {
+    const written = (session: string, at: number, record = stamped(prompt('合成任务'), at)) => {
       const file = join(config.paths.claudeProjects, '-repo-my-project', `${session}.jsonl`);
       writeFileSync(file, record + '\n');
       utimesSync(file, at / 1000, at / 1000);
@@ -279,8 +279,9 @@ describe('AgentService', () => {
     });
     const writeAt = (name: string, at: number) => {
       const f = join(config.paths.claudeProjects, '-repo-my-project', `${name}.jsonl`);
-      writeFileSync(f, [prompt('任务'), reply('完成')].join('\n') + '\n');
-      utimesSync(f, at / 1000, at / 1000);
+      writeFileSync(f, [stamped(prompt('任务'), at - 1000), stamped(reply('完成'), at)].join('\n') + '\n');
+      // 文件时间统一设为现在，完成顺序和过期必须取决于实际回复。
+      utimesSync(f, clock.now / 1000, clock.now / 1000);
     };
     writeAt('sess-a', clock.now - 8 * 60_000);
     writeAt('sess-b', clock.now - 2 * 60_000);

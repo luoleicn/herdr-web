@@ -5,7 +5,7 @@ import type { Config } from '../config.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
 import { HerdrShapeError, normalizeAgents, type ProcessInfoResult, type RawAgent, type SnapshotResult, type WorkspaceListResult } from '../herdr/types.js';
 import { FORMATS } from '../transcripts/records.js';
-import { readPreview } from '../transcripts/preview.js';
+import { readCardMessage, readPreview, type CardMessage } from '../transcripts/preview.js';
 import { openTranscript, type OpenTranscript } from '../transcripts/file.js';
 import { readOpenedTurn, type TurnState } from '../transcripts/turn.js';
 import { CodexBatch, codexTitleThreadId, stripCodexThreadId } from '../transcripts/codex.js';
@@ -81,7 +81,7 @@ export class AgentService {
   private refsGeneration = 0;
   private readonly refs = new Map<string, { key: string; ref: TranscriptRef; at: number }>();
   private readonly refSeq = new Map<string, number>();
-  private readonly previews = new Map<string, { key: string; text: string }>();
+  private readonly previews = new Map<string, { key: string; value: CardMessage }>();
   private readonly changes = new Map<string, ChangeState>();
   private readonly completions = new Map<string, CompletionState>();
   private readonly scopes = new Map<string, StoredScope>();
@@ -277,11 +277,10 @@ export class AgentService {
     const ref = await this.ref(a, codexBatch);
     this.scopeOf(a, ref);
     const observed = this.observe(a);
-    const opened = ref.format ? await openTranscript(ref).catch(() => null) : null;
-    const completion = this.trackCompletion(a, ref, opened, pollGap);
-    const lastActivityAt = opened?.mtimeMs ?? completion.completedAt ?? observed.at;
+    // 已观测到进入等待的时刻时，卡片只需读取确认框。
+    const opened = ref.format && observed.blockedAt === null ? await openTranscript(ref).catch(() => null) : null;
     let turn: TurnState | null = null;
-    let preview: string;
+    let preview: CardMessage;
     try {
       if (a.agent_status === 'working' && ref.format && opened) {
         const cached = this.turns.get(a.pane_id);
@@ -289,12 +288,18 @@ export class AgentService {
           .catch(() => null);
         if (turn) setBounded(this.turns, a.pane_id, { path: ref.path, state: turn });
       }
-      preview = turn ? turn.action ?? '' : await this.preview(a, ref, opened);
+      preview = turn
+        ? { text: turn.action ?? '', at: turn.startedAt, isReply: false }
+        : await this.preview(a, ref, opened);
     } finally {
       await opened?.file.close();
     }
     // 等你确认时这一轮还没结束：留着读到的位置，回到运行中接着数
     if (!turn && a.agent_status !== 'blocked') this.turns.delete(a.pane_id);
+    const messageAt = preview.at !== null && preview.at > 0 && preview.at <= this.now() ? preview.at : null;
+    const completion = this.trackCompletion(a, ref, preview.isReply ? messageAt : null, pollGap);
+    const lastActivityAt = observed.blockedAt ?? messageAt ?? completion.completedAt ??
+      (!ref.format || a.agent_status === 'working' ? observed.at : null);
     const summary: AgentSummary = {
       paneId: a.pane_id,
       workspaceId: a.workspace_id,
@@ -304,7 +309,7 @@ export class AgentService {
       cwd: a.cwd,
       cwdName: basename(a.cwd) || a.cwd,
       status: a.agent_status,
-      preview,
+      preview: preview.text,
       lastActivityAt,
       recentlyDone: completion.recentlyDone,
       chatMode: ref.format ? 'chat' : 'terminal',
@@ -341,7 +346,7 @@ export class AgentService {
   private trackCompletion(
     a: RawAgent,
     ref: TranscriptRef,
-    opened: OpenTranscript | null,
+    replyAt: number | null,
     pollGap: number | null,
   ): { recentlyDone: boolean; completedAt: number | null } {
     const seq = typeof a.completion_seq === 'number' && Number.isSafeInteger(a.completion_seq) && a.completion_seq > 0
@@ -360,16 +365,11 @@ export class AgentService {
     let storedPath = path;
 
     if (!prev) {
-      if (seq > 0 && finishable) at = opened?.mtimeMs ?? null;
-      else invalidated = !finishable;
+      invalidated = !finishable;
     } else if (seq > 0 && seq !== prev.seq) {
       // 观测到新一轮完成（含重启后序号归零再递增）
-      if (finishable) {
-        if (opened) at = opened.mtimeMs;
-        else if (pollGap !== null && pollGap <= RECENTLY_DONE_MS) at = now;
-      } else {
-        invalidated = true;
-      }
+      invalidated = !finishable;
+      if (finishable && !ref.format && pollGap !== null && pollGap <= RECENTLY_DONE_MS) at = now;
     } else if (!finishable) {
       // 开始新一轮工作、进入等待确认或状态未知：退出「刚完成」
       invalidated = true;
@@ -388,9 +388,12 @@ export class AgentService {
       }
     }
 
+    // Herdr 的完成信号可能早于回复写完。后续轮询可以补齐时间，纯元数据更新不能延长窗口。
+    if (ref.format && finishable && !invalidated && seq > 0) at = replyAt;
     setBounded(this.completions, a.pane_id, { seq, terminalId, agent: a.agent, session, path: storedPath, at, invalidated });
-    const recentlyDone = finishable && !invalidated && seq > 0 && at !== null && now - at <= RECENTLY_DONE_MS;
-    return { recentlyDone, completedAt: recentlyDone ? at : null };
+    const completedAt = finishable && !invalidated && seq > 0 ? at : null;
+    const recentlyDone = completedAt !== null && completedAt <= now && now - completedAt <= RECENTLY_DONE_MS;
+    return { recentlyDone, completedAt };
   }
 
   /** SQLite 批次与文件读取并发分开限制。只计划需要重新定位的 Codex 窗格。 */
@@ -439,30 +442,40 @@ export class AgentService {
     return ref;
   }
 
-  private async preview(a: RawAgent, ref: TranscriptRef, opened: OpenTranscript | null): Promise<string> {
-    const key = JSON.stringify(opened && a.agent_status !== 'blocked'
-      ? [a.agent_status, opened.transcriptId, opened.size, opened.mtimeMs]
-      : [a.terminal_id, a.revision, a.agent_status, ref.format && ref.path]);
+  private async preview(a: RawAgent, ref: TranscriptRef, opened: OpenTranscript | null): Promise<CardMessage> {
+    const blocked = a.agent_status === 'blocked';
+    const key = JSON.stringify([
+      a.agent_status,
+      blocked || !ref.format ? [a.terminal_id, a.revision, ref.format && ref.path] : null,
+      opened ? [opened.transcriptId, opened.size, opened.mtimeMs] : null,
+    ]);
     const cached = this.previews.get(a.pane_id);
-    if (cached && cached.key === key) return cached.text;
-    let text = '';
+    if (cached && cached.key === key) return cached.value;
+    let value: CardMessage = { text: '', at: null, isReply: false };
     try {
-      if (a.agent_status === 'blocked') {
+      if (blocked) {
         const screen = await readVisible(this.d.herdr, a.pane_id);
         const dialog = this.dialogParser(screen);
-        text = dialog ? firstNonEmptyLine(dialog.detail) || clip(dialog.title) : lastNonEmptyLine(screen);
-      } else if (ref.format) {
-        if (!opened) return '';
-        text = (await readPreview(opened, FORMATS[ref.format], a.agent_status === 'working')) ?? '';
-      } else {
-        text = lastNonEmptyLine(await readVisible(this.d.herdr, a.pane_id));
+        value.text = dialog ? firstNonEmptyLine(dialog.detail) || clip(dialog.title) : lastNonEmptyLine(screen);
+      } else if (!ref.format) {
+        value.text = lastNonEmptyLine(await readVisible(this.d.herdr, a.pane_id));
+      }
+      if (ref.format && opened) {
+        if (a.agent_status === 'working') {
+          value.text = (await readPreview(opened, FORMATS[ref.format], true)) ?? '';
+        } else {
+          const message = await readCardMessage(opened, { paneId: a.pane_id, cwd: a.cwd, format: ref.format });
+          if (blocked) value.at = message?.at ?? null;
+          else if (message) value = message;
+        }
       }
     } catch (e) {
       if (e instanceof HerdrUnavailableError) throw e;
-      text = '';
+      // 对话文件暂时不可读时仍显示已读到的确认框，下次轮询重试。
+      return value;
     }
-    setBounded(this.previews, a.pane_id, { key, text });
-    return text;
+    setBounded(this.previews, a.pane_id, { key, value });
+    return value;
   }
 }
 
