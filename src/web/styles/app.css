@@ -414,3 +414,46 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 /* 很长的消息先只露出开头 8 行（行高 1.6，加上下内边距），底部渐隐 */
 .me.folded { max-height: calc(12.8em + 18px); overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3em), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 3em), transparent); }
 .me-more { align-self: flex-end; margin-top: -6px; padding: 2px 6px; font-size: 12.5px; color: var(--accent); }
+
+/* 只让消息内容接收系统选词。按住留白期间，阻止 WebKit 把选区移到附近的消息上。 */
+.msgs { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.msgs:not([data-blank-press]) > * { -webkit-touch-callout: default; }
+.msgs:not([data-blank-press]) > :not(button) { -webkit-user-select: text; user-select: text; }
+.chat-menu, .usage-sheet {
+  position: fixed; inset: auto; padding: 0; border: 0; color: var(--text); background: var(--sheet);
+  overscroll-behavior: contain; box-shadow: 0 12px 44px rgba(0, 0, 0, .2); max-width: none;
+}
+.chat-menu::backdrop { background: rgb(0 0 0 / 12%); }
+.chat-menu { margin: 0; width: min(190px, 100vw - 24px); max-height: calc(100dvh - 24px); border-radius: 17px; }
+.chat-menu button {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 15px 18px; text-align: left;
+  font-size: 15px; font-weight: 550; line-height: 22px;
+}
+.chat-menu button + button { border-top: 1px solid var(--line); }
+.chat-menu > div:focus, .usage-body header:focus { outline: none; }
+.chat-menu button:focus-visible, .usage-body button:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 12px; }
+.chat-menu button:active { background: var(--card2); }
+.chat-menu button:disabled, .usage-sheet button:disabled { opacity: .5; }
+.chat-menu svg { width: 20px; height: 20px; fill: none; stroke: var(--accent); stroke-width: 1.9; stroke-linecap: round; }
+.usage-sheet::backdrop { background: rgb(0 0 0 / 30%); }
+.usage-sheet {
+  margin: 0 auto; inset: auto 0 0; width: min(100%, 500px); max-height: 86dvh;
+  border-radius: 24px 24px 0 0; overflow-y: auto; font-variant-numeric: tabular-nums;
+}
+.usage-body { padding: 8px 20px calc(14px + env(safe-area-inset-bottom)); }
+.usage-body header, .usage-body footer, .limit-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.usage-body header { padding: 10px 0 16px; }
+.usage-body header button { margin: 0 -10px 0 auto; width: 44px; height: 44px; color: var(--muted); font-size: 25px; }
+.usage-body h2, .usage-body h3 { margin: 0; font-size: 17px; font-weight: 650; overflow-wrap: anywhere; }
+.usage-body h3 { font-size: 14px; color: var(--accent); }
+.usage-body small { display: block; font-size: 12px; color: var(--muted); margin-top: 3px; }
+.usage-body section { padding: 17px 0; border-top: 1px solid var(--line); display: grid; gap: 16px; }
+.usage-body p { font-size: 14px; line-height: 1.55; margin: 8px 0 18px; }
+.usage-body footer { border-top: 1px solid var(--line); padding: 4px 0; }
+.usage-body footer button { min-height: 44px; color: var(--accent); font-size: 14px; font-weight: 600; }
+.limit { font-size: 14px; }
+.limit progress { display: block; width: 100%; height: 7px; margin: 9px 0 6px; appearance: none; border: 0; border-radius: 6px; background: var(--card2); overflow: hidden; --bar: var(--accent); }
+.limit progress.low { --bar: var(--amber); }
+.limit progress::-webkit-progress-bar { background: var(--card2); }
+.limit progress::-webkit-progress-value { background: var(--bar); border-radius: 6px; }
+.limit progress::-moz-progress-bar { background: var(--bar); border-radius: 6px; }

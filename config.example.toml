@@ -42,3 +42,8 @@ agy_brain = "~/.gemini/antigravity-cli/brain"
 # 检测不可靠时可以写死列表，写了就不再检测。
 # [launch]
 # agents = ["claude", "codex", "agy"]
+
+# 默认由网关直接查询额度。若 Codex 或 AGY 的登录启动器需要切换用户组，
+# 可改为按需启动的 systemd 用户任务，网关仍保留 NoNewPrivileges。
+# [usage]
+# runner = "systemd-user"

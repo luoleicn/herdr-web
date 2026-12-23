@@ -29,6 +29,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 ## Features
 
 - **Chat view with a terminal fallback.** Agent transcripts appear as chat bubbles. When a conversation can't be confirmed, the phone shows the terminal, where you can still type.
+- **Chat actions.** Hold a blank area between or beside messages for half a second to start a new chat or check remaining five-hour and weekly limits. Hold message text to select it as usual.
 - **Tool details on demand.** Chat shows the tool summary, status, images and edit counts first. Expand a row to fetch longer inputs, outputs or patches. Each chat view caches up to 16 responses totaling at most 256 KiB. Reload the chat if the transcript was replaced.
 - **Confirmation prompts and questions.** Agent prompts and questions appear as large buttons you can tap. The phone tells you when a choice did not take. To answer a question in your own words, type in the box under the card. For a question with several choices, tap options to tick them, add your own answer in the box if you like, and tap Submit once. You don't need to confirm again.
 - **Progress of running agents.** The home card and the top of the chat show this turn's step count, latest action, and elapsed time.
@@ -179,6 +180,19 @@ The gateway reads each agent's own transcript to show the chat. Run these steps 
 
 Run `herdr integration install claude`. Herdr reports Claude Code sessions, and the gateway reads the matching transcript under `~/.claude/projects`. A new Claude Code session writes its transcript only after the first message. Until then, the chat view shows "No conversation yet. It appears after the first message.", and you can send the first message from there.
 
+To show Claude limits on the phone, merge the following `statusLine` into `~/.claude/settings.json` on the workstation. Replace the example path with the path to the built script. To keep an existing status line, prefix its command with `node /path/to/herdr-web/dist/server/usage/statusline.js --pipe | ` to forward its original input.
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "node /path/to/herdr-web/dist/server/usage/statusline.js"
+  }
+}
+```
+
+The [Claude Code status line](https://code.claude.com/docs/en/statusline) normally reports limits after the first model response for supported subscriptions. The helper keeps only a session digest and numeric limits in the workstation user's runtime directory, up to 256 files of at most 1 KiB each. The gateway reads the current session's snapshot for up to 24 hours and discards expired windows. Refresh reads the latest snapshot. Without the helper, open `/usage` from the panel when idle.
+
 ### Codex
 
 The gateway identifies the conversation in each Codex pane from the thread ID in the Codex terminal title. Several Codex agents in one directory, `/new`, `/resume`, and renames do not affect it. This needs Codex 0.174 or later. Earlier versions show one configuration warning and start normally; their panes rely on screen matching.
@@ -223,6 +237,23 @@ The gateway accepts explicit image references within the project and within conf
 ### Settings
 
 The gear at the top right of the home screen opens settings, where you can choose 简体中文 or English, switch themes, or sign out. The interface defaults to Simplified Chinese, and your language and theme are saved in the current browser.
+
+### Chat actions
+
+Hold a blank area in Chat for about 500 ms. Scrolling cancels the gesture. Tap outside to dismiss the menu. New chat sends `/new` to Codex or `/clear` to Claude Code and AGY in the current pane and directory. Your draft stays in the composer. This action is disabled during a task or approval. AGY may report the new conversation only after the first message.
+
+Usage limits loads on open or refresh. Codex uses the [App Server](https://developers.openai.com/codex/app-server/). AGY uses [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) and shows limits by model group. Both use the default account in the workstation login shell, which can differ from an account configured for an individual pane. The gateway caches results for 30 seconds and allows manual refresh every five seconds. Missing windows appear as unavailable.
+
+The gateway runs the CLI directly by default. If a proxy launcher needs to switch user groups and limits load only in a terminal, add the following to the workstation configuration and restart the gateway.
+
+```toml
+[usage]
+runner = "systemd-user"
+```
+
+This option requires `/usr/bin/systemd-run` and the workstation's systemd user manager. The gateway keeps `NoNewPrivileges=yes`. On demand, the user manager runs a separate task as the workstation user with the login shell's proxy launcher. The task only queries Codex or AGY limits, accepts no phone-supplied commands, and runs for at most 16 seconds. It returns the result through a pipe without storing it on disk or keeping a process running.
+
+If the account returns no limits, open `/status` (Codex) or `/usage` (AGY and Claude) when idle. Opening the usage panel alone sends no input to the pane.
 
 ### Sending messages and confirming actions
 

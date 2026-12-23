@@ -72,6 +72,12 @@ describe('config', () => {
     expect(loadConfig(writeTmp(example))).not.toHaveProperty('debug');
   });
 
+  it('only enables a user task for usage when explicitly configured', () => {
+    expect(testConfig().usage.runner).toBe('direct');
+    expect(testConfig((text) => text + '\n[usage]\nrunner = "systemd-user"').usage.runner).toBe('systemd-user');
+    expect(() => testConfig((text) => text + '\n[usage]\nrunner = "other"')).toThrow(/usage.runner/);
+  });
+
   it('expands home', () => {
     expect(expandHome('~/a')).toBe(join(homedir(), 'a'));
     expect(expandHome('/abs')).toBe('/abs');

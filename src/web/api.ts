@@ -13,6 +13,7 @@ import type {
   SessionList,
   StartResponse,
   ToolDetails,
+  UsageSnapshot,
   WorkspaceLaunchInfo,
 } from '../shared/types';
 
@@ -235,6 +236,10 @@ export const api = {
   chat: (paneId: string, older?: Pick<ChatCursor, 'transcriptId'> & { before: number }) =>
     apiFetch<AgentPage>(`${pane(paneId)}/chat${older ? `?before=${older.before}&transcriptId=${encodeURIComponent(older.transcriptId)}` : ''}`, { headers: compactHeaders }),
   changes: (paneId: string) => apiFetch<ChangesResponse>(`${pane(paneId)}/changes`),
+  usage: (paneId: string, agentId: string, refresh: boolean) =>
+    apiFetch<UsageSnapshot>(`${pane(paneId)}/usage${refresh ? '?refresh=1' : ''}`, {
+      headers: { 'x-herdr-agent': agentId }, signal: AbortSignal.timeout(20_000),
+    }),
   tool: (paneId: string, token: string, signal: AbortSignal) =>
     apiFetch<ToolDetails>(pane(paneId) + '/tool', { headers: { 'x-herdr-tool': token }, signal }),
   screen: (paneId: string, viewport = false, dialogOnly = false) =>
