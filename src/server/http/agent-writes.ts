@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { FastifyRequest } from 'fastify';
 import { slashCommand } from '../../shared/slash-command.js';
+import { isLaunchKind } from '../../shared/types.js';
 import type { AuditEntry } from '../audit.js';
 import { codexScreen } from '../agents/codex-screen.js';
 import { HerdrError, HerdrUnavailableError } from '../herdr/client.js';
@@ -85,6 +86,13 @@ export function agentWrites(d: Pick<ApiDeps, 'config' | 'agents' | 'herdr' | 'au
   }
 
   async function prepareSlashInput(raw: RawAgent, expected: unknown, text: string, markTouched: () => void): Promise<boolean> {
+    // 菜单打开后状态可能变化，不能让新建对话或原生额度命令排到正在运行的任务后面。
+    const shortcut = isLaunchKind(raw.agent) && /^\/(new|clear|usage|status)$/.test(text.trim());
+    function requireReady(agent: RawAgent) {
+      if (!shortcut || agent.agent_status === 'idle' || agent.agent_status === 'done') return;
+      throw new OperationError(agent.agent_status === 'blocked' ? 'agent_blocked' : 'agent_not_ready', 409);
+    }
+    requireReady(raw);
     if (raw.agent !== 'codex' || !slashCommand(text)) return true;
     const paneId = raw.pane_id;
     const read = async () => codexScreen(await readVisible(d.herdr, paneId));
@@ -106,7 +114,7 @@ export function agentWrites(d: Pick<ApiDeps, 'config' | 'agents' | 'herdr' | 'au
       if (view === 'model') return false;
     }
     if (view !== 'input') throw new OperationError('agent_command_needs_input', 409);
-    await assertAgentTarget(d.agents, paneId, expected);
+    requireReady(await assertAgentTarget(d.agents, paneId, expected));
     return true;
   }
 

@@ -27,6 +27,7 @@ export interface Config {
   paths: { dataDir: string; stateDir: string; claudeProjects: string; codexSessions: string; agyBrain: string; imageRoots: string[]; uploadDir: string };
   /** agents：写死可以新建的 agent，写了就不再用登录 shell 检测；null 表示自动检测。 */
   launch: { agents: LaunchKind[] | null };
+  usage: { runner: 'direct' | 'systemd-user' };
 }
 
 export function expandHome(p: string): string {
@@ -132,6 +133,10 @@ export function loadConfig(path: string = defaultConfigPath()): Config {
   const server = table(root, 'server');
   const paths = table(root, 'paths');
   const launch = table(root, 'launch');
+  const runner = table(root, 'usage').runner ?? 'direct';
+  if (runner !== 'direct' && runner !== 'systemd-user') {
+    throw new Error('config: usage.runner must be "direct" or "systemd-user"');
+  }
 
   return {
     publicOrigin: origin,
@@ -160,5 +165,6 @@ export function loadConfig(path: string = defaultConfigPath()): Config {
       uploadDir: uploadDir(paths),
     },
     launch: { agents: launchAgents(launch) },
+    usage: { runner },
   };
 }

@@ -6,6 +6,27 @@ export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
 export type LaunchKind = 'claude' | 'codex' | 'agy';
 export const LAUNCH_KINDS: readonly LaunchKind[] = ['claude', 'codex', 'agy'];
 
+export function isLaunchKind(kind: string): kind is LaunchKind {
+  return LAUNCH_KINDS.some((value) => value === kind);
+}
+
+/** 只把额度和时间传给手机。时间戳均为毫秒，缺失的窗口不计为用完。 */
+export interface QuotaWindow {
+  remaining: number;
+  resetsAt: number | null;
+}
+
+export interface QuotaGroup {
+  label: string;
+  fiveHour?: QuotaWindow;
+  weekly?: QuotaWindow;
+}
+
+export interface UsageSnapshot {
+  groups: QuotaGroup[];
+  updatedAt: number | null;
+}
+
 /** 选目录时的提醒：家目录、根目录、不在任何 git 仓库里。只提醒，不拦。 */
 export type DirWarning = 'home' | 'root' | 'not_project' | null;
 

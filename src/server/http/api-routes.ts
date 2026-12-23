@@ -2,7 +2,9 @@ import { agentWrites } from './agent-writes.js';
 import { homedir } from 'node:os';
 import { attachmentLine, MAX_ATTACHMENTS, type UploadStore } from '../uploads/store.js';
 import type { FastifyPluginAsync } from 'fastify';
-import type { PendingAttachment } from '../../shared/types.js';
+import { isLaunchKind, type PendingAttachment } from '../../shared/types.js';
+import { UsageService } from '../usage/service.js';
+import { queryUserTask } from '../usage/user-task.js';
 import { slashCommand } from '../../shared/slash-command.js';
 import type { Config } from '../config.js';
 import type { AuditLog } from '../audit.js';
@@ -28,6 +30,7 @@ import { errorLog, type ErrorLog } from '../errlog.js';
 export interface ApiDeps {
   agents: AgentService;
   pending?: PendingInputTracker;
+  usage?: Pick<UsageService, 'read'>;
   uploads: UploadStore;
   herdr: HerdrClient;
   audit: AuditLog;
@@ -58,6 +61,8 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
   return async (app) => {
     let imageRequests = 0;
     let toolRequests = 0;
+    let usageRequests = 0;
+    const usage = d.usage ?? new UsageService(d.config.usage.runner === 'systemd-user' ? queryUserTask : undefined);
     app.addHook('preHandler', requireSession(d));
     app.addHook('preHandler', requireSameOrigin(d.config));
 
@@ -90,6 +95,18 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
     app.addHook('onClose', async () => flush());
 
     app.get('/api/agents', async () => d.agents.list());
+
+    app.get<PaneParams & { Querystring: { refresh?: string } }>('/api/agents/:paneId/usage', async (req, reply) => {
+      if (usageRequests >= 4) return reply.code(503).send({ error: 'usage_busy' });
+      usageRequests++;
+      try {
+        const raw = await assertAgentTarget(d.agents, req.params.paneId, req.headers['x-herdr-agent']);
+        if (!isLaunchKind(raw.agent)) throw new PolicyError('bad_request');
+        return await usage.read(raw, req.query.refresh === '1');
+      } finally {
+        usageRequests--;
+      }
+    });
 
     app.get<PaneParams & { Querystring: { before?: string; transcriptId?: string } }>('/api/agents/:paneId/chat', async (req) => {
       const raw = req.query.before;

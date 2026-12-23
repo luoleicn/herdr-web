@@ -45,7 +45,7 @@ function shellInvocation(shell: string, script: string): { args: string[] } {
   return { args: ['-lic', script] };
 }
 
-function defaultUserShell(): string {
+export function defaultUserShell(): string {
   if (process.env.SHELL) return process.env.SHELL;
   try {
     return userInfo().shell || '/bin/sh';

@@ -1,0 +1,249 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact';
+import { AgentDetail } from '../../src/web/pages/AgentDetail.js';
+import { api, ApiError, OfflineError } from '../../src/web/api.js';
+import { handleServerMsg, screen } from '../../src/web/state.js';
+import type { AgentStatus, UsageSnapshot } from '../../src/shared/types.js';
+import { summary } from './fixtures.js';
+
+const paneId = 'w1:p1';
+afterEach(() => {
+  cleanup();
+  window.getSelection()?.removeAllRanges();
+  localStorage.clear();
+  screen.value = null;
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+const usage: UsageSnapshot = {
+  groups: [
+    { label: 'Model A', fiveHour: { remaining: 85, resetsAt: 2_000_000_000_000 }, weekly: { remaining: 0, resetsAt: null } },
+    { label: 'Model B', weekly: { remaining: 33, resetsAt: null } },
+  ],
+  updatedAt: 1_900_000_000_000,
+};
+
+async function open(kind: string, status: AgentStatus = 'idle') {
+  const live = { watch: vi.fn(), touch: vi.fn(), resume: vi.fn(), close: vi.fn() };
+  const agent = summary({ paneId, kind, status });
+  const chat = vi.spyOn(api, 'chat').mockResolvedValue({
+    mode: 'chat', items: [{ id: 'msg', kind: 'user', ts: null, text: 'fixture text' }],
+    agentId: 'agent', before: null, end: 100, transcriptId: 'fixture',
+  });
+  const prompt = vi.spyOn(api, 'prompt').mockResolvedValue({ ok: true });
+  const query = vi.spyOn(api, 'usage').mockResolvedValue(usage);
+  const page = render(<AgentDetail paneId={paneId} live={live} agent={agent} />);
+  const message = await page.findByText('fixture text');
+  const box = page.container.querySelector<HTMLElement>('.msgs')!;
+  return { page, box, message, prompt, query, chat, live, agent };
+}
+
+const finger = { identifier: 1, clientX: 50, clientY: 130 };
+function touch(el: HTMLElement, type: string, touches: object[] = [finger]) {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'touches', { value: touches });
+  fireEvent(el, event);
+  return event;
+}
+function hold(el: HTMLElement) {
+  vi.useFakeTimers();
+  touch(el, 'touchstart');
+  act(() => vi.advanceTimersByTime(500));
+  const up = touch(el, 'touchend', []);
+  vi.useRealTimers();
+  return up;
+}
+
+describe('mobile chat actions', () => {
+  it('prevents iOS selecting nearby text before the timer, without blocking touch scrolling', async () => {
+    const { box, message, page, agent, live } = await open('codex');
+    vi.useFakeTimers();
+    expect(touch(box, 'touchstart').defaultPrevented).toBe(false);
+    expect(box.hasAttribute('data-blank-press')).toBe(true);
+    const select = () => fireEvent(message, new Event('selectstart', { bubbles: true, cancelable: true }));
+    expect(select()).toBe(false);
+    expect(fireEvent.contextMenu(message)).toBe(false);
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(message);
+    fireEvent(document, new Event('selectionchange'));
+    expect(selection.isCollapsed).toBe(true);
+    page.rerender(<AgentDetail paneId={paneId} live={live} agent={{ ...agent, status: 'working' }} />);
+    act(() => vi.advanceTimersByTime(500));
+    expect(page.getByRole('dialog')).toBeTruthy();
+    touch(box, 'touchend', []);
+    expect(box.hasAttribute('data-blank-press')).toBe(false);
+    expect(select()).toBe(true);
+    expect(fireEvent.contextMenu(message)).toBe(true);
+    fireEvent.click(page.getByRole('dialog'));
+    selection.selectAllChildren(message);
+    fireEvent(document, new Event('selectionchange'));
+    expect(selection.toString()).toBe('fixture text');
+  });
+
+  it('leaves an existing selection and its handles alone', async () => {
+    const { page, box, message } = await open('claude');
+    const selection = window.getSelection()!;
+    selection.selectAllChildren(message);
+    expect(hold(box).defaultPrevented).toBe(false);
+    expect(page.queryByRole('dialog')).toBeNull();
+    expect(selection.toString()).toBe('fixture text');
+  });
+
+  it('distinguishes a wide paragraph’s trailing blank space from its actual text', async () => {
+    const { page, box } = await open('agy');
+    const reply = document.createElement('div');
+    reply.className = 'ai';
+    reply.innerHTML = '<p>Example</p>';
+    box.appendChild(reply);
+    const paragraph = reply.querySelector('p')!;
+    const caret = document.createRange();
+    caret.setStart(paragraph.firstChild!, 7);
+    const position = Object.getOwnPropertyDescriptor(document, 'caretRangeFromPoint');
+    const rects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects');
+    let left = 44;
+    try {
+      Object.defineProperty(document, 'caretRangeFromPoint', { configurable: true, value: () => caret });
+      Object.defineProperty(Range.prototype, 'getClientRects', {
+        configurable: true, value: () => [{ left, right: left + 10, top: 120, bottom: 138 }],
+      });
+      expect(hold(paragraph).defaultPrevented).toBe(false);
+      expect(page.queryByRole('dialog')).toBeNull();
+      left = 10;
+      expect(hold(paragraph).defaultPrevented).toBe(true);
+      expect(page.getByRole('dialog')).toBeTruthy();
+    } finally {
+      if (position) Object.defineProperty(document, 'caretRangeFromPoint', position);
+      else Reflect.deleteProperty(document, 'caretRangeFromPoint');
+      if (rects) Object.defineProperty(Range.prototype, 'getClientRects', rects);
+      else Reflect.deleteProperty(Range.prototype, 'getClientRects');
+    }
+  });
+
+  it('ignores message text, scroll, motion, cancellation, multi-touch and short taps', async () => {
+    const { page, box, message, query } = await open('claude');
+    expect(hold(message).defaultPrevented).toBe(false);
+    expect(page.queryByRole('dialog')).toBeNull();
+    vi.useFakeTimers();
+    for (const interrupt of [
+      () => touch(box, 'touchmove', [{ ...finger, clientX: 65 }]),
+      () => touch(box, 'touchcancel', []),
+      () => touch(box, 'touchstart', [finger, { ...finger, identifier: 2 }]),
+      () => touch(box, 'touchend', []),
+      () => fireEvent.scroll(box),
+    ]) {
+      touch(box, 'touchstart');
+      act(() => vi.advanceTimersByTime(499));
+      expect(page.queryByRole('dialog')).toBeNull();
+      interrupt();
+      expect(box.hasAttribute('data-blank-press')).toBe(false);
+      act(() => vi.advanceTimersByTime(1));
+      expect(page.queryByRole('dialog')).toBeNull();
+    }
+    vi.useRealTimers();
+    expect(hold(box).defaultPrevented).toBe(true);
+    fireEvent.click(page.getByRole('dialog'));
+    expect(page.queryByRole('dialog')).toBeNull();
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it.each([['codex', '/new'], ['agy', '/clear'], ['claude', '/clear']])('starts a new %s chat in the same pane without sending or discarding a draft', async (kind, command) => {
+    const { page, box, prompt, query, chat, live, agent } = await open(kind);
+    fireEvent.input(page.getByRole('textbox'), { target: { value: 'unsent draft' } });
+    hold(box);
+    fireEvent.click(page.getByRole('button', { name: '新建对话' }));
+    await page.findByText('重新查看当前对话');
+    expect(prompt).toHaveBeenCalledExactlyOnceWith(paneId, command, 'agent');
+    expect(query).not.toHaveBeenCalled();
+    expect(page.queryByText('fixture text')).toBeNull();
+    expect(page.queryByRole('dialog')).toBeNull();
+    expect((page.getByRole('textbox') as HTMLTextAreaElement).value).toBe('unsent draft');
+    chat.mockResolvedValue({ mode: 'terminal', agentId: 'next', reason: 'noConversation' });
+    page.rerender(<AgentDetail paneId={paneId} live={live} agent={{ ...agent, chatMode: 'terminal' }} />);
+    act(() => handleServerMsg({ type: 'chat_reset', paneId }));
+    await waitFor(() => {
+      expect(page.getByText('还没有对话，发出第一条消息后显示')).toBeTruthy();
+      expect((page.getByRole('button', { name: '添加图片或文件' }) as HTMLButtonElement).disabled).toBe(false);
+    });
+    hold(page.container.querySelector('.msgs')!);
+    expect(page.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('serves multiple groups and incomplete windows during work, refreshes on demand and never types in the pane', async () => {
+    const { page, box, prompt, query } = await open('agy', 'working');
+    hold(box);
+    expect((page.getByRole('button', { name: '新建对话' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(query).not.toHaveBeenCalled();
+    fireEvent.click(page.getByRole('button', { name: '使用额度' }));
+    await page.findByText('Model A');
+    expect(page.getByText('Model B')).toBeTruthy();
+    expect(page.getByText('剩余 0%')).toBeTruthy();
+    expect(page.getByText('暂不可用')).toBeTruthy();
+    expect(page.getAllByRole('progressbar')).toHaveLength(3);
+    expect(query).toHaveBeenCalledExactlyOnceWith(paneId, 'agent', false);
+    fireEvent.click(page.getByRole('button', { name: '刷新' }));
+    await waitFor(() => expect(query).toHaveBeenLastCalledWith(paneId, 'agent', true));
+    fireEvent.click(page.getByRole('button', { name: '关闭' }));
+    expect(page.queryByRole('dialog')).toBeNull();
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it.each([['claude', '/usage'], ['agy', '/usage'], ['codex', '/status']])('only opens %s native usage on a separate explicit tap, and rechecks current status', async (kind, command) => {
+    const { page, box, agent, live, prompt, query } = await open(kind);
+    query.mockResolvedValue({ groups: [], updatedAt: null });
+    vi.spyOn(api, 'screen').mockResolvedValue({ paneId, revision: 4, text: 'fixture limits', dialog: null, viewport: true });
+    hold(box);
+    fireEvent.click(page.getByRole('button', { name: '使用额度' }));
+    const label = '在当前窗格打开 ' + command;
+    await page.findByText(label);
+    if (kind !== 'claude') expect(page.getByText(/工作站未能获取/)).toBeTruthy();
+    expect(prompt).not.toHaveBeenCalled();
+    page.rerender(<AgentDetail paneId={paneId} live={live} agent={{ ...agent, status: 'working' }} />);
+    expect((page.getByText('任务结束后可在当前窗格查看') as HTMLButtonElement).disabled).toBe(true);
+    page.rerender(<AgentDetail paneId={paneId} live={live} agent={agent} />);
+    fireEvent.click(page.getByText(label));
+    await page.findByText('fixture limits');
+    expect(prompt).toHaveBeenCalledExactlyOnceWith(paneId, command, 'agent');
+  });
+
+  it('distinguishes a connection failure and retries without sending a prompt', async () => {
+    const { page, box, query, prompt } = await open('agy');
+    query.mockRejectedValueOnce(new OfflineError('network'));
+    hold(box);
+    fireEvent.click(page.getByText('使用额度'));
+    await page.findByText('电脑离线，请稍后再试');
+    fireEvent.click(page.getByRole('button', { name: '刷新' }));
+    await page.findByText('Model A');
+    expect(page.queryByText('电脑离线，请稍后再试')).toBeNull();
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it('drops a late quota response if a new session replaces the one that opened the sheet', async () => {
+    const { page, box, query, chat } = await open('claude');
+    let finish!: (data: UsageSnapshot) => void;
+    query.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    hold(box);
+    fireEvent.click(page.getByText('使用额度'));
+    await waitFor(() => expect(query).toHaveBeenCalledTimes(1));
+    chat.mockResolvedValue({
+      mode: 'chat', items: [{ id: 'msg2', kind: 'user', ts: null, text: 'next fixture' }],
+      agentId: 'next', before: null, end: 200, transcriptId: 'next-fixture',
+    });
+    act(() => handleServerMsg({ type: 'chat_reset', paneId }));
+    await page.findByText('next fixture');
+    await act(async () => { finish(usage); });
+    expect(page.queryByText('Model A')).toBeNull();
+    expect(page.queryByRole('dialog')).toBeNull();
+  });
+
+  it('does not submit to a changed target and refreshes the agent identity', async () => {
+    const { page, box, prompt, chat } = await open('codex');
+    prompt.mockRejectedValue(new ApiError(409, 'agent_changed'));
+    hold(box);
+    fireEvent.click(page.getByText('新建对话'));
+    await page.findByText('会话已变化，请重新确认当前会话');
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
+    expect(prompt).toHaveBeenCalledTimes(1);
+  });
+});

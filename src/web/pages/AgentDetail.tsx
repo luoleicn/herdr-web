@@ -1,7 +1,9 @@
 import { t, terminalReasonText } from '../locale';
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import type { AgentSummary, Dialog } from '../../shared/types';
-import { api } from '../api';
+import { isLaunchKind, type AgentSummary, type Dialog } from '../../shared/types';
+import { agentTargetError, api, ApiError, isStaleAgentError } from '../api';
+import { useChatPress } from '../use-chat-press';
+import { ChatActions } from '../components/ChatActions';
 import type { AgentContext } from '../use-agent-chat';
 import { useAgentTerminal } from '../use-agent-terminal';
 import { useApproval } from '../use-approval';
@@ -43,6 +45,8 @@ export function AgentDetail(props: AgentContext) {
   // 草稿只用一次：输入框会随审批框、命令面板卸载再挂载，不能让已经发过的草稿再出现
   const [draft, setDraft] = useState(handoff?.draft ?? null);
   const [changesOpen, setChangesOpen] = useState(false);
+  const [sendingAction, setSendingAction] = useState(false);
+  const [sentFor, setSentFor] = useState<string | null>(null);
   const [insert, setInsert] = useState<{ text: string; n: number } | null>(null);
   const { paneId, agent } = props;
   const terminal = useAgentTerminal(props);
@@ -61,6 +65,38 @@ export function AgentDetail(props: AgentContext) {
   const kind = agent?.kind ?? '';
   const name = kindName(kind || 'agent');
   const working = agent?.status === 'working';
+  const id = chat.page.agentId;
+  const newCommand = kind === 'codex' ? '/new' : '/clear';
+  // AGY 可能在新对话的第一轮才会上报 ID。保留实时订阅，暂时收起旧记录。
+  const awaitingChat = Boolean(sentFor && id === sentFor && !reason);
+  useEffect(() => {
+    if (sentFor && id && (id !== sentFor || reason)) setSentFor(null);
+  }, [sentFor, id, reason]);
+  const ready = !awaitingChat && (agent?.status === 'idle' || agent?.status === 'done');
+  const press = useChatPress(view === 'chat' && loadState === 'ready' && isLaunchKind(kind)
+    && !changesOpen && !command && !dialog && !sendingAction ? id : null);
+
+  async function quickCommand(text: string) {
+    if (!ready || !id || sendingAction) return;
+    press.close();
+    setSendingAction(true);
+    try {
+      if (text === newCommand) {
+        // 不经过输入框，也不打开指令面板。保留草稿和附件，等会话上报后再显示新记录。
+        await api.prompt(paneId, text, id);
+        setSentFor(id);
+        reload();
+      } else {
+        await sendInput(text);
+      }
+      reset();
+    } catch (err) {
+      if (isStaleAgentError(err)) reload();
+      setNotice(agentTargetError(err) ?? t(err instanceof ApiError && err.status === 409 ? 'agentNotReady' : 'sendFailed'));
+    } finally {
+      setSendingAction(false);
+    }
+  }
   const currentActivity = activity.value;
   const details = currentActivity?.paneId === paneId ? currentActivity.activity : null;
   const currentPendingMsg = pendingInputs.value;
@@ -71,7 +107,7 @@ export function AgentDetail(props: AgentContext) {
     : null;
   // 「改动」入口：这一轮用编辑工具改过文件，或这一轮的开头还没加载、不知道有没有改
   const counts = editCounts(store.items.value, store.before.value, store.trimmed.value, store.tailDropped.value);
-  const canShowChanges = (agent?.kind === 'claude' || agent?.kind === 'codex') && !reason && loadState === 'ready';
+  const canShowChanges = (agent?.kind === 'claude' || agent?.kind === 'codex') && !reason && !awaitingChat && loadState === 'ready';
   const showChanges = canShowChanges && (counts === null || counts.files > 0);
   const edited = showChanges && counts ? counts : null;
   const footer = useMemo(() => {
@@ -87,7 +123,7 @@ export function AgentDetail(props: AgentContext) {
   }, [working, details, edited?.files, edited?.added, edited?.removed]);
 
   return (
-    <div class="detail">
+    <div class="detail" {...press.handlers}>
       <div class="dh">
         <button class="back" aria-label={t('back')} onClick={() => navigate('#/')}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
@@ -144,7 +180,12 @@ export function AgentDetail(props: AgentContext) {
         </button>
       )}
       {view === 'chat' ? (
-        reason ? (
+        awaitingChat ? (
+          <div class="msgs">
+            <div class="div" role="status">{t('newChatSent', { command: newCommand })}</div>
+            <button type="button" class="link" onClick={() => { setSentFor(null); reload(); }}>{t('checkChat')}</button>
+          </div>
+        ) : reason ? (
           <div class="msgs">
             <div class="div">{terminalReasonText(reason)}</div>
           </div>
@@ -212,7 +253,7 @@ export function AgentDetail(props: AgentContext) {
               key="composer"
               placeholder={t('messageAgent', { name })}
               working={working}
-              disabled={loadState === 'loading'}
+              disabled={loadState === 'loading' || sendingAction}
               onSend={async (text, attachments) => { await sendInput(text, false, attachments); reset(); }}
               onUpload={api.upload}
               onInterrupt={async () => sendKey('Esc')}
@@ -225,6 +266,12 @@ export function AgentDetail(props: AgentContext) {
             />
           </>
         ))}
+      {press.point && id && isLaunchKind(kind) && (
+        <ChatActions point={press.point} paneId={paneId} kind={kind} agentId={id} ready={ready}
+          onClose={press.close} onNewChat={() => void quickCommand(newCommand)}
+          onNative={(text) => void quickCommand(text)}
+          onReconfirm={() => { press.close(); reconfirm(); }} />
+      )}
       {changesOpen && (
         <ChangesSheet
           paneId={paneId}

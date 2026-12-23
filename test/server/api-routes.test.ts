@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { dialogId, readDialog } from '../../src/server/dialog.js';
 import { buildApp } from '../../src/server/http/app.js';
-import { apiRoutes } from '../../src/server/http/api-routes.js';
+import { apiRoutes, type ApiDeps } from '../../src/server/http/api-routes.js';
 import { AgentService } from '../../src/server/agents/service.js';
 import { HerdrClient } from '../../src/server/herdr/client.js';
 import type { RawAgent } from '../../src/server/herdr/types.js';
@@ -42,7 +42,7 @@ function agent(p: Partial<RawAgent> & { pane_id: string }): RawAgent {
   };
 }
 
-async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unknown> = {}, timeoutMs = 1000) {
+async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unknown> = {}, timeoutMs = 1000, usage?: ApiDeps['usage']) {
   const config = testConfig();
   const projects = mkdtempSync(join(tmpdir(), 'hw-proj-'));
   mkdirSync(join(projects, '-repo-p'));
@@ -72,7 +72,7 @@ async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unkno
   app = await buildApp({
     config,
     staticDir: staticDir(),
-    plugins: [apiRoutes({ agents: agentsSvc, herdr, audit: auth.audit, config, sessions: auth.sessions, devices: auth.devices, uploads, choiceWaitMs: 300, errorLog: createErrorLog({ write: (l) => logged.push(l) }) })],
+    plugins: [apiRoutes({ agents: agentsSvc, herdr, audit: auth.audit, config, sessions: auth.sessions, devices: auth.devices, usage, uploads, choiceWaitMs: 300, errorLog: createErrorLog({ write: (l) => logged.push(l) }) })],
   });
   const cookie = loginCookie(auth);
   return { app, state, cookie, config, uploads };
@@ -120,6 +120,43 @@ const logged: string[] = [];
 afterEach(() => { logged.length = 0; });
 
 describe('agent api', () => {
+  it('checks session and pane identity before querying usage, without typing in the agent', async () => {
+    const calls: string[] = [];
+    const { app, state, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'working' })], {}, 1000, {
+      async read(raw, refresh) {
+        calls.push(raw.agent + (refresh ? ' refresh' : ''));
+        return { groups: [{ label: '', weekly: { remaining: 72, resetsAt: null } }], updatedAt: 1000 };
+      },
+    });
+    const url = `${P}/usage?refresh=1`;
+    const headers = await writeHeaders(app, cookie);
+    expect((await app.inject({ url, headers: ORIGIN })).statusCode).toBe(401);
+    expect((await app.inject({ url, headers: W(cookie) })).statusCode).toBe(409);
+    const response = await app.inject({ url, headers });
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.json().groups[0].weekly.remaining).toBe(72);
+    state.pid++;
+    expect((await app.inject({ url, headers })).statusCode).toBe(409);
+    expect(calls).toEqual(['claude refresh']);
+    expect(sent('agent.prompt')).toEqual([]);
+    expect(sent('agent.send_keys')).toEqual([]);
+  });
+
+  it.each([['claude', '/clear'], ['agy', '/clear'], ['codex', '/new']])('protects %s quick commands when the pane becomes busy', async (kind, text) => {
+    const raw = agent({ pane_id: 'w1:p1', agent: kind });
+    const { app, cookie } = await setup([raw], { 'pane.read': () => ({ read: { text: '› Ask Codex to do anything', revision: 1 } }) });
+    const headers = await writeHeaders(app, cookie);
+    const run = () => app.inject({ url: `${P}/prompt`, method: 'POST', headers, payload: { text } });
+    for (const status of ['working', 'blocked', 'unknown'] as const) {
+      raw.agent_status = status;
+      expect((await run()).statusCode).toBe(409);
+    }
+    expect(sent('agent.prompt')).toHaveLength(0);
+    raw.agent_status = 'done';
+    expect((await run()).statusCode).toBe(200);
+    expect(sent('agent.prompt').map((call) => call.params.text)).toEqual([text]);
+  });
+
   it('requires session', async () => {
     const { app } = await setup([agent({ pane_id: 'w1:p1' })]);
     const r = await app.inject({ url: '/herdr/api/agents', headers: { host: 'example.com' } });
