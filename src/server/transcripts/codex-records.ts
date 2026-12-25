@@ -48,6 +48,37 @@ function userText(p: Obj): string | null {
   return WRAPPER_PREFIXES.some((w) => head.startsWith(w)) ? null : t;
 }
 
+// 只在渲染时展开回答。轮次判定仍使用带标记的原文，追问不会开启新的一轮。
+function displayAnswer(text: string): string | null {
+  const tag = '<send_user_message_question_reply>';
+  if (!text.trimStart().startsWith(tag)) return text;
+  const raw = text.trim().slice(tag.length).replace(/<\/send_user_message_question_reply>$/, '').trim();
+  if (!raw.startsWith('[')) return raw || null;
+  try {
+    const replies: unknown = JSON.parse(raw);
+    if (!Array.isArray(replies)) return null;
+    return replies.flatMap((item) => {
+      if (!isObj(item) || typeof item.answer !== 'string') return [];
+      return [typeof item.question === 'string' ? `↪ ${item.question}\n${item.answer}` : item.answer];
+    }).join('\n\n') || null;
+  } catch {
+    return null;
+  }
+}
+
+function questionMessage(rec: unknown): { id: string; markdown: string } | null {
+  if (!isObj(rec) || rec.type !== 'event_msg' || !isObj(rec.payload) || rec.payload.type !== 'item_completed') return null;
+  const item = rec.payload.item;
+  if (!isObj(item) || item.type !== 'AgentMessage' || item.delivery !== 'async' ||
+      !Array.isArray(item.questions) || !item.questions.length || typeof item.id !== 'string') return null;
+  const markdown = texts(item.content) || item.questions.flatMap((question) => {
+    if (!isObj(question) || typeof question.title !== 'string') return [];
+    const options = Array.isArray(question.options) ? question.options.filter((v) => typeof v === 'string') : [];
+    return [[question.title, ...options.map((opt) => '- ' + opt)].join('\n')];
+  }).join('\n\n');
+  return markdown ? { id: item.id, markdown } : null;
+}
+
 export function codexPromptText(rec: unknown): string | null {
   const p = payloadOf(rec);
   return p ? userText(p) : null;
@@ -214,20 +245,29 @@ export function parseCodexRecords(records: unknown[], offsets?: number[], includ
   const items: ChatItem[] = [];
   const tools = new Map<string, ToolItem>();
   const generated = new Map<string, Extract<ChatItem, { kind: 'assistant' }>>();
-
+  // 正式送达的追问与工具调用共用 ID，避免同时显示工具参数和题面。
+  const questionIds = new Set<string>();
   records.forEach((rec, index) => {
+    const question = questionMessage(rec);
     const event = isObj(rec) && rec.type === 'event_msg' && isObj(rec.payload) && rec.payload.type === 'image_generation_end';
     const p = event ? rec.payload as Obj : payloadOf(rec);
-    if (!p) return;
+    if (!p && !question) return;
     const t = typeof (rec as Obj).timestamp === 'string' ? Date.parse((rec as Obj).timestamp as string) : NaN;
     const ts = Number.isFinite(t) ? t : null;
+    if (question) {
+      questionIds.add(question.id);
+      items.push({ kind: 'assistant', ...question, ts, followUp: true });
+      return;
+    }
+    if (!p) return;
     const id = typeof p.id === 'string' && p.id ? p.id : `line-${offsets?.[index] ?? index}`;
 
     switch (p.type) {
       case 'message': {
         if (p.role === 'user') {
-          const text = userText(p);
-          if (text !== null) items.push({ kind: 'user', id, ts, text });
+          const raw = userText(p);
+          const text = raw === null ? null : displayAnswer(raw);
+          if (text !== null) items.push({ kind: 'user', id, ts, text, ...(raw !== text ? { midTurn: true } : {}) });
         } else if (p.role === 'assistant') {
           const md = texts(p.content);
           const images = readImages?.(rec, offsets?.[index]);
@@ -299,5 +339,5 @@ export function parseCodexRecords(records: unknown[], offsets?: number[], includ
         return;
     }
   });
-  return items;
+  return questionIds.size ? items.filter((item) => item.kind !== 'tool' || !questionIds.has(item.id)) : items;
 }

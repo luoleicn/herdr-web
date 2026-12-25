@@ -241,7 +241,13 @@ export function ChatView(props: {
                 ) : null}
               </div>
             ) : <UserMessage id={it.id} text={messageExcerpt(it.text, it.excerpt)} />)}
-            {it.kind === 'assistant' && (
+            {it.kind === 'assistant' && it.followUp && (
+              <section class="question-history" data-item-id={it.id}>
+                <div class="question-label"><span aria-hidden="true">?</span>{t('codexFollowUp')}</div>
+                <AssistantMessage markdown={messageExcerpt(it.markdown, it.excerpt)} />
+              </section>
+            )}
+            {it.kind === 'assistant' && !it.followUp && (
               it.images?.length ? <div data-item-id={it.id}>
                 {it.markdown && <AssistantMessage markdown={messageExcerpt(it.markdown, it.excerpt)} />}
                 <ChatImages images={it.images} paneId={props.paneId} />

@@ -262,6 +262,10 @@ If the account returns no limits, open `/status` (Codex) or `/usage` (AGY and Cl
 
 ### Sending messages and confirming actions
 
+Codex can ask questions while it keeps working. When the CLI shows `Shift + ←`, Chat displays a question count above the composer. Tap **View and answer**, then choose an option or write a reply. **Next** and **Previous** move between questions. **Back to chat** on the first question restores the normal composer. **Skip** dismisses the current question.
+
+The gateway checks the current conversation and question before acting. A changed prompt invalidates the previous selection. Recorded questions and replies stay in the transcript after the task ends, with controls only for live questions.
+
 You can edit your next message while waiting for a reply from the gateway. The previous acknowledgement preserves your edits. Leaving the chat or closing the input cancels uploads and prevents pending image conversions from starting new uploads.
 
 When you send follow-up prompts while an agent is running (or queue inputs on the workstation), a compact pending bar appears above the composer—distinguishing steering vs. queued follow-ups, collapsing long queues, and stepping aside whenever a confirmation card opens—then updates automatically as items enter the conversation.

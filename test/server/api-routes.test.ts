@@ -777,6 +777,53 @@ describe('agent api', () => {
     }
   });
 
+  it('opens and navigates pinned async questions during a running Codex turn without sending a normal prompt', async () => {
+    const queue = '• Queued follow-up inputs\n\n';
+    const pending = queue + '? 2 questions\nshift+← to answer\n› Ask Codex to do anything';
+    const active = queue + '1 of 2\nExample?\n\n› 1. A\n  2. B\n  3. Other\n\nenter submit   ^] skip   shift+→ main prompt   shift+← next question';
+    const other = active.replace('› 1.', '1.').replace('3. Other', '› 3. Other');
+    const pane = agent({ pane_id: 'w1:p1', agent: 'codex', agent_status: 'working', terminal_title_stripped: titled('Example', 1) });
+    let text = pending;
+    const { app, cookie, config } = await setup([pane], {
+      'pane.read': () => ({ read: { text: '• Working (4s)\n' + text, revision: 3 } }),
+      'agent.send_keys': ({ keys }) => {
+        if (keys[0] === '3') text = other;
+        return { type: 'agent_send_keys' };
+      },
+      'pane.send_text': ({ text: typed }) => { text = other.replace('Other', typed); return { type: 'pane_send_text' }; },
+    });
+    const codex = await codexThreads(config, [{ id: CODEX_ID(1), reply: 'fixture' }]);
+    try {
+      const headers = await writeHeaders(app, cookie);
+      const question = async () => (await app.inject({ url: P + '/screen', headers: { ...headers, 'x-herdr-compact': '1' } })).json().question;
+      const submit = (id: string, action: string, extra: object = {}) =>
+        app.inject({ method: 'POST', url: P + '/question', headers, payload: { id, action, ...extra } });
+      const closed = await question();
+      expect(closed).toMatchObject({ current: 0, total: 2 });
+      expect((await submit(closed.id, 'choose', { key: '1' })).statusCode).toBe(400);
+      expect((await submit(closed.id, 'open')).statusCode).toBe(200);
+      text = active;
+      expect((await submit(closed.id, 'open')).json().error).toBe('dialog_changed');
+      const q = await question();
+      expect((await submit(q.id, 'next')).statusCode).toBe(200);
+      expect((await submit(q.id, 'previous')).statusCode).toBe(200);
+      expect((await submit(q.id, 'choose', { key: 'ctrl+c' })).statusCode).toBe(400);
+      expect((await submit(q.id, 'choose', { key: '2' })).statusCode).toBe(200);
+      expect((await submit(q.id, 'answer', { text: 'bad\ninput' })).statusCode).toBe(400);
+      text = active.replace('Example?', 'Changed?');
+      expect((await submit(q.id, 'choose', { key: '2' })).json().error).toBe('dialog_changed');
+      text = active;
+      expect((await submit(q.id, 'answer', { text: 'Custom' })).statusCode).toBe(200);
+      expect(sent('agent.send_keys').map((c) => c.params.keys)).toEqual([
+        ['shift+left'], ['shift+left'], ['shift+right'], ['2'], ['3'], ['enter'],
+      ]);
+      expect(sent('pane.send_text').map((c) => c.params.text)).toEqual(['Custom']);
+      expect(sent('agent.prompt')).toHaveLength(0);
+      text = '› Ask Codex to do anything';
+      expect((await submit(q.id, 'skip')).statusCode).toBe(409);
+    } finally { codex.db.close(); }
+  });
+
   it('requires an unchanged visible prompt and one explicit action for inline controls', async () => {
     let text = 'Pick one\n› Fast\n  Slow';
     const raw = agent({ pane_id: 'w1:p1', agent_status: 'blocked' });

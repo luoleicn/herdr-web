@@ -1,6 +1,7 @@
 import type { Dialog, ScreenSnapshot } from '../shared/types.js';
 import { DEFAULT_TITLE, dialogId, readDialog } from './dialog.js';
 import { opaqueIdentity } from './identity.js';
+import { readCodexQuestion } from './agents/codex-question.js';
 import type { HerdrClient } from './herdr/client.js';
 import type { PaneReadResult, RawAgent } from './herdr/types.js';
 
@@ -21,11 +22,15 @@ function visibleDialog(text: string): Dialog {
 export async function readDialogScreen(
   herdr: HerdrClient, raw: RawAgent,
   visible = () => readVisibleResult(herdr, raw.pane_id),
+  side = false,
 ): Promise<ScreenSnapshot> {
-  const frame = raw.agent_status === 'blocked' ? await visible() : null;
+  const blocked = raw.agent_status === 'blocked';
+  const frame = blocked || raw.agent === 'codex' ? await visible() : null;
+  const question = frame && !frame.truncated && raw.agent === 'codex' ? readCodexQuestion(frame.text, side) : null;
   return {
     paneId: raw.pane_id, revision: frame?.revision ?? raw.revision, text: '', dialogOnly: true,
-    dialog: frame ? visibleDialog(frame.text) : null,
+    dialog: blocked && frame && !question ? visibleDialog(frame.text) : null,
+    ...(question ? { question } : {}),
   };
 }
 

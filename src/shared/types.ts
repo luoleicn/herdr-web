@@ -197,7 +197,7 @@ export interface ToolDetails {
 
 export type ChatItem = (
   | { kind: 'user'; id: string; ts: number | null; text: string; excerpt?: true; midTurn?: true }
-  | { kind: 'assistant'; id: string; ts: number | null; markdown: string; excerpt?: true }
+  | { kind: 'assistant'; id: string; ts: number | null; markdown: string; excerpt?: true; followUp?: true }
   /** 上下文压缩后写进记录的摘要：不是用户发的，默认收起。 */
   | { kind: 'compact'; id: string; ts: number | null; text: string; excerpt?: true }
   | {
@@ -291,8 +291,27 @@ export interface Dialog {
   multiSelect?: true;
 }
 
+/** Codex 可在继续工作时追问。current=0 表示问题收在输入框上方。 */
+export interface CodexQuestion {
+  id: string;
+  current: number;
+  total: number;
+  title: string;
+  options: { key: string; label: string }[];
+  focused?: string;
+  otherKey?: string;
+  draft?: string;
+  canSkip?: true;
+}
+
+export type QuestionAction =
+  | { action: 'open' | 'previous' | 'next' | 'skip' | 'submit' | 'backspace' }
+  | { action: 'choose'; key: string }
+  | { action: 'answer'; text: string };
+
 export interface ScreenSnapshot {
   paneId: string;
+  question?: CodexQuestion;
   /** 需要手动操作时绑定用户看到的当前画面，包含光标位置和选中状态。 */
   frameId?: string;
   text: string;

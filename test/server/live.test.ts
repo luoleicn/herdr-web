@@ -212,6 +212,31 @@ describe('live hub', () => {
     expect(of(msgs, 'screen')[0]!.snapshot).toMatchObject({ paneId: 'w1:p1', text: 'screen', revision: 1, dialog: null });
   });
 
+  it('streams Codex async questions without blocking, suppressing spinner redraws and clearing resolved prompts', async () => {
+    const pane = agent({ pane_id: 'w1:p1', agent: 'codex', agent_status: 'working' });
+    const { state, cookie } = await setup([pane]);
+    state.visible = '• Working (3s)\n• Queued follow-up inputs\n? 1 question\nshift+← to answer\n› Ask Codex to do anything';
+    const { ws, msgs } = await connect(cookie, 'https://example.com', true, true);
+    ws.send(JSON.stringify({ type: 'watch', paneId: pane.pane_id, terminal: false }));
+    await until(() => of(msgs, 'screen').length === 1);
+    expect(of(msgs, 'screen')[0]!.snapshot).toMatchObject({ question: { current: 0, total: 1 }, text: '', dialog: null });
+    state.visible = state.visible.replace('3s', '4s');
+    await sleep(120);
+    expect(of(msgs, 'screen')).toHaveLength(1);
+    state.visible = '• Queued follow-up inputs\n\nExample question\n\nType your answer\n\nenter submit   ^] skip   shift+→ main prompt';
+    await until(() => of(msgs, 'screen').length === 2);
+    expect(of(msgs, 'screen')[1]!.snapshot.question?.title).toBe('Example question');
+    pane.agent_status = 'idle';
+    state.visible = '› Ask Codex to do anything';
+    await until(() => of(msgs, 'screen').length === 3);
+    expect(of(msgs, 'screen')[2]!.snapshot.question).toBeUndefined();
+    await sleep(100);
+    const calls = () => fake!.calls.filter((c) => c.method === 'pane.read' && c.params.source === 'visible').length;
+    const idle = calls();
+    await sleep(120);
+    expect(calls()).toBe(idle);
+  });
+
   it('streams menu changes with the same Herdr revision alongside ordinary terminal watches', async () => {
     const { cookie, state } = await setup([agent({ pane_id: 'w1:p1' })]);
     state.visible = 'Select Model\n› Model A\n  Model B';

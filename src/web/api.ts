@@ -8,6 +8,7 @@ import type {
   CreatedWorkspace,
   DirListing,
   DialogInput,
+  QuestionAction,
   LaunchKind,
   LaunchOptions,
   ScreenSnapshot,
@@ -253,6 +254,8 @@ export const api = {
   upload: uploadAttachment,
   dialogInput: (paneId: string, input: DialogInput, agentId: string, frameId: string) =>
     post<Ok>(`${pane(paneId)}/dialog-input`, { ...input, frameId }, agentId),
+  question: (paneId: string, id: string, action: QuestionAction, agentId: string) =>
+    post<Ok>(`${pane(paneId)}/question`, { id, ...action }, agentId),
   keys: (paneId: string, keys: ClientKey[], agentId: string, dialog?: { id: string }) =>
     post<Ok>(`${pane(paneId)}/keys`, dialog ? { keys, dialog } : { keys }, agentId),
   text: (paneId: string, text: string, agentId: string) => post<Ok>(`${pane(paneId)}/text`, { text }, agentId),

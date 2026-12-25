@@ -15,6 +15,7 @@ import type { SessionStore } from '../auth/sessions.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
 import { PolicyError, assertAgentPane, assertAgentTarget, textParam, toHerdrKeys } from '../policy.js';
 import { dialogActions } from './dialog-actions.js';
+import { questionActions, type QuestionBody } from './question-actions.js';
 import { dialogFrameId, readDialogScreen, readPromptFrame, readScreen } from '../screen.js';
 import { FORMATS, TranscriptChangedError, readPage } from '../transcripts/paging.js';
 import { UploadExpired } from '../uploads/files.js';
@@ -92,6 +93,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
 
     const { write, dispatch, prepareSlashInput, switchCodexChat, flush } = agentWrites(d);
     const { checkDialog, choose, answer, submit } = dialogActions(d.herdr, dispatch, d.choiceWaitMs);
+    const answerQuestion = questionActions(d, dispatch);
     app.addHook('onClose', async () => flush());
 
     app.get('/api/agents', async () => d.agents.list());
@@ -187,7 +189,10 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       const raw = await assertAgentPane(d.agents, req.params.paneId);
       if (await d.agents.isReview(raw) && (raw.agent_status !== 'blocked' ||
           (req.query.view !== 'visible' && req.headers['x-herdr-compact'] !== '1'))) throw new PolicyError('agent_changed');
-      if (req.headers['x-herdr-compact'] === '1' && req.query.view !== 'visible') return readDialogScreen(d.herdr, raw);
+      if (req.headers['x-herdr-compact'] === '1' && req.query.view !== 'visible') {
+        const ref = d.agents.cachedTranscript(raw.pane_id);
+        return readDialogScreen(d.herdr, raw, undefined, !!(ref?.format && ref.sideParentPath));
+      }
       return readScreen(d.herdr, raw, req.query.view === 'visible');
     });
 
@@ -236,6 +241,9 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         }
       }, ids.length ? { attachments: ids.length } : {});
     });
+
+    app.post<PaneParams & { Body: QuestionBody }>('/api/agents/:paneId/question', (req) =>
+      write(req, 'question', (markTouched) => answerQuestion(req.params.paneId, req.headers['x-herdr-agent'], req.body, markTouched)));
 
     // 不能还原成标准选项的提问：每次只传一个动作，按键前核对用户所见的完整画面（含高亮）。
     app.post<PaneParams & { Body: { frameId?: unknown; key?: unknown; text?: unknown } }>(
