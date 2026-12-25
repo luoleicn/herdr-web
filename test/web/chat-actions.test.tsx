@@ -174,8 +174,8 @@ describe('mobile chat actions', () => {
     }
   });
 
-  it('offers the appropriate Codex switch in each chat, preserving drafts and staying in Chat', async () => {
-    const { page, box, chat, prompt, agent, live } = await open('codex', 'working');
+  it('switches both ways while Codex is working, preserving drafts and staying in Chat', async () => {
+    const { page, box, chat, prompt } = await open('codex', 'working');
     const change = vi.spyOn(api, 'switchCodexChat').mockResolvedValue({ ok: true });
     const keys = vi.spyOn(api, 'keys');
     const original = await chat.mock.results[0]!.value;
@@ -193,9 +193,7 @@ describe('mobile chat actions', () => {
     fireEvent.input(page.getByRole('textbox'), { target: { value: 'side draft' } });
     hold(page.container.querySelector('.msgs')!);
     expect(menu()).toHaveLength(2);
-    expect(menu()[0]!.disabled).toBe(true);
-    expect(page.getByText('请等侧边任务结束')).toBeTruthy();
-    page.rerender(<AgentDetail paneId={paneId} live={live} agent={{ ...agent, status: 'done' }} />);
+    expect(menu()[0]!.disabled).toBe(false);
     expect([...menu()].map((b) => b.textContent)).toEqual(['返回主对话', '使用额度']);
     chat.mockResolvedValue(original);
     fireEvent.click(menu()[0]!);
@@ -216,7 +214,7 @@ describe('mobile chat actions', () => {
     await page.findByPlaceholderText('发到侧边对话…');
     hold(page.container.querySelector('.msgs')!);
     fireEvent.click(page.getByRole('button', { name: '返回主对话' }));
-    await page.findByText(/未确认返回快捷键/);
+    await page.findByText(/暂时无法确认侧边对话的切换状态/);
     expect(page.getByPlaceholderText('发到侧边对话…')).toBeTruthy();
     expect(change).toHaveBeenCalledTimes(1);
     expect(keys).not.toHaveBeenCalled();

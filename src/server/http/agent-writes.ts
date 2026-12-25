@@ -4,7 +4,7 @@ import type { FastifyRequest } from 'fastify';
 import { slashCommand } from '../../shared/slash-command.js';
 import { isLaunchKind } from '../../shared/types.js';
 import type { AuditEntry } from '../audit.js';
-import { codexScreen, codexSwitchTarget } from '../agents/codex-screen.js';
+import { codexScreen, codexSwitchAction } from '../agents/codex-screen.js';
 import { codexTitleThreadId } from '../transcripts/codex-threads.js';
 import { HerdrError, HerdrUnavailableError } from '../herdr/client.js';
 import type { RawAgent } from '../herdr/types.js';
@@ -119,43 +119,74 @@ export function agentWrites(d: Pick<ApiDeps, 'config' | 'agents' | 'herdr' | 'au
     return true;
   }
 
+  // 同一主线程可能附有多个侧边对话。只在内存中记住最近返回的侧边对话标识。
+  const lastSide = new Map<string, string>();
+  const canSwitch = (a: RawAgent) => a.agent_status === 'idle' || a.agent_status === 'done' || a.agent_status === 'working';
+
   async function switchCodexChat(paneId: string, expected: unknown, target: 'side' | 'main', markTouched: () => void) {
-    const current = await d.agents.resolve(paneId, true);
-    if (!current || !isIdentity(expected) || current.agentId !== expected) throw new PolicyError('agent_changed');
-    const { raw, transcript } = current;
-    if (raw.agent !== 'codex') throw new PolicyError('bad_request');
-    if (!transcript.format && transcript.reason === 'noConversation') throw new OperationError('side_needs_chat', 409);
-    const title = codexTitleThreadId(raw.terminal_title_stripped);
-    if (!title || transcript.format !== 'codex' || !transcript.threadId?.startsWith(title) ||
-        Boolean(transcript.sideParentPath) !== (target === 'main')) throw new PolicyError('agent_changed');
+    const start = await d.agents.resolve(paneId, true);
+    if (!start || !isIdentity(expected) || start.agentId !== expected) throw new PolicyError('agent_changed');
+    if (start.raw.agent !== 'codex') throw new PolicyError('bad_request');
+    if (!start.transcript.format && start.transcript.reason === 'noConversation') throw new OperationError('side_needs_chat', 409);
+    if (start.transcript.format !== 'codex' || Boolean(start.transcript.sideParentPath) !== (target === 'main')) {
+      throw new PolicyError('agent_changed');
+    }
+    const parent = start.transcript.sideParentPath ?? start.transcript.path;
+    const wanted = target === 'side' ? lastSide.get(expected) : undefined;
+    const seen = new Set<string>();
+    let current = start;
+    // 滚动模式下 Ctrl+/ 按顺序轮换。每步只按一次，验证新线程后才允许继续。
+    const deadline = Date.now() + 6000;
+    for (let step = 0; step < 8 && Date.now() < deadline; step++) {
+      const { raw, transcript, agentId } = current;
+      const title = codexTitleThreadId(raw.terminal_title_stripped);
+      if (!agentId || !title || transcript.format !== 'codex' || !transcript.threadId?.startsWith(title)) {
+        throw new PolicyError('agent_changed');
+      }
+      if (!canSwitch(raw)) throw new OperationError('agent_not_ready', 409);
+      // 切换后标题可能先于输入框更新。只复读一次画面，不试按快捷键或清空草稿。
+      let action = null;
+      for (const wait of [0, 180]) {
+        if (wait) await delay(wait);
+        const frame = await readVisibleResult(d.herdr, paneId);
+        if (!frame.truncated) action = codexSwitchAction(frame.text, !!transcript.sideParentPath);
+        if (action) break;
+      }
+      if (step > 0 && action !== 'cycle') break;
+      if (!action) throw new OperationError(target === 'main' ? 'side_return_unavailable' : 'side_input_unavailable', 409);
+      const latest = await assertAgentTarget(d.agents, paneId, agentId);
+      if (codexTitleThreadId(latest.terminal_title_stripped) !== title) throw new PolicyError('agent_changed');
+      if (!canSwitch(latest)) throw new OperationError('agent_not_ready', 409);
+      seen.add(transcript.path);
+      if (action === 'open') await dispatch(markTouched, 'agent.prompt', { target: paneId, text: '/side' });
+      else await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: ['ctrl+/'] });
 
-    // 主任务运行中可以问旁支问题。返回用的是 Ctrl+C，只有侧边任务空闲且页脚明确提示时才发送。
-    function checkReady(agent: RawAgent) {
-      if (agent.agent_status === 'idle' || agent.agent_status === 'done') return;
-      if (target === 'side' && agent.agent_status === 'working') return;
-      throw new OperationError('agent_not_ready', 409);
+      // 重绘期间只读，不因超时重复按键。只接受同一窗格下、同一主线程的切换。
+      let changed = false;
+      for (const ms of [100, 250, 500, 1000]) {
+        await delay(ms);
+        const next = await d.agents.resolve(paneId, true).catch(() => null);
+        if (!next || next.raw.agent !== 'codex' || next.raw.terminal_id !== start.raw.terminal_id) break;
+        const ref = next.transcript;
+        if (ref.format !== 'codex' || ref.path === transcript.path) continue;
+        if (seen.has(ref.path) || (ref.sideParentPath ?? ref.path) !== parent) break;
+        if (target === 'main' && !ref.sideParentPath) {
+          if (next.agentId) {
+            lastSide.delete(next.agentId);
+            if (lastSide.size >= 64) lastSide.delete(lastSide.keys().next().value!);
+            lastSide.set(next.agentId, expected);
+          }
+          return;
+        }
+        if (!ref.sideParentPath) break;
+        if (target === 'side' && (!wanted || next.agentId === wanted || action === 'open')) return;
+        current = next;
+        changed = true;
+        break;
+      }
+      if (!changed) break;
     }
-    checkReady(raw);
-    const frame = await readVisibleResult(d.herdr, paneId);
-    if (frame.truncated || codexSwitchTarget(frame.text) !== target) {
-      throw new OperationError(target === 'main' ? 'side_return_unavailable' : 'side_input_unavailable', 409);
-    }
-    const latest = await assertAgentTarget(d.agents, paneId, expected);
-    if (codexTitleThreadId(latest.terminal_title_stripped) !== title) throw new PolicyError('agent_changed');
-    checkReady(latest);
-    if (target === 'main') await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: ['ctrl+c'] });
-    else await dispatch(markTouched, 'agent.prompt', { target: paneId, text: '/side' });
-
-    // 只复查，不重发。确认是同一对主/侧对话，避免屏幕重绘或其他客户端切换造成误报。
-    for (const ms of [100, 250, 500, 1000]) {
-      await delay(ms);
-      const next = await d.agents.resolve(paneId).catch(() => null);
-      if (!next || next.raw.agent !== 'codex' || next.raw.terminal_id !== raw.terminal_id) break;
-      const ref = next.transcript;
-      if (ref.format !== 'codex' || ref.path === transcript.path) continue;
-      if (target === 'side' ? ref.sideParentPath === transcript.path : ref.path === transcript.sideParentPath && !ref.sideParentPath) return;
-      break;
-    }
+    lastSide.delete(expected);
     throw new OperationError('side_switch_unknown', 409);
   }
 
