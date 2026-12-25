@@ -501,3 +501,31 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .prompt-controls .comp-error { padding: 9px 0; }
 .prompt-actions { grid-template-columns: 1fr 1.7fr; gap: 8px; }
 .prompt-actions .btn { min-height: 46px; }
+
+/* Codex 追问与当前任务并行，收起时保留普通输入框。 */
+.composer-slot:not([hidden]) { display: contents; }
+.question-label, .question-head, .question-nav, .question-entry > button, .question-option { display: flex; align-items: center; gap: 8px; }
+.question-label { color: var(--accent); font-size: 13px; font-weight: 650; }
+.question-label > span, .question-option > span { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 7px; background: color-mix(in srgb, var(--accent) 11%, transparent); color: var(--accent); font-size: 13px; font-weight: 650; }
+.question-history { border-left: 3px solid var(--accent); padding: 3px 0 3px 12px; }
+.question-history .question-label { margin-bottom: 6px; }
+.question-history .ai { font-size: 14px; }
+.question-history .ai ul { color: var(--code-fg); }
+.question-entry { flex-shrink: 0; margin: 4px 12px 0; }
+.question-entry > button { justify-content: space-between; width: 100%; min-height: 46px; padding: 7px 13px; color: var(--accent); background: var(--card); box-shadow: var(--shadow); border-radius: 14px; font-size: 13px; font-weight: 600; }
+.question-entry > button > span:last-child > span, .question-nav button > span { font-size: 19px; line-height: 1; vertical-align: -1px; }
+.question-head { min-height: 35px; }
+.question-head .question-label { font-size: 14px; }
+.question-counter { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.question-head button, .question-nav button { color: var(--accent); padding: 0 6px; min-height: 44px; font-weight: 550; font-size: 14px; }
+.question-head button { margin-left: auto; color: var(--code-fg); font-size: 13px; }
+.codex-question .grab { margin-bottom: 2px; }
+.codex-question h3 { font-size: 16px; line-height: 1.5; font-weight: 650; margin: 4px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.question-option { width: 100%; padding: 11px 13px; gap: 11px; min-height: 48px; text-align: left; font-size: 15px; line-height: 1.5; border: 1px solid var(--line); margin-top: 7px; border-radius: 13px; overflow-wrap: anywhere; }
+.question-option:active, .question-entry > button:active { background: var(--card2); }
+.codex-question .field-in { min-width: 0; background: var(--card2); box-shadow: none; }
+.question-nav { justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.question-draft { display: grid; grid-template-columns: 54px 1fr; gap: 8px; }
+.question-draft p { grid-column: span 2; padding: 10px 12px; margin: 0; background: var(--card2); border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.codex-question .comp-error { padding: 6px 0; }
+.codex-question button:disabled, .question-entry button:disabled { opacity: .5; }

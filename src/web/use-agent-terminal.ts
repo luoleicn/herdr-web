@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { ClientKey, DialogInput, ScreenSnapshot } from '../shared/types';
+import type { ClientKey, DialogInput, QuestionAction, ScreenSnapshot } from '../shared/types';
 import { codexInputVisible, codexModelMenu, slashCommand } from '../shared/slash-command';
 import { t } from './locale';
 import { api, ApiError, OfflineError } from './api';
@@ -62,6 +62,18 @@ export function useAgentTerminal(props: AgentContext) {
 
   const scr = matchingScreen(screen.value, paneId, viewport, !showScreen);
   const dialog = blocked && !command ? scr?.dialog ?? null : null;
+  const question = agent?.kind === 'codex' && !showScreen && !dialog ? scr?.question : undefined;
+  async function actOnQuestion(id: string, action: QuestionAction) {
+    if (question?.id !== id || screen.peek()?.question?.id !== id) throw new ApiError(409, 'dialog_changed');
+    const expected = target();
+    try {
+      await api.question(paneId, id, action, expected);
+    } finally {
+      const active = () => agentIdRef.current === expected && latestView.current.view === 'chat' &&
+        !latestView.current.command && !latestView.current.manual && screen.peek()?.question?.id === id;
+      if (active()) await refreshScreen(false, active).catch(() => undefined);
+    }
+  }
   useEffect(() => {
     if (!blocked || view !== 'chat') setControls(null);
     else if (dialog) setControls((current) =>
@@ -170,6 +182,6 @@ export function useAgentTerminal(props: AgentContext) {
     chat.reload();
   }
 
-  return { chat, scr, dialog, command, commandNotice, modelMenu, target, openView,
+  return { chat, scr, dialog, question, actOnQuestion, command, commandNotice, modelMenu, target, openView,
     sendInput, sendKey, sendMenuKey, closeCommand, reconfirm, manual, setManualOpen, sendPromptInput, refreshPrompt };
 }

@@ -42,7 +42,7 @@ interface WatchReads {
   file: Map<string, ReturnType<typeof openTranscript>>;
   delta: Map<string, ReturnType<typeof readOpenedSince>>;
   visible: Map<string, ReturnType<typeof readVisibleResult>>;
-  screen: Map<string, Promise<{ snapshot: ScreenSnapshot; key: string }>>;
+  screen: Map<string, Promise<{ snapshot: ScreenSnapshot; key: string | null }>>;
   claudeQueue: Map<string, Promise<void>>;
   screenQueue: Map<string, Promise<void>>;
 }
@@ -58,6 +58,7 @@ export interface Watch {
   checked: { size: number; mtimeMs: number } | null;
   chatBusy: boolean;
   screenKey: string | null;
+  questionProbe?: string;
   activityKey: string | null;
   pendingKey: string | null;
 }
@@ -225,15 +226,20 @@ export class WatchPoll {
       w.activityKey = null;
       this.send(c, { type: 'activity', paneId: w.paneId, activity: null });
     }
-    if (status && (w.terminal || status === 'blocked')) {
-      const raw = { pane_id: w.paneId, agent_status: status } as RawAgent;
+    // Codex 的追问不会暂停工作。复用进度读取；空闲时仅在首次打开、记录变化或仍有提问时检查。
+    const watchQuestions = agent?.kind === 'codex' && c.compact && !w.terminal && agent.codexThread !== 'review';
+    const probe = watchQuestions ? JSON.stringify([status, w.transcriptId, w.end, agent.codexThread]) : undefined;
+    const checkQuestion = watchQuestions && (status === 'working' || w.screenKey !== null || w.questionProbe !== probe);
+    if (status && (w.terminal || status === 'blocked' || checkQuestion)) {
+      const raw = { pane_id: w.paneId, agent_status: status, agent: agent?.kind } as RawAgent;
       const dialogOnly = c.compact && !w.terminal;
       const frameKey = JSON.stringify([w.paneId, status, w.viewport, dialogOnly]);
       const frame = await sharedRead(reads.screen, frameKey, async () => {
         const visible = () => sharedRead(reads.visible, w.paneId, () => readVisibleResult(this.d.herdr, w.paneId));
         if (dialogOnly) {
-          const snapshot = await readDialogScreen(this.d.herdr, raw, visible);
-          return { snapshot, key: JSON.stringify(snapshot.dialog) };
+          const snapshot = await readDialogScreen(this.d.herdr, raw, visible, agent?.codexThread === 'side');
+          const key = snapshot.question?.id ?? (snapshot.dialog ? JSON.stringify(snapshot.dialog) : null);
+          return { snapshot, key };
         }
         const snapshot = await readScreen(this.d.herdr, raw, w.viewport, visible);
         // Herdr can redraw a menu without changing the pane revision.
@@ -241,6 +247,7 @@ export class WatchPoll {
         const key = JSON.stringify([status, digest, snapshot.dialog]);
         return { snapshot, key };
       }).catch(() => null);
+      if (frame && c.watch === w) w.questionProbe = probe;
       if (frame && c.watch === w && frame.key !== w.screenKey) {
         w.screenKey = frame.key;
         this.send(c, { type: 'screen', snapshot: frame.snapshot });

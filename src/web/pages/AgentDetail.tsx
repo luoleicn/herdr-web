@@ -19,6 +19,7 @@ import { editCounts } from '../changes';
 import { ConfirmSheet } from '../components/ConfirmSheet';
 import { PromptControls } from '../components/PromptControls';
 import { CodexThreadLabel } from '../components/CodexThreadLabel';
+import { CodexQuestions } from '../components/CodexQuestions';
 import { TerminalView } from '../components/TerminalView';
 import { WorkingBubble } from '../components/WorkingBubble';
 import { takeHandoff } from '../launch-handoff';
@@ -74,7 +75,8 @@ export function AgentDetail(props: AgentContext) {
   const review = reason === 'codexReview' || agent?.codexThread === 'review';
   const thread = review ? 'review' : chat.page.sideId ? 'side' : undefined;
   const draftKey = chat.page.sideId ? `${paneId}:side:${chat.page.sideId}` : paneId;
-  const needsInput = agent?.status === 'blocked';
+  const question = review ? undefined : terminal.question;
+  const needsInput = agent?.status === 'blocked' && !question;
   const newCommand = kind === 'codex' ? '/new' : '/clear';
   // AGY 可能在新对话的第一轮才会上报 ID。保留实时订阅，暂时收起旧记录。
   const awaitingChat = Boolean(sentFor && id === sentFor && !reason);
@@ -86,7 +88,7 @@ export function AgentDetail(props: AgentContext) {
   const switchHint = hasAttachments ? t('sideAttachments') : reason === 'noConversation' ? t('sideNeedsChat')
     : reason || awaitingChat || (!working && !ready) ? t('sideUnverified') : undefined;
   const press = useChatPress(view === 'chat' && loadState === 'ready' && isLaunchKind(kind)
-    && !review && !needsInput && !changesOpen && !command && !dialog && !sendingAction && !switching ? id : null);
+    && !review && !question?.current && !needsInput && !changesOpen && !command && !dialog && !sendingAction && !switching ? id : null);
 
   async function switchChat() {
     if (kind !== 'codex' || !id || switchHint || switching || sendingAction) return;
@@ -312,23 +314,27 @@ export function AgentDetail(props: AgentContext) {
           <button type="button" class="sheet prompt-wait" onClick={reconfirm}>{t('manualPending')} · {t('manualRefresh')}</button>
         ) : review ? null : (
           <>
-            <PendingInputBar pending={currentPending} />
-            <Composer
-              key={draftKey}
-              placeholder={thread === 'side' ? t('sideMessage') : t('messageAgent', { name })}
-              working={working}
-              disabled={loadState === 'loading' || sendingAction || !!switching}
-              onSend={async (text, attachments) => { await sendInput(text, false, attachments); reset(); }}
-              onUpload={api.upload}
-              onAttachmentsChange={setHasAttachments}
-              onInterrupt={async () => sendKey('Esc')}
-              onReconfirm={reconfirm}
-              initialText={draft ?? undefined}
-              onInitialTextUsed={() => setDraft(null)}
-              draftKey={draftKey}
-              insert={insert ?? undefined}
-              onInserted={() => setInsert(null)}
-            />
+            {question && <CodexQuestions key={question.id} question={question} verified={!!id}
+              onAction={terminal.actOnQuestion} onRefresh={reconfirm} />}
+            <div class="composer-slot" hidden={!!question?.current}>
+              <PendingInputBar pending={currentPending} />
+              <Composer
+                key={draftKey}
+                placeholder={thread === 'side' ? t('sideMessage') : t('messageAgent', { name })}
+                working={working}
+                disabled={loadState === 'loading' || sendingAction || !!switching || !!question?.current}
+                onSend={async (text, attachments) => { await sendInput(text, false, attachments); reset(); }}
+                onUpload={api.upload}
+                onAttachmentsChange={setHasAttachments}
+                onInterrupt={async () => sendKey('Esc')}
+                onReconfirm={reconfirm}
+                initialText={draft ?? undefined}
+                onInitialTextUsed={() => setDraft(null)}
+                draftKey={draftKey}
+                insert={insert ?? undefined}
+                onInserted={() => setInsert(null)}
+              />
+            </div>
           </>
         ))}
       {press.point && id && isLaunchKind(kind) && (
