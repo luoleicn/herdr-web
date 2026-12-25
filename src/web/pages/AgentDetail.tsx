@@ -84,8 +84,7 @@ export function AgentDetail(props: AgentContext) {
   const ready = !awaitingChat && (agent?.status === 'idle' || agent?.status === 'done');
   const side = thread === 'side';
   const switchHint = hasAttachments ? t('sideAttachments') : reason === 'noConversation' ? t('sideNeedsChat')
-    : reason || awaitingChat || (!working && !ready) ? t('sideUnverified')
-    : side && working ? t('sideWait') : undefined;
+    : reason || awaitingChat || (!working && !ready) ? t('sideUnverified') : undefined;
   const press = useChatPress(view === 'chat' && loadState === 'ready' && isLaunchKind(kind)
     && !review && !needsInput && !changesOpen && !command && !dialog && !sendingAction && !switching ? id : null);
 

@@ -802,18 +802,22 @@ describe('agent api', () => {
     expect(sent('pane.read').every((c) => c.params.source === 'visible')).toBe(true);
   });
 
-  it('switches Codex between verified main and side chats and deduplicates transport retries', async () => {
+  it('keeps both Codex turns running and re-enters the side chat without starting another one', async () => {
     const raw = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: titled('Main', 1), agent_status: 'working' });
-    let text = '› Ask Codex to do anything\n──────────────\n  demo · Ready\n  ? for shortcuts';
+    let text = '──────────────\n› Ask Codex to do anything\n──────────────\n  demo · Ready\n  Context 10% used · Working\n  ? for shortcuts';
+    let reads = 0;
+    const sideFrame = '◦ Working (1s • esc to interrupt)\n› Ask a follow-up question\n──────────────\n  demo\n  ← for agents · Side 1/1 from main · ^/ to cycle · ^c to stop & leave';
     const { app, cookie, config } = await setup([raw], {
-      'pane.read': () => ({ read: { text, revision: 1, truncated: false } }),
+      'pane.read': () => ({ read: { text: ++reads === 1 ? '' : text, revision: reads, truncated: false } }),
       'agent.prompt': () => {
         raw.terminal_title_stripped = titled('Side', 2);
-        text = '› Ask a follow-up question\n──────────────\n  demo · Ready\n  ← for agents · Side 1/1 from main · ^/ to cycle · ^c to stop & leave';
+        text = sideFrame;
         return { type: 'agent_prompt' };
       },
       'agent.send_keys': () => {
-        raw.terminal_title_stripped = titled('Main', 1);
+        const returning = raw.terminal_title_stripped === titled('Side', 2);
+        raw.terminal_title_stripped = returning ? titled('Main', 1) : titled('Side', 2);
+        text = returning ? '◦ Working (4s • esc to interrupt)\n› Ask Codex to do anything\n──────────────\n  demo\n  ? for shortcuts · ^/ for side' : sideFrame;
         return { type: 'agent_send_keys' };
       },
     });
@@ -829,28 +833,65 @@ describe('agent api', () => {
       expect((await request('main', main)).statusCode).toBe(409);
       expect((await request('arbitrary', main)).statusCode).toBe(400);
       expect((await request('side', main)).statusCode).toBe(200);
+      expect(reads).toBe(2);
       expect(sent('agent.prompt').map((c) => c.params)).toEqual([{ target: 'w1:p1', text: '/side' }]);
       const side = await writeHeaders(app, cookie);
       expect((await request('main', main)).statusCode).toBe(409);
       expect((await request('side', side)).statusCode).toBe(409);
-      expect((await request('main', side)).json().error).toBe('agent_not_ready');
       expect(sent('agent.send_keys')).toHaveLength(0);
-      raw.agent_status = 'done';
       const once = { ...side, 'x-herdr-operation': 'aaaaaaaa-1111-4444-8222-bbbbbbbbbbbb' };
       const replies = await Promise.all([request('main', once), request('main', once)]);
       expect(replies.map((r) => r.statusCode)).toEqual([200, 200]);
       expect((await request('main', once)).statusCode).toBe(200);
       expect((await request('main', side)).statusCode).toBe(409);
-      expect(sent('agent.send_keys').map((c) => c.params)).toEqual([{ target: 'w1:p1', keys: ['ctrl+c'] }]);
+      expect(sent('agent.send_keys')).toHaveLength(1);
+      expect((await request('side', main)).statusCode).toBe(200);
+      expect(await writeHeaders(app, cookie)).toEqual(side);
+      expect(sent('agent.prompt')).toHaveLength(1);
+      expect(sent('agent.send_keys').map((c) => c.params)).toEqual([
+        { target: 'w1:p1', keys: ['ctrl+/'] }, { target: 'w1:p1', keys: ['ctrl+/'] },
+      ]);
       expect(sent('pane.read').every((c) => c.params.source === 'visible')).toBe(true);
     } finally {
       codex.db.close();
     }
   });
 
-  it('never sends Ctrl+C for a draft, hidden return hint, changed thread, or busy side chat', async () => {
+  it('returns through other attached side chats and resumes the same running one', async () => {
+    let index = 2;
+    const raw = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: titled('Chat', 3), agent_status: 'working' });
+    const { app, cookie, config } = await setup([raw], {
+      'pane.read': () => ({ read: { revision: 1, text: index
+        ? `› Ask a follow-up question\nSide ${index}/3 from main · ^/ to cycle · ^c to stop & leave`
+        : '› Ask Codex to do anything\n^/ for side' } }),
+      'agent.send_keys': () => {
+        index = (index + 1) % 4;
+        raw.terminal_title_stripped = titled('Chat', index + 1);
+        return { type: 'agent_send_keys' };
+      },
+    });
+    const codex = await codexThreads(config, [
+      { id: CODEX_ID(1), reply: 'main' },
+      ...[2, 3, 4].map((i) => ({ id: CODEX_ID(i), reply: 'side', source: 'tui_side_chat', parent: CODEX_ID(1) })),
+    ]);
+    const request = async (target: string) => app.inject({
+      method: 'POST', url: P + '/side-chat', headers: await writeHeaders(app, cookie), payload: { target },
+    });
+    try {
+      expect((await request('main')).statusCode).toBe(200);
+      expect(index).toBe(0);
+      expect((await request('side')).statusCode).toBe(200);
+      expect(index).toBe(2);
+      expect(sent('agent.prompt')).toHaveLength(0);
+      expect(sent('agent.send_keys').map((c) => c.params.keys)).toEqual(Array(4).fill(['ctrl+/']));
+    } finally {
+      codex.db.close();
+    }
+  });
+
+  it('rejects drafts, an unrecognized shortcut, changed threads and blocked side chats', async () => {
     const raw = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: titled('Side', 2) });
-    const valid = '› Ask a follow-up question\n──────────────\n  Side from main thread · Ctrl+C to return';
+    const valid = '› Ask a follow-up question\n──────────────\n  Side from main thread · Ctrl+/ to switch · Ctrl+C to archive';
     let text = valid;
     let changed = false;
     const { app, cookie, config } = await setup([raw], {
@@ -870,14 +911,14 @@ describe('agent api', () => {
         valid.replace('Ask a follow-up question', 'unsent text'),
         '› Ask a follow-up question\n  ? for shortcuts',
         valid + '\n› Ask Codex to do anything\n  ? for shortcuts',
-        '• Working (4s · esc to interrupt)\n' + valid,
-        valid.replace('Ctrl+C', 'Ctrl+D'),
+        '› Ask a follow-up question\n  Side from main thread · Ctrl+C to return',
+        valid.replace('Ctrl+/', 'Ctrl+D'),
       ]) {
         text = candidate;
         expect((await back()).json().error).toBe('side_return_unavailable');
       }
       text = valid;
-      for (const state of ['working', 'unknown', 'blocked'] as const) {
+      for (const state of ['unknown', 'blocked'] as const) {
         raw.agent_status = state;
         expect((await back()).statusCode).toBe(409);
       }
@@ -891,10 +932,10 @@ describe('agent api', () => {
     }
   });
 
-  it('does not assume an unrelated switch is a successful return or repeat an unconfirmed interrupt', async () => {
+  it('does not assume an unrelated switch is a successful return or repeat an unconfirmed shortcut', async () => {
     const raw = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: titled('Side', 2) });
     const { app, cookie, config } = await setup([raw], {
-      'pane.read': () => ({ read: { text: '› Ask a follow-up question\nSide from main thread · Ctrl+C to return', revision: 2 } }),
+      'pane.read': () => ({ read: { text: '› Ask a follow-up question\nSide from main thread · Ctrl+/ to switch · Ctrl+C to archive', revision: 2 } }),
       'agent.send_keys': () => {
         raw.terminal_title_stripped = titled('Other', 3);
         return { type: 'agent_send_keys' };

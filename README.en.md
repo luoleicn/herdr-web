@@ -243,9 +243,9 @@ The gear at the top right of the home screen opens settings, where you can choos
 
 Hold a blank area in Chat for about 500 ms. Scrolling cancels the gesture. Tap outside to dismiss the menu. New chat sends `/new` to Codex or `/clear` to Claude Code and AGY in the current pane and directory. Your draft stays in the composer. This action is disabled during a task or approval. AGY may report the new conversation only after the first message.
 
-After the first message in a Codex chat, hold a blank area and choose **Side chat** to send `/side`, even while the main task runs. The installed Codex version determines which side chat opens. When the side task finishes, hold again and choose **Back to main chat**. Both menus include **Usage limits**. Text drafts stay separate. Send or remove attachments before switching.
+After your first Codex message, hold a blank area and choose **Side chat**. Hold again and choose **Back to main chat**. You can switch in either direction while replies continue in the background. Each chat keeps its own text draft. Send or remove attachments and handle pending approvals before switching.
 
-The gateway verifies the side thread, its parent, the empty prompt, and the return hint in the footer. A narrow window may hide the hint, in which case the gateway sends no Ctrl-C. After switching, it checks the destination without repeating the keystroke.
+The gateway uses `/side` to open a side chat and prefers `Ctrl+/` to switch focus between existing chats. It never sends `Ctrl+C` for this action. If several side chats are open, the gateway remembers the last one you left in memory and verifies the parent thread after each step. Switching stops if the prompt, shortcut or destination cannot be verified.
 
 Usage limits loads on open or refresh. Codex uses the [App Server](https://developers.openai.com/codex/app-server/). AGY uses [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) and shows limits by model group. Both use the default account in the workstation login shell, which can differ from an account configured for an individual pane. The gateway caches results for 30 seconds and allows manual refresh every five seconds. Missing windows appear as unavailable.
 
