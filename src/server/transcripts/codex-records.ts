@@ -10,7 +10,10 @@ type Obj = Record<string, unknown>;
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>;
 
 // Codex 自己塞进对话的说明，不是用户写的（新版把 AGENTS.md 的内容作为一条用户消息，任务中途也会再塞）
-const WRAPPER_PREFIXES = ['<environment_context>', '<user_instructions>', '<permissions', '# AGENTS.md instructions'];
+const WRAPPER_PREFIXES = [
+  '<environment_context>', '<user_instructions>', '<permissions', '# AGENTS.md instructions',
+  'Side conversation boundary.\n\nEverything before this boundary is inherited history',
+];
 const NAME_LIMIT = 120;
 const INPUT_LIMIT = 4000;
 const OUTPUT_LIMIT = 8000;

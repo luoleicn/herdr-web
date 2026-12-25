@@ -217,6 +217,7 @@ The gateway identifies the conversation in each Codex pane from the thread ID in
 The gateway shows the terminal rather than risk showing another conversation:
 
 - A thread ID in the title must match exactly one thread of that pane's directory in the Codex state database, and the transcript header must agree. Until a new Codex writes its transcript, the chat view shows "No conversation yet. It appears after the first message.", and you can send the first message from there.
+- After `/side` or `/btw`, the phone follows the verified side chat. The gateway verifies the parent in the same directory and both transcript headers. Drafts stay separate. Automatic reviews show only their status unless a decision needs your input in Chat.
 - For older panes without an ID in the title, the gateway compares the latest sent messages on screen and shows the chat only when exactly one thread contains them.
 - Otherwise the phone shows the terminal.
 
@@ -242,6 +243,10 @@ The gear at the top right of the home screen opens settings, where you can choos
 
 Hold a blank area in Chat for about 500 ms. Scrolling cancels the gesture. Tap outside to dismiss the menu. New chat sends `/new` to Codex or `/clear` to Claude Code and AGY in the current pane and directory. Your draft stays in the composer. This action is disabled during a task or approval. AGY may report the new conversation only after the first message.
 
+After the first message in a Codex chat, hold a blank area and choose **Side chat** to send `/side`, even while the main task runs. The installed Codex version determines which side chat opens. When the side task finishes, hold again and choose **Back to main chat**. Both menus include **Usage limits**. Text drafts stay separate. Send or remove attachments before switching.
+
+The gateway verifies the side thread, its parent, the empty prompt, and the return hint in the footer. A narrow window may hide the hint, in which case the gateway sends no Ctrl-C. After switching, it checks the destination without repeating the keystroke.
+
 Usage limits loads on open or refresh. Codex uses the [App Server](https://developers.openai.com/codex/app-server/). AGY uses [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) and shows limits by model group. Both use the default account in the workstation login shell, which can differ from an account configured for an individual pane. The gateway caches results for 30 seconds and allows manual refresh every five seconds. Missing windows appear as unavailable.
 
 The gateway runs the CLI directly by default. If a proxy launcher needs to switch user groups and limits load only in a terminal, add the following to the workstation configuration and restart the gateway.
@@ -263,7 +268,9 @@ When you send follow-up prompts while an agent is running (or queue inputs on th
 
 When you tap an approval card, the gateway checks the question, details, option order, selection mode and checked answers. If these changed on the workstation, review the updated card. Refresh older pages after upgrading the gateway. It rejects older cards that lack the new confirmation identifier.
 
-Custom answers may wrap across terminal lines. If only part of an answer is visible, the gateway stops before submitting. The phone opens the terminal so you can check the existing text. The gateway rechecks the agent and the question on the review screen before confirming multiple selections.
+When a question has no standard options, use the controls at the bottom of Chat. Move with the arrows and tap Confirm. To enter text, tap Insert and check the result before confirming. Cancel sends Esc once. The gateway checks the visible prompt before each action. If the prompt changed, review the new one.
+
+Custom answers may wrap across lines. If only part of an answer is visible, the gateway stops before submitting so you can check the text in Chat. The gateway rechecks the agent and the question on the review screen before confirming multiple selections.
 
 If a chat fails to load, tap Retry or reopen it from the list. After another failure you can reload the page to pick up a new release. Formulas stay readable as source text while offline. The viewer retries when the connection returns or after 30 seconds, waiting until the page is visible.
 

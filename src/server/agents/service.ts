@@ -186,10 +186,11 @@ export class AgentService {
     return agents.find((a) => a.pane_id === paneId) ?? null;
   }
 
-  async identity(raw: RawAgent): Promise<string | null> {
+  async identity(raw: RawAgent, dialogOnly = false): Promise<string | null> {
     const owner = await this.processOwner(raw);
     // Codex 的标识要和打开页面时（resolve）用同一份对话记录
     const ref = raw.agent === 'codex' ? await this.ref(raw) : undefined;
+    if (ref?.format === null && ref.reason === 'codexReview' && !dialogOnly) return null;
     return this.agentIdentity(raw, owner, ref);
   }
 
@@ -198,6 +199,10 @@ export class AgentService {
    * 会话被命名或改名时记录不变、标识不变；/new、/resume 换了对话时记录变了、标识随之改变。
    */
   private agentIdentity(raw: RawAgent, { pid, started }: ProcessOwner, ref?: TranscriptRef): string | null {
+    if (ref?.format === null && ref.reason === 'codexReview') {
+      if (raw.agent_status !== 'blocked' || started === null) return null;
+      return opaqueIdentity('review-dialog', [raw.pane_id, raw.terminal_id, pid, started, codexTitleThreadId(raw.terminal_title_stripped)]);
+    }
     const native = raw.agent_session;
     // Codex 的 Hook 上报可能落到别的窗格，不参与 Codex 的标识；确认不了对话时仍按进程签发，终端照常可写
     const session = raw.agent !== 'codex' && native?.agent === raw.agent && native.value ? [native.kind, native.value] : null;
@@ -239,8 +244,10 @@ export class AgentService {
       const refs = await Promise.all(panes.map((a) => this.ref(a, codexBatch)));
       panes.forEach((a, j) => {
         const ref = refs[j]!;
-        if (ref.format) running.set(ref.path, a.pane_id);
-        else if (a.agent === 'claude' || a.agent === 'codex') unconfirmed.push({ paneId: a.pane_id, kind: a.agent, cwd: a.cwd });
+        if (ref.format) {
+          running.set(ref.path, a.pane_id);
+          if (ref.sideParentPath && !running.has(ref.sideParentPath)) running.set(ref.sideParentPath, a.pane_id);
+        } else if (a.agent === 'claude' || a.agent === 'codex') unconfirmed.push({ paneId: a.pane_id, kind: a.agent, cwd: a.cwd });
       });
     }
     return { running, unconfirmed };
@@ -248,6 +255,12 @@ export class AgentService {
 
   cachedTranscript(paneId: string): TranscriptRef | undefined {
     return this.refs.get(paneId)?.ref;
+  }
+
+  async isReview(raw: RawAgent): Promise<boolean> {
+    if (raw.agent !== 'codex' || !codexTitleThreadId(raw.terminal_title_stripped)) return false;
+    const ref = await this.ref(raw);
+    return !ref.format && ref.reason === 'codexReview';
   }
 
   /** 返回窗格当前会话作用域（同步零 RPC，用于队列隔离与会话切换检测）。 */
@@ -275,6 +288,7 @@ export class AgentService {
 
   private async summarize(a: RawAgent, pollGap: number | null, codexBatch: CodexBatch): Promise<{ summary: AgentSummary; meta: SortMeta }> {
     const ref = await this.ref(a, codexBatch);
+    const review = !ref.format && ref.reason === 'codexReview';
     this.scopeOf(a, ref);
     const observed = this.observe(a);
     // 已观测到进入等待的时刻时，卡片只需读取确认框。
@@ -288,7 +302,7 @@ export class AgentService {
           .catch(() => null);
         if (turn) setBounded(this.turns, a.pane_id, { path: ref.path, state: turn });
       }
-      preview = turn
+      preview = review ? { text: '', at: null, isReply: false } : turn
         ? { text: turn.action ?? '', at: turn.startedAt, isReply: false }
         : await this.preview(a, ref, opened);
     } finally {
@@ -305,7 +319,8 @@ export class AgentService {
       workspaceId: a.workspace_id,
       kind: a.agent,
       // Codex 标题里的线程 ID 只留在工作站
-      title: (a.agent === 'codex' ? stripCodexThreadId(a.terminal_title_stripped ?? '') : a.terminal_title_stripped ?? '').trim() || a.agent,
+      title: review ? (basename(a.cwd) || 'Codex') :
+        (a.agent === 'codex' ? stripCodexThreadId(a.terminal_title_stripped ?? '') : a.terminal_title_stripped ?? '').trim() || a.agent,
       cwd: a.cwd,
       cwdName: basename(a.cwd) || a.cwd,
       status: a.agent_status,
@@ -313,6 +328,7 @@ export class AgentService {
       lastActivityAt,
       recentlyDone: completion.recentlyDone,
       chatMode: ref.format ? 'chat' : 'terminal',
+      ...(review ? { codexThread: 'review' } : ref.format && ref.sideParentPath ? { codexThread: 'side' } : {}),
       ...(turn ? { turn: { steps: turn.steps, startedAt: turn.startedAt ?? observed.at } } : {}),
     };
     return {

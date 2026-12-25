@@ -430,11 +430,14 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
   font-size: 15px; font-weight: 550; line-height: 22px;
 }
 .chat-menu button + button { border-top: 1px solid var(--line); }
+.chat-menu button small { display: block; margin-top: 2px; font-size: 11.5px; line-height: 1.4; font-weight: 400; }
+.switch-info { padding: 0 16px 8px; color: var(--accent); text-align: center; font-size: 13px; }
+.launch-notice.switch-error { color: var(--text); background: var(--amber-bg); line-height: 1.5; }
 .chat-menu > div:focus, .usage-body header:focus { outline: none; }
 .chat-menu button:focus-visible, .usage-body button:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 12px; }
 .chat-menu button:active { background: var(--card2); }
 .chat-menu button:disabled, .usage-sheet button:disabled { opacity: .5; }
-.chat-menu svg { width: 20px; height: 20px; fill: none; stroke: var(--accent); stroke-width: 1.9; stroke-linecap: round; }
+.chat-menu svg { width: 20px; height: 20px; flex-shrink: 0; fill: none; stroke: var(--accent); stroke-width: 1.9; stroke-linecap: round; }
 .usage-sheet::backdrop { background: rgb(0 0 0 / 30%); }
 .usage-sheet {
   margin: 0 auto; inset: auto 0 0; width: min(100%, 500px); max-height: 86dvh;
@@ -457,3 +460,44 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .limit progress::-webkit-progress-bar { background: var(--card2); }
 .limit progress::-webkit-progress-value { background: var(--bar); border-radius: 6px; }
 .limit progress::-moz-progress-bar { background: var(--bar); border-radius: 6px; }
+
+/* 同一窗格中的侧边对话、自动审批。主对话保持原来的两行布局。 */
+.thread-label { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 11.5px; font-weight: 600; line-height: 16px; color: var(--accent); }
+.thread-label.review { color: var(--muted); }
+.thread-label svg { width: 14px; height: 14px; }
+.tr.has-thread { align-items: center; }
+.has-thread .t { flex: 0 1 auto; min-width: 0; }
+.has-thread .thread-label { margin-right: auto; }
+.thread-subtitle { display: flex; align-items: center; gap: 7px; }
+.thread-subtitle > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.thread-subtitle .thread-label::after { content: ""; width: 1px; height: 11px; background: var(--line); margin-left: 3px; }
+.review-status { flex: 1; min-height: 0; display: grid; align-content: center; justify-items: center; text-align: center; overflow: auto; }
+.review-status svg { width: 56px; height: 56px; padding: 13px; border-radius: 18px; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.review-status h2 { font-size: 18px; margin: 16px 0 6px; }
+.review-status p { max-width: 270px; font-size: 14px; line-height: 1.6; margin: 0 20px 12dvh; color: var(--code-fg); }
+
+/* 未能识别成按钮的问题也留在对话页。长内容在卡片内滚动。 */
+.detail > .sheet { flex-shrink: 0; max-height: min(72dvh, calc(100dvh - 120px)); overflow-y: auto; overscroll-behavior: contain; }
+.prompt-wait { font-size: 14px; color: var(--accent); min-height: 58px; }
+.adjust-choice { margin: -9px -4px -9px auto; min-height: 40px; font-size: 13px; font-weight: 550; color: var(--accent); }
+.prompt-controls .grab { margin-bottom: 1px; }
+.prompt-tools { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.prompt-tools button { display: grid; place-items: center; min-width: 40px; min-height: 40px; color: var(--accent); font-size: 13px; font-weight: 550; }
+.prompt-tools button:last-child { margin-right: -8px; }
+.prompt-controls svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linejoin: round; stroke-linecap: round; }
+.prompt-frame { margin: 3px 0 11px; padding: 11px 12px; border-radius: 13px; max-height: min(24dvh, 224px); overflow: auto; background: var(--term-bg); white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; line-height: 1.55; }
+.prompt-frame.plain { background: var(--code); color: var(--code-fg); font-size: 14px; }
+.prompt-shortcuts { display: flex; gap: 8px; margin-bottom: 10px; }
+.prompt-pad, .prompt-actions { display: grid; gap: 6px; }
+.prompt-pad { grid-template-columns: repeat(6,minmax(0,1fr)); }
+.prompt-pad button, .prompt-type button { display: grid; place-items: center; min-width: 0; font-size: 13px; font-weight: 550; border-radius: 11px; min-height: 44px; background: var(--card2); }
+.prompt-pad button:active, .prompt-type button:active { background: var(--line); }
+.prompt-controls button:disabled { opacity: .45; }
+.prompt-type { margin-top: 9px; padding: 3px 4px 3px 0; display: flex; align-items: center; gap: 4px; border-radius: 14px; background: var(--card2); }
+.prompt-type .field-in { background: none; min-width: 0; box-shadow: none; padding: 10px 12px; }
+.prompt-type button { min-width: 42px; background: none; font-size: 16px; }
+.prompt-type button:last-child { padding: 0 10px; background: var(--card); color: var(--accent); font-size: 14px; font-weight: 600; }
+.prompt-tip { margin: 9px 0; font-size: 12px; color: var(--muted); text-align: center; }
+.prompt-controls .comp-error { padding: 9px 0; }
+.prompt-actions { grid-template-columns: 1fr 1.7fr; gap: 8px; }
+.prompt-actions .btn { min-height: 46px; }

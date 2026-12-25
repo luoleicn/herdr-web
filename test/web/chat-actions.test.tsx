@@ -168,6 +168,79 @@ describe('mobile chat actions', () => {
     });
     hold(page.container.querySelector('.msgs')!);
     expect(page.getByRole('dialog')).toBeTruthy();
+    if (kind === 'codex') {
+      expect((page.getByRole('button', { name: '侧边对话' }) as HTMLButtonElement).disabled).toBe(true);
+      expect(page.getByText('请先在主对话发一条消息')).toBeTruthy();
+    }
+  });
+
+  it('offers the appropriate Codex switch in each chat, preserving drafts and staying in Chat', async () => {
+    const { page, box, chat, prompt, agent, live } = await open('codex', 'working');
+    const change = vi.spyOn(api, 'switchCodexChat').mockResolvedValue({ ok: true });
+    const keys = vi.spyOn(api, 'keys');
+    const original = await chat.mock.results[0]!.value;
+    const menu = () => page.getByRole('dialog').querySelectorAll('button');
+    fireEvent.input(page.getByRole('textbox'), { target: { value: 'main draft' } });
+    hold(box);
+    expect([...menu()].map((b) => b.textContent)).toEqual(['新建对话', '侧边对话', '使用额度']);
+    expect(menu()[0]!.disabled).toBe(true);
+    expect(menu()[1]!.disabled).toBe(false);
+    chat.mockResolvedValue({ mode: 'chat', items: [], before: null, end: 50, transcriptId: 'side', codexThread: 'side', agentId: 'side-agent' });
+    fireEvent.click(menu()[1]!);
+    await page.findByPlaceholderText('发到侧边对话…');
+    expect(change).toHaveBeenCalledExactlyOnceWith(paneId, 'side', 'agent');
+    expect((page.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
+    fireEvent.input(page.getByRole('textbox'), { target: { value: 'side draft' } });
+    hold(page.container.querySelector('.msgs')!);
+    expect(menu()).toHaveLength(2);
+    expect(menu()[0]!.disabled).toBe(true);
+    expect(page.getByText('请等侧边任务结束')).toBeTruthy();
+    page.rerender(<AgentDetail paneId={paneId} live={live} agent={{ ...agent, status: 'done' }} />);
+    expect([...menu()].map((b) => b.textContent)).toEqual(['返回主对话', '使用额度']);
+    chat.mockResolvedValue(original);
+    fireEvent.click(menu()[0]!);
+    await page.findByText('fixture text');
+    expect(change).toHaveBeenNthCalledWith(2, paneId, 'main', 'side-agent');
+    expect(page.getByText('对话').getAttribute('aria-pressed')).toBe('true');
+    expect((page.getByRole('textbox') as HTMLTextAreaElement).value).toBe('main draft');
+    expect(prompt).not.toHaveBeenCalled();
+    expect(keys).not.toHaveBeenCalled();
+  });
+
+  it('keeps the side chat and shows the gateway refusal without falling back to raw keys', async () => {
+    const { page, chat } = await open('codex');
+    const change = vi.spyOn(api, 'switchCodexChat').mockRejectedValue(new ApiError(409, 'side_return_unavailable'));
+    const keys = vi.spyOn(api, 'keys');
+    chat.mockResolvedValue({ mode: 'chat', items: [], before: null, end: 52, transcriptId: 'side', codexThread: 'side', agentId: 'side-agent' });
+    act(() => handleServerMsg({ type: 'chat_reset', paneId }));
+    await page.findByPlaceholderText('发到侧边对话…');
+    hold(page.container.querySelector('.msgs')!);
+    fireEvent.click(page.getByRole('button', { name: '返回主对话' }));
+    await page.findByText(/未确认返回快捷键/);
+    expect(page.getByPlaceholderText('发到侧边对话…')).toBeTruthy();
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(keys).not.toHaveBeenCalled();
+  });
+
+  it('protects a pending attachment from being lost when switching the composer', async () => {
+    vi.spyOn(api, 'upload').mockResolvedValue({ id: 'example', name: 'note.txt' });
+    const { page, box } = await open('codex');
+    const file = new File(['fixture'], 'note.txt', { type: 'text/plain' });
+    fireEvent.change(page.container.querySelector('input[type=file]')!, { target: { files: [file] } });
+    await page.findByText('note.txt');
+    hold(box);
+    expect((page.getByRole('button', { name: '侧边对话' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(page.getByText('请先发送或移除附件')).toBeTruthy();
+    fireEvent.click(page.getByRole('dialog'));
+    fireEvent.click(page.getByLabelText('移除 note.txt'));
+    hold(box);
+    expect((page.getByRole('button', { name: '侧边对话' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it.each(['agy','claude'])('keeps the existing two actions for %s', async (kind) => {
+    const { page, box } = await open(kind);
+    hold(box);
+    expect([...page.getByRole('dialog').querySelectorAll('button')].map((b) => b.textContent)).toEqual(['新建对话', '使用额度']);
   });
 
   it('serves multiple groups and incomplete windows during work, refreshes on demand and never types in the pane', async () => {

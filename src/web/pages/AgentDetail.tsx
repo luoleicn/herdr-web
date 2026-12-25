@@ -1,7 +1,7 @@
 import { t, terminalReasonText } from '../locale';
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { isLaunchKind, type AgentSummary, type Dialog } from '../../shared/types';
-import { agentTargetError, api, ApiError, isStaleAgentError } from '../api';
+import { agentTargetError, api, ApiError, isStaleAgentError, OfflineError } from '../api';
 import { useChatPress } from '../use-chat-press';
 import { ChatActions } from '../components/ChatActions';
 import type { AgentContext } from '../use-agent-chat';
@@ -17,6 +17,8 @@ import { PendingInputBar } from '../components/PendingInputBar';
 import { ChangesSheet } from '../components/ChangesSheet';
 import { editCounts } from '../changes';
 import { ConfirmSheet } from '../components/ConfirmSheet';
+import { PromptControls } from '../components/PromptControls';
+import { CodexThreadLabel } from '../components/CodexThreadLabel';
 import { TerminalView } from '../components/TerminalView';
 import { WorkingBubble } from '../components/WorkingBubble';
 import { takeHandoff } from '../launch-handoff';
@@ -46,6 +48,9 @@ export function AgentDetail(props: AgentContext) {
   const [draft, setDraft] = useState(handoff?.draft ?? null);
   const [changesOpen, setChangesOpen] = useState(false);
   const [sendingAction, setSendingAction] = useState(false);
+  const [switching, setSwitching] = useState<'side' | 'main' | null>(null);
+  const [switchError, setSwitchError] = useState('');
+  const [hasAttachments, setHasAttachments] = useState(false);
   const [sentFor, setSentFor] = useState<string | null>(null);
   const [insert, setInsert] = useState<{ text: string; n: number } | null>(null);
   const { paneId, agent } = props;
@@ -66,6 +71,10 @@ export function AgentDetail(props: AgentContext) {
   const name = kindName(kind || 'agent');
   const working = agent?.status === 'working';
   const id = chat.page.agentId;
+  const review = reason === 'codexReview' || agent?.codexThread === 'review';
+  const thread = review ? 'review' : chat.page.sideId ? 'side' : undefined;
+  const draftKey = chat.page.sideId ? `${paneId}:side:${chat.page.sideId}` : paneId;
+  const needsInput = agent?.status === 'blocked';
   const newCommand = kind === 'codex' ? '/new' : '/clear';
   // AGY 可能在新对话的第一轮才会上报 ID。保留实时订阅，暂时收起旧记录。
   const awaitingChat = Boolean(sentFor && id === sentFor && !reason);
@@ -73,8 +82,37 @@ export function AgentDetail(props: AgentContext) {
     if (sentFor && id && (id !== sentFor || reason)) setSentFor(null);
   }, [sentFor, id, reason]);
   const ready = !awaitingChat && (agent?.status === 'idle' || agent?.status === 'done');
+  const side = thread === 'side';
+  const switchHint = hasAttachments ? t('sideAttachments') : reason === 'noConversation' ? t('sideNeedsChat')
+    : reason || awaitingChat || (!working && !ready) ? t('sideUnverified')
+    : side && working ? t('sideWait') : undefined;
   const press = useChatPress(view === 'chat' && loadState === 'ready' && isLaunchKind(kind)
-    && !changesOpen && !command && !dialog && !sendingAction ? id : null);
+    && !review && !needsInput && !changesOpen && !command && !dialog && !sendingAction && !switching ? id : null);
+
+  async function switchChat() {
+    if (kind !== 'codex' || !id || switchHint || switching || sendingAction) return;
+    const next = side ? 'main' : 'side';
+    press.close();
+    setSwitchError('');
+    setSwitching(next);
+    try {
+      await api.switchCodexChat(paneId, next, id);
+      reset();
+      reload();
+    } catch (err) {
+      const code = err instanceof ApiError ? err.code : '';
+      const unknown = err instanceof OfflineError || code === 'side_switch_unknown' || code === 'agent_outcome_unknown';
+      if (isStaleAgentError(err) || unknown) reload();
+      setSwitchError(unknown ? t('sideSwitchUnknown')
+        : code === 'side_needs_chat' ? t('sideNeedsChat')
+        : code === 'side_return_unavailable' ? t('sideReturnUnavailable')
+        : code === 'side_input_unavailable' ? t('sideInputUnavailable')
+        : code === 'agent_not_ready' ? t('agentNotReady')
+        : agentTargetError(err) ?? t('actionFailed'));
+    } finally {
+      setSwitching(null);
+    }
+  }
 
   async function quickCommand(text: string) {
     if (!ready || !id || sendingAction) return;
@@ -107,7 +145,7 @@ export function AgentDetail(props: AgentContext) {
     : null;
   // 「改动」入口：这一轮用编辑工具改过文件，或这一轮的开头还没加载、不知道有没有改
   const counts = editCounts(store.items.value, store.before.value, store.trimmed.value, store.tailDropped.value);
-  const canShowChanges = (agent?.kind === 'claude' || agent?.kind === 'codex') && !reason && !awaitingChat && loadState === 'ready';
+  const canShowChanges = (agent?.kind === 'claude' || agent?.kind === 'codex') && !reason && !review && !awaitingChat && loadState === 'ready';
   const showChanges = canShowChanges && (counts === null || counts.files > 0);
   const edited = showChanges && counts ? counts : null;
   const footer = useMemo(() => {
@@ -132,7 +170,10 @@ export function AgentDetail(props: AgentContext) {
         </button>
         <div class="mid">
           <div class="t">{agent?.title ?? paneId}</div>
-          <div class="p">{agent ? `${name} · ${agent.cwdName}` : t('agentGone')}</div>
+          <div class={thread ? 'p thread-subtitle' : 'p'}>
+            {thread && <CodexThreadLabel mode={thread} />}
+            <span>{agent ? `${name} · ${agent.cwdName}` : t('agentGone')}</span>
+          </div>
         </div>
         {agent && (
           <span class={`pill ${agent.recentlyDone ? 'done' : agent.status}`}>
@@ -141,6 +182,13 @@ export function AgentDetail(props: AgentContext) {
         )}
       </div>
       {working && agent?.turn && <TurnLine agent={agent} />}
+      {switching && <div class="switch-info" role="status">{t(switching === 'side' ? 'sideOpening' : 'sideReturning')}</div>}
+      {switchError && (
+        <div class="launch-notice switch-error" role="alert">
+          <span>{switchError}</span>
+          <button type="button" aria-label={t('closeNotice')} onClick={() => setSwitchError('')}>×</button>
+        </div>
+      )}
       {notice && (
         <div class="launch-notice" role="status">
           <span>{notice}</span>
@@ -164,14 +212,14 @@ export function AgentDetail(props: AgentContext) {
         </div>
       )}
       {command?.outcome === 'unknown' && <div class="comp-error" role="alert">{t('commandUnknown')}</div>}
-      <div class="seg">
+      {!review && <div class="seg">
         <button class={view === 'chat' ? 'on' : ''} aria-pressed={view === 'chat'} onClick={() => openView('chat')}>
           {t('chat')}
         </button>
         <button class={view === 'terminal' ? 'on' : ''} aria-pressed={view === 'terminal'} onClick={() => openView('terminal')}>
           {t('terminal')}
         </button>
-      </div>
+      </div>}
       {view === 'chat' && showChanges && (
         <button type="button" class="changes-entry" onClick={() => setChangesOpen(true)}>
           <span>{counts ? t('changesEntry', { files: counts.files }) : t('changesEntryUnknown')}</span>
@@ -179,7 +227,17 @@ export function AgentDetail(props: AgentContext) {
           <span class="go" aria-hidden="true">›</span>
         </button>
       )}
-      {view === 'chat' ? (
+      {review ? (
+        <div class="review-status" role="status">
+          {!needsInput && <>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+              <path d="M12 2 4 5v6c0 5 3 8.5 8 11 5-2.5 8-6 8-11V5L12 2ZM8.5 12l2.5 2.5 5-5" />
+            </svg>
+            <h2>{t('codexReview')}</h2>
+            <p>{t('autoReviewBody')}</p>
+          </>}
+        </div>
+      ) : view === 'chat' ? (
         awaitingChat ? (
           <div class="msgs">
             <div class="div" role="status">{t('newChatSent', { command: newCommand })}</div>
@@ -220,8 +278,12 @@ export function AgentDetail(props: AgentContext) {
           onReconfirm={reconfirm}
         />
       )}
-      {view === 'chat' &&
-        (command ? (
+      {(view === 'chat' || review) &&
+        (terminal.manual ? (
+          <PromptControls key={id ?? 'unverified'} snapshot={scr} verified={!!id}
+            onInput={terminal.sendPromptInput} onRefresh={terminal.refreshPrompt}
+            onReconfirm={reconfirm} onChoices={() => terminal.setManualOpen(false)} />
+        ) : command && !review ? (
           <TerminalView
             key="command-panel"
             snapshot={modelMenu && scr ? { ...scr, text: modelMenu } : scr}
@@ -239,28 +301,32 @@ export function AgentDetail(props: AgentContext) {
             dialog={dialog}
             agentKind={kind}
             {...actions}
-            onOpenTerminal={() => openView('terminal')}
+            reviewOnly={review}
+            onManual={() => terminal.setManualOpen(true)}
             onAnswerUnverified={() => {
               setNotice(t('answerUnverified'));
-              openView('terminal');
+              terminal.setManualOpen(true);
             }}
             onReconfirm={reconfirm}
           />
-        ) : (
+        ) : needsInput ? (
+          <button type="button" class="sheet prompt-wait" onClick={reconfirm}>{t('manualPending')} · {t('manualRefresh')}</button>
+        ) : review ? null : (
           <>
             <PendingInputBar pending={currentPending} />
             <Composer
-              key="composer"
-              placeholder={t('messageAgent', { name })}
+              key={draftKey}
+              placeholder={thread === 'side' ? t('sideMessage') : t('messageAgent', { name })}
               working={working}
-              disabled={loadState === 'loading' || sendingAction}
+              disabled={loadState === 'loading' || sendingAction || !!switching}
               onSend={async (text, attachments) => { await sendInput(text, false, attachments); reset(); }}
               onUpload={api.upload}
+              onAttachmentsChange={setHasAttachments}
               onInterrupt={async () => sendKey('Esc')}
               onReconfirm={reconfirm}
               initialText={draft ?? undefined}
               onInitialTextUsed={() => setDraft(null)}
-              draftKey={paneId}
+              draftKey={draftKey}
               insert={insert ?? undefined}
               onInserted={() => setInsert(null)}
             />
@@ -268,6 +334,7 @@ export function AgentDetail(props: AgentContext) {
         ))}
       {press.point && id && isLaunchKind(kind) && (
         <ChatActions point={press.point} paneId={paneId} kind={kind} agentId={id} ready={ready}
+          side={side} switchHint={switchHint} onSwitch={() => void switchChat()}
           onClose={press.close} onNewChat={() => void quickCommand(newCommand)}
           onNative={(text) => void quickCommand(text)}
           onReconfirm={() => { press.close(); reconfirm(); }} />

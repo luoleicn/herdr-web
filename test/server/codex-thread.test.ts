@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { codexTitleThreadId, findCodexThread, stripCodexThreadId } from '../../src/server/transcripts/codex.js';
+import { CodexBatch, codexTitleThreadId, findCodexThread, stripCodexThreadId } from '../../src/server/transcripts/codex.js';
 
 const ID = '0190aaaa-bbbb-7ccc-8ddd-eeeeeeee0001';
 const SIBLING = '0190aaaa-bbbb-7ccc-8ddd-ffffffff0002';
@@ -68,15 +68,47 @@ describe('finding a Codex thread by the ID in its title', () => {
     expect(await findCodexThread(ID.slice(0, 29), '/w/p', root)).toEqual({ status: 'pending' });
   });
 
-  it('refuses anything that is not exactly one user thread of this directory with a matching file', async () => {
+  it('rejects ambiguous prefixes, wrong directories, background threads and mismatched headers', async () => {
     const shared = await codexHome([{ id: ID }, { id: `${ID.slice(0, 29)}9999999` }]);
     expect(await findCodexThread(ID.slice(0, 29), '/w/p', shared.root)).toEqual({ status: 'ambiguous' });
     const elsewhere = await codexHome([{ id: ID, cwd: '/w/other' }]);
     expect(await findCodexThread(ID, '/w/p', elsewhere.root)).toEqual({ status: 'ambiguous' });
-    const review = await codexHome([{ id: ID, source: 'guardian_review' }]);
-    expect(await findCodexThread(ID, '/w/p', review.root)).toEqual({ status: 'ambiguous' });
+    const unknown = await codexHome([{ id: ID, source: 'subagent' }]);
+    expect(await findCodexThread(ID, '/w/p', unknown.root)).toEqual({ status: 'ambiguous' });
     const header = await codexHome([{ id: ID, meta: { id: SIBLING, cwd: '/w/p', thread_source: 'user' } }]);
     expect(await findCodexThread(ID, '/w/p', header.root)).toEqual({ status: 'ambiguous' });
+  });
+
+  it('reports only review state, never an internal review transcript', async () => {
+    const review = await codexHome([{ id: ID, source: 'guardian_review' }]);
+    expect(await findCodexThread(ID, '/w/p', review.root)).toEqual({ status: 'review' });
+  });
+
+  it('verifies a side chat and its user parent on individual and batched lookups', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const { root, db, paths } = await codexHome([{ id: ID }, { id: SIBLING, source: 'tui_side_chat' }]);
+    const prefix = SIBLING.slice(0, 29);
+    const lookup = () => findCodexThread(prefix, '/w/p', root);
+    expect(await lookup()).toEqual({ status: 'ambiguous' });
+    const writer = new DatabaseSync(db);
+    try {
+      writer.exec('ALTER TABLE threads ADD COLUMN attached_thread_parent_id TEXT');
+      writer.prepare('UPDATE threads SET attached_thread_parent_id = ? WHERE id = ?').run(ID, SIBLING);
+      const expected = { status: 'found', id: SIBLING, path: paths[SIBLING], sideParentPath: paths[ID] };
+      expect(await lookup()).toEqual(expected);
+      const batch = new CodexBatch(new Set([prefix, ID]), new Set());
+      expect(await findCodexThread(prefix, '/w/p', root, batch)).toEqual(expected);
+      expect(await findCodexThread(ID, '/w/p', root, batch)).toEqual({ status: 'found', id: ID, path: paths[ID] });
+      writer.prepare('UPDATE threads SET cwd = ? WHERE id = ?').run('/w/other', ID);
+      expect(await lookup()).toEqual({ status: 'ambiguous' });
+      writer.prepare("UPDATE threads SET cwd = ?, thread_source = 'guardian_review' WHERE id = ?").run('/w/p', ID);
+      expect(await lookup()).toEqual({ status: 'ambiguous' });
+      writer.prepare("UPDATE threads SET thread_source = 'user' WHERE id = ?").run(ID);
+      writeFileSync(paths[SIBLING]!, JSON.stringify({ type: 'session_meta', payload: { id: SIBLING, cwd: '/w/p', thread_source: 'user' } }));
+      expect(await lookup()).toEqual({ status: 'ambiguous' });
+    } finally {
+      writer.close();
+    }
   });
 
   it('reports a locked state database as busy', async () => {

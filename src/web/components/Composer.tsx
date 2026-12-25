@@ -59,6 +59,8 @@ export function Composer(props: {
   onInserted?(): void;
   /** 有它才显示加号：把文件交给网关保存，返回附件 id。 */
   onUpload?(blob: Blob, opts: UploadOptions): Promise<Uploaded>;
+  /** 切换主/侧对话会重挂输入框，提示页面先保护未发送的附件。 */
+  onAttachmentsChange?(present: boolean): void;
   /** 上传前处理文件（压缩图片、检查大小）；测试可以替换。 */
   prepareFile?(file: File): Promise<PreparedAttachment>;
 }) {
@@ -91,6 +93,10 @@ export function Composer(props: {
   const fileInput = useRef<HTMLInputElement>(null);
   const slash = text.trimStart().startsWith('/');
   const [preparing, setPreparing] = useState(false);
+  const hasAttachments = preparing || items.length > 0;
+  useLayoutEffect(() => {
+    props.onAttachmentsChange?.(hasAttachments);
+  }, [hasAttachments, props.onAttachmentsChange]);
   const mounted = useRef(true);
   const uploading = preparing || items.some((item) => item.status !== 'done');
 

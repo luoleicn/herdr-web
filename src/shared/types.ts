@@ -103,6 +103,8 @@ export interface AgentSummary {
   /** 最近 10 分钟内完成过任务（done 或 idle 且当前会话有有效 completion_seq）。 */
   recentlyDone: boolean;
   chatMode: 'chat' | 'terminal';
+  /** 主对话省略。只传类型，不传 Codex 的线程标识。 */
+  codexThread?: 'side' | 'review';
   /** 只在运行中且找到对话记录时有：这一轮第几步（开头读不到时为 null）和开始时间。 */
   turn?: { steps: number | null; startedAt: number | null };
 }
@@ -217,6 +219,7 @@ export type ChatItem = (
 
 export interface ChatPage {
   mode: 'chat';
+  codexThread?: 'side';
   items: ChatItem[];
   before: number | null;
   end: number;
@@ -256,7 +259,7 @@ export interface PendingInputs {
 
 /** 显示不了对话的原因。只传代码，说明文字由手机按当前语言显示。 */
 export const TRANSCRIPT_REASONS = [
-  'claudeMissing', 'noConversation', 'codexNoId', 'codexUnconfirmed', 'codexBusy', 'codexMissing',
+  'claudeMissing', 'noConversation', 'codexNoId', 'codexUnconfirmed', 'codexBusy', 'codexMissing', 'codexReview',
   'agyUnreported', 'agyMissing', 'unsupported',
 ] as const;
 export type TranscriptReason = (typeof TRANSCRIPT_REASONS)[number];
@@ -290,6 +293,8 @@ export interface Dialog {
 
 export interface ScreenSnapshot {
   paneId: string;
+  /** 需要手动操作时绑定用户看到的当前画面，包含光标位置和选中状态。 */
+  frameId?: string;
   text: string;
   revision: number;
   dialog: Dialog | null;
@@ -301,6 +306,9 @@ export interface ScreenSnapshot {
 export type ClientKey =
   | 'Esc' | 'Enter' | 'Up' | 'Down' | 'Left' | 'Right' | 'Tab' | 'ShiftTab' | 'Backspace' | 'CtrlC'
   | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | 'y' | 'n';
+
+export const DIALOG_KEYS = ['Up', 'Down', 'Left', 'Right', 'Tab', 'Backspace', 'Esc', 'Enter', 'y', 'n'] as const;
+export type DialogInput = { key: typeof DIALOG_KEYS[number] } | { text: string };
 
 export type ClientMsg =
   | { type: 'watch'; paneId: string | null; terminal: boolean; viewport?: true; after?: number; transcriptId?: string }

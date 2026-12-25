@@ -9,6 +9,8 @@ export interface PageState {
   reason: string;
   /** 写操作要带的 agent 标识；没确认时为 null。 */
   agentId: string | null;
+  /** 侧边对话的匿名记录标识，用于隔离手机草稿。 */
+  sideId?: string;
   view: PageView;
   /** 用户上一次主动选的是对话页（默认是）：对话确认下来后据此切回对话页。 */
   preferChat: boolean;
@@ -16,13 +18,13 @@ export interface PageState {
   terminalPending: boolean;
 }
 
-type Page = { mode: 'chat' } | { mode: 'terminal'; reason: string };
+type Page = { mode: 'chat'; codexThread?: 'side'; transcriptId?: string } | { mode: 'terminal'; reason: string };
 
 export type PageEvent =
   /** 重新加载对话（例如对话记录换了）。 */
   | { type: 'reload' }
   /** 加载完成。panelOpen：此刻指令面板是否开着。 */
-  | { type: 'loaded'; page: Page; agentId: string | null; panelOpen: boolean }
+  | { type: 'loaded'; page: Page; agentId: string | null; panelOpen: boolean; blocked?: boolean }
   | { type: 'failed' }
   /** 页面停在终端时，列表状态变了，再问一次服务器。 */
   | { type: 'probed'; page: Page; agentId: string | null; panelOpen: boolean }
@@ -48,8 +50,12 @@ export function pageReducer(s: PageState, e: PageEvent): PageState {
     case 'failed':
       return { ...s, load: 'failed' };
     case 'loaded': {
-      const ready = { ...s, load: 'ready' as const, agentId: e.agentId };
+      const ready = { ...s, load: 'ready' as const, agentId: e.agentId,
+        sideId: e.page.mode === 'chat' && e.page.codexThread === 'side' ? e.page.transcriptId : undefined };
       if (e.page.mode === 'chat') return { ...ready, reason: '' };
+      if (e.page.reason === 'codexReview' || (e.blocked && s.preferChat)) {
+        return { ...ready, view: 'chat', reason: e.page.reason, terminalPending: false };
+      }
       // 新 agent 还没有对话：留在对话页，可以直接发第一条消息，记录写出后自动加载
       if (e.page.reason === 'noConversation') return { ...ready, reason: e.page.reason };
       return e.panelOpen
@@ -57,8 +63,9 @@ export function pageReducer(s: PageState, e: PageEvent): PageState {
         : { ...ready, reason: e.page.reason, view: 'terminal' };
     }
     case 'probed':
-      if (e.page.mode === 'terminal') return { ...s, reason: e.page.reason, agentId: e.agentId };
-      return { ...s, reason: '', agentId: e.agentId, view: returnsToChat(s, e.panelOpen) ? 'chat' : s.view };
+      if (e.page.mode === 'terminal') return { ...s, reason: e.page.reason, agentId: e.agentId, sideId: undefined };
+      return { ...s, reason: '', agentId: e.agentId, sideId: e.page.codexThread === 'side' ? e.page.transcriptId : undefined,
+        view: returnsToChat(s, e.panelOpen) ? 'chat' : s.view };
     case 'chatConfirmed':
       return s.preferChat ? { ...s, view: 'chat' } : s;
     case 'chose':

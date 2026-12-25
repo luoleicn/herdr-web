@@ -29,8 +29,10 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
   // 已经为哪个列表状态重新加载过一次对话：避免同一状态下反复加载
   const chatReloadKey = useRef<string | null>(null);
   const live = liveState.value;
-  const probeKey = `${live}|${agent?.status ?? ''}|${agent?.title ?? ''}|${agent?.chatMode ?? ''}`;
+  const probeKey = `${live}|${agent?.status ?? ''}|${agent?.title ?? ''}|${agent?.chatMode ?? ''}|${agent?.codexThread ?? ''}`;
   const lastProbeKey = useRef(probeKey);
+  const blocked = useRef(false);
+  blocked.current = agent?.status === 'blocked';
 
   function reload() {
     generation.current++;
@@ -59,7 +61,7 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
           store.setInitial(r);
           props.live.watch(paneId, current.showScreen, () => store.cursor(), current.viewport);
         }
-        dispatch({ type: 'loaded', page: r, agentId: r.agentId, panelOpen: current.viewport });
+        dispatch({ type: 'loaded', page: r, agentId: r.agentId, panelOpen: current.viewport, blocked: blocked.current });
       })
       .catch(() => {
         if (cancelled || started !== generation.current) return;
@@ -77,6 +79,18 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
   // 页面打开后，窗格的对话可能才确认下来（例如发出第一条消息之后）。列表说能看对话、页面却还停在终端时重新加载一次；
   // 按当前状态判断，而不是只看"终端变成对话"那一下：/chat 的回复可能比列表的变化晚到。
   useEffect(() => {
+    if (loadState === 'ready' && reason && blocked.current && page.preferChat && view === 'terminal') {
+      dispatch({ type: 'chatConfirmed' });
+    }
+    // 自动审批不订阅对话记录，依靠现有列表更新发现切换和新的待确认请求。
+    if (loadState === 'ready' && agent?.kind === 'codex' &&
+        (agent.codexThread === 'review' || reason === 'codexReview') &&
+        (agent.codexThread !== 'review' || reason !== 'codexReview' || (agentId !== null) !== blocked.current) &&
+        chatReloadKey.current !== probeKey) {
+      chatReloadKey.current = probeKey;
+      reload();
+      return;
+    }
     if (agent?.chatMode === 'chat' && reason && loadState === 'ready' && chatReloadKey.current !== probeKey) {
       chatReloadKey.current = probeKey;
       dispatch({ type: 'chatConfirmed' });
@@ -105,7 +119,7 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
     return () => {
       cancelled = true;
     };
-  }, [agent?.chatMode, loadState, agentId, probeKey, live, paneId, props.live, reason, store]);
+  }, [agent?.chatMode, loadState, agentId, probeKey, live, paneId, props.live, reason, store, page.preferChat]);
 
   useEffect(() => () => {
     props.live.watch(null, false);

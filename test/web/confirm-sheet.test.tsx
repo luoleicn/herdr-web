@@ -28,7 +28,7 @@ describe('ConfirmSheet', () => {
   it('sheet zh labels', async () => {
     const chosen: string[] = [];
     const { container, getByText } = render(
-      <ConfirmSheet dialog={claudeDialog} agentKind="claude" onChoose={async (k) => void chosen.push(k)} onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+      <ConfirmSheet dialog={claudeDialog} agentKind="claude" onChoose={async (k) => void chosen.push(k)} onRejectWithMessage={noop} onManual={() => {}} />,
     );
     expect([...container.querySelectorAll('.btns .btn')].map((b) => b.textContent)).toEqual(['允许', '本会话都允许', '拒绝']);
     expect(getByText('需要你确认')).toBeTruthy();
@@ -40,7 +40,7 @@ describe('ConfirmSheet', () => {
   it('preserves the scope of agent approval options in English', () => {
     setLanguage('en');
     const { getByRole, getByText } = render(
-      <ConfirmSheet dialog={claudeDialog} agentKind="claude" onChoose={noop} onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+      <ConfirmSheet dialog={claudeDialog} agentKind="claude" onChoose={noop} onRejectWithMessage={noop} onManual={() => {}} />,
     );
     expect(getByText('Review required')).toBeTruthy();
     expect(getByRole('button', { name: 'Allow' })).toBeTruthy();
@@ -50,7 +50,7 @@ describe('ConfirmSheet', () => {
 
   it('hides the options after a choice until a new dialog arrives', async () => {
     const { container, getByText, findByText } = render(
-      <ConfirmSheet dialog={claudeDialog} agentKind="claude" onChoose={async () => {}} onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+      <ConfirmSheet dialog={claudeDialog} agentKind="claude" onChoose={async () => {}} onRejectWithMessage={noop} onManual={() => {}} />,
     );
     fireEvent.click(getByText('允许'));
     await findByText('已发送，等待 agent 继续…');
@@ -60,7 +60,7 @@ describe('ConfirmSheet', () => {
   it('shows dialog_changed as a refresh hint and keeps the options', async () => {
     const { ApiError } = await import('../../src/web/api.js');
     const { container, getByText, findByText } = render(
-      <ConfirmSheet dialog={claudeDialog} agentKind="claude" onChoose={async () => { throw new ApiError(409, 'dialog_changed'); }} onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+      <ConfirmSheet dialog={claudeDialog} agentKind="claude" onChoose={async () => { throw new ApiError(409, 'dialog_changed'); }} onRejectWithMessage={noop} onManual={() => {}} />,
     );
     fireEvent.click(getByText('允许'));
     await findByText('确认内容已经变了，请看清新的内容再选');
@@ -79,7 +79,7 @@ describe('ConfirmSheet', () => {
   it('the typed-answer option opens the text box instead of choosing', async () => {
     const chosen: string[] = [];
     const { container, getByText } = render(
-      <ConfirmSheet dialog={question} agentKind="claude" onChoose={async (k) => void chosen.push(k)} onAnswer={noop} onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+      <ConfirmSheet dialog={question} agentKind="claude" onChoose={async (k) => void chosen.push(k)} onAnswer={noop} onRejectWithMessage={noop} onManual={() => {}} />,
     );
     fireEvent.click(getByText('自己输入回答'));
     const input = container.querySelector('textarea')!;
@@ -93,7 +93,7 @@ describe('ConfirmSheet', () => {
     let rejected = 0;
     const { container, findByText } = render(
       <ConfirmSheet dialog={question} agentKind="claude" onChoose={noop} onAnswer={async (k, t) => void answered.push([k, t])}
-        onRejectWithMessage={async () => void rejected++} onOpenTerminal={() => {}} />,
+        onRejectWithMessage={async () => void rejected++} onManual={() => {}} />,
     );
     const input = container.querySelector('textarea')!;
     expect(input.getAttribute('placeholder')).toBe('输入你的回答…');
@@ -121,7 +121,7 @@ describe('ConfirmSheet', () => {
     const submitted: Array<string | undefined> = [];
     const { container, getByText, findByText } = render(
       <ConfirmSheet dialog={fruit} agentKind="claude" onChoose={async (k) => void chosen.push(k)} onSubmit={async (t) => void submitted.push(t)}
-        onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+        onRejectWithMessage={noop} onManual={() => {}} />,
     );
     expect([...container.querySelectorAll('.btns .btn')].map((b) => b.textContent)).toEqual(['☐ Apple', '☑ Pear', 'Chat about this', '提交']);
     fireEvent.click(getByText('☐ Apple'));
@@ -139,7 +139,7 @@ describe('ConfirmSheet', () => {
       let rejected = 0;
       const { container, getByText, findByText, unmount } = render(
         <ConfirmSheet dialog={fruit} agentKind="claude" onChoose={noop} onSubmit={async (t) => void submitted.push(t)}
-          onRejectWithMessage={async () => void rejected++} onOpenTerminal={() => {}} />,
+          onRejectWithMessage={async () => void rejected++} onManual={() => {}} />,
       );
       fireEvent.input(container.querySelector('textarea')!, { target: { value: ' 补充\n123 ' } });
       fireEvent.click(button === 'send' ? container.querySelector('.send')! : getByText('提交'));
@@ -150,22 +150,22 @@ describe('ConfirmSheet', () => {
     }
   });
 
-  it('a choice that did not take keeps the options and offers the terminal', async () => {
+  it('a choice that did not take keeps the options and offers inline controls', async () => {
     const { ApiError } = await import('../../src/web/api.js');
     let opened = 0;
     const { container, getByText, findByText } = render(
-      <ConfirmSheet dialog={question} agentKind="claude" onChoose={async () => { throw new ApiError(409, 'dialog_choice_incomplete'); }} onRejectWithMessage={noop} onOpenTerminal={() => opened++} />,
+      <ConfirmSheet dialog={question} agentKind="claude" onChoose={async () => { throw new ApiError(409, 'dialog_choice_incomplete'); }} onRejectWithMessage={noop} onManual={() => opened++} />,
     );
     fireEvent.click(getByText('Postgres'));
-    await findByText('没有选上：这道题可能要多选或输入文字，请到终端里继续');
+    await findByText('选择尚未完成，请在下方继续。');
     expect(container.querySelectorAll('.btns .btn')).toHaveLength(2);
-    fireEvent.click(getByText('去终端视图处理'));
+    fireEvent.click(getByText('手动选择'));
     expect(opened).toBe(1);
   });
 
   it('shows the options again when a sent choice is not confirmed in time', async () => {
     const { container, getByText, findByText } = render(
-      <ConfirmSheet dialog={claudeDialog} agentKind="claude" sentTimeoutMs={50} onChoose={noop} onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+      <ConfirmSheet dialog={claudeDialog} agentKind="claude" sentTimeoutMs={50} onChoose={noop} onRejectWithMessage={noop} onManual={() => {}} />,
     );
     fireEvent.click(getByText('允许'));
     await findByText('已发送，等待 agent 继续…');
@@ -175,7 +175,7 @@ describe('ConfirmSheet', () => {
   it('sheet codex placeholder and reject message', async () => {
     const sent: string[] = [];
     const { container } = render(
-      <ConfirmSheet dialog={claudeDialog} agentKind="codex" onChoose={noop} onRejectWithMessage={async (t) => void sent.push(t)} onOpenTerminal={() => {}} />,
+      <ConfirmSheet dialog={claudeDialog} agentKind="codex" onChoose={noop} onRejectWithMessage={async (t) => void sent.push(t)} onManual={() => {}} />,
     );
     const input = container.querySelector('textarea')!;
     expect(input.getAttribute('placeholder')).toBe('或者告诉 Codex 换个做法…');
@@ -187,10 +187,10 @@ describe('ConfirmSheet', () => {
   it('sheet empty options', () => {
     let opened = 0;
     const { container, getByText } = render(
-      <ConfirmSheet dialog={{ title: '需要你确认', detail: '某个界面', options: [] }} agentKind="claude" onChoose={noop} onRejectWithMessage={noop} onOpenTerminal={() => opened++} />,
+      <ConfirmSheet dialog={{ title: '需要你确认', detail: '某个界面', options: [] }} agentKind="claude" onChoose={noop} onRejectWithMessage={noop} onManual={() => opened++} />,
     );
     expect(container.querySelectorAll('.btns .btn')).toHaveLength(0);
-    fireEvent.click(getByText('去终端视图处理'));
+    fireEvent.click(getByText('手动选择'));
     expect(opened).toBe(1);
   });
 
@@ -203,14 +203,14 @@ describe('ConfirmSheet', () => {
       ],
     };
     const { container, unmount } = render(
-      <ConfirmSheet dialog={noInput} agentKind="claude" onChoose={noop} onSubmit={noop} onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+      <ConfirmSheet dialog={noInput} agentKind="claude" onChoose={noop} onSubmit={noop} onRejectWithMessage={noop} onManual={() => {}} />,
     );
     expect(container.querySelector('textarea')).toBeNull();
     unmount();
 
     const submitted: Array<string | undefined> = [];
     const withInput = render(
-      <ConfirmSheet dialog={fruit} agentKind="claude" onChoose={noop} onSubmit={async (v) => void submitted.push(v)} onRejectWithMessage={noop} onOpenTerminal={() => {}} />,
+      <ConfirmSheet dialog={fruit} agentKind="claude" onChoose={noop} onSubmit={async (v) => void submitted.push(v)} onRejectWithMessage={noop} onManual={() => {}} />,
     );
     fireEvent.input(withInput.container.querySelector('textarea')!, { target: { value: 'a\tb\nc' } });
     fireEvent.click(withInput.getByText('提交'));

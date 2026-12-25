@@ -141,6 +141,17 @@ export function ChatView(props: {
   const first = useRef(true);
   const autoLoads = useRef(0);
 
+  // 确认卡展开、键盘升起时保持最新回复可见。正在翻历史时不改变阅读位置。
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (stick.current && !anchor.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
