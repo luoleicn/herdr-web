@@ -42,9 +42,9 @@ export async function assertAgentPane(agents: AgentService, paneId: string): Pro
   return raw;
 }
 
-export async function assertAgentTarget(agents: AgentService, paneId: string, expected: unknown): Promise<RawAgent> {
+export async function assertAgentTarget(agents: AgentService, paneId: string, expected: unknown, dialogOnly = false): Promise<RawAgent> {
   const raw = await assertAgentPane(agents, paneId);
-  if (!isIdentity(expected) || await agents.identity(raw) !== expected) throw new PolicyError('agent_changed');
+  if (!isIdentity(expected) || await agents.identity(raw, dialogOnly) !== expected) throw new PolicyError('agent_changed');
   return raw;
 }
 

@@ -4,6 +4,7 @@ import { relativeTime, statusLabel, turnDuration, turnLine } from '../agents-vie
 import { t } from '../locale';
 import { agentHash, navigate } from '../router';
 import { AgentIcon } from './AgentIcon';
+import { CodexThreadLabel } from './CodexThreadLabel';
 
 export const AgentCard = memo(function AgentCard(props: { agent: AgentSummary; now: number }) {
   const a = props.agent;
@@ -16,8 +17,9 @@ export const AgentCard = memo(function AgentCard(props: { agent: AgentSummary; n
     <div class={cls} role="button" tabIndex={0} onClick={() => navigate(agentHash(a.paneId))}>
       <AgentIcon kind={a.kind} status={a.status} />
       <div class="mid">
-        <div class="tr">
+        <div class={a.codexThread ? 'tr has-thread' : 'tr'}>
           <div class="t">{a.title}</div>
+          {a.codexThread && <CodexThreadLabel mode={a.codexThread} />}
           <span class="time">{time}</span>
         </div>
         <div class="p">

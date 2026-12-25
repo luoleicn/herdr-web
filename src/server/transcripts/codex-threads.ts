@@ -145,6 +145,24 @@ const BY_CWD = "SELECT id, cwd, rollout_path FROM threads WHERE cwd = ? AND arch
 // 批次大小同时限制 SQL 长度、绑定参数数量和同步查询占用时间。
 const SQL_BATCH_SIZE = 32;
 
+// 只有侧边对话需要回查父线程。旧版状态库没有关联列，仍能正常查主对话。
+function attachParents(db: import('node:sqlite').DatabaseSync, rows: Rows): Rows {
+  const sides = rows.filter((row) => row.thread_source === 'tui_side_chat' && typeof row.id === 'string');
+  if (!sides.length) return rows;
+  try {
+    const lookup = db.prepare(`SELECT p.id, p.rollout_path FROM threads s
+      JOIN threads p ON p.id = s.attached_thread_parent_id AND p.cwd = s.cwd
+      WHERE s.id = ? AND p.thread_source = 'user' AND p.archived = 0 LIMIT 2`);
+    for (const side of sides) {
+      const matches = lookup.all(side.id as string);
+      if (matches.length === 1) side.parent = matches[0];
+    }
+  } catch (err) {
+    if (!(err instanceof Error && /no such column/i.test(err.message))) throw err;
+  }
+  return rows;
+}
+
 function queryGroups(db: import('node:sqlite').DatabaseSync, keys: Set<string>, sql: string) {
   const rowsByKey = new Map<string, Rows>();
   const all = [...keys];
@@ -153,7 +171,9 @@ function queryGroups(db: import('node:sqlite').DatabaseSync, keys: Set<string>, 
     const query = batch.map(() => 'SELECT ? AS lookup_key, * FROM (' + sql + ')').join(' UNION ALL ');
     const params = batch.flatMap((key) => sql === BY_ID ? [key, key, key + '~'] : [key, key]);
     for (const key of batch) rowsByKey.set(key, []);
-    for (const row of db.prepare(query).all(...params)) {
+    const rows = db.prepare(query).all(...params);
+    if (sql === BY_ID) attachParents(db, rows);
+    for (const row of rows) {
       if (typeof row.lookup_key === 'string') rowsByKey.get(row.lookup_key)?.push(row);
     }
   }
@@ -191,7 +211,7 @@ export class CodexBatch {
 }
 
 function singleQuery(root: string, kind: 'ids' | 'dirs', key: string): Promise<QueryResult> {
-  return stateQuery(root, (db) => kind === 'ids' ? db.prepare(BY_ID).all(key, key + '~') : db.prepare(BY_CWD).all(key));
+  return stateQuery(root, (db) => kind === 'ids' ? attachParents(db, db.prepare(BY_ID).all(key, key + '~')) : db.prepare(BY_CWD).all(key));
 }
 
 export function screenCandidates(root: string, cwd: string, batch?: CodexBatch) {
@@ -199,14 +219,15 @@ export function screenCandidates(root: string, cwd: string, batch?: CodexBatch) 
 }
 
 export type CodexThreadMatch =
-  | { status: 'found'; path: string; id: string }
+  | { status: 'found'; path: string; id: string; sideParentPath?: string }
+  | { status: 'review' }
   | { status: 'pending' }
   | { status: 'ambiguous' }
   | { status: 'busy' };
 
 /**
- * 按标题里的线程 ID（或前缀）在状态库找线程：恰好一条、属于这个目录的用户线程，
- * 且 rollout_path 指向的文件头与之一致，才算找到。还没写入状态库时是 pending（还没有对话）。
+ * 标题前缀必须唯一。侧边对话只读它自己的文件，父线程只用于确认归属和避免重复恢复。
+ * 审批线程只报告状态，不返回记录路径、ID 或正文。
  */
 export async function findCodexThread(prefix: string, cwd: string, root: string, batch?: CodexBatch): Promise<CodexThreadMatch> {
   const id = prefix.toLowerCase();
@@ -215,10 +236,20 @@ export async function findCodexThread(prefix: string, cwd: string, root: string,
   if (rows === null || rows.length > 1) return { status: 'ambiguous' };
   const [row] = rows;
   if (!row) return { status: 'pending' };
-  if (typeof row.id !== 'string' || typeof row.rollout_path !== 'string' || row.cwd !== cwd || row.thread_source !== 'user') {
+  if (row.thread_source === 'guardian_review') return { status: 'review' };
+  const side = row.thread_source === 'tui_side_chat';
+  if (typeof row.id !== 'string' || typeof row.rollout_path !== 'string' || row.cwd !== cwd || (!side && row.thread_source !== 'user')) {
     return { status: 'ambiguous' };
   }
   const path = await resolveTranscriptFile(row.rollout_path, root);
   const meta = path && await metadata(path, root);
-  return path && meta && meta.id === row.id && meta.cwd === cwd ? { status: 'found', path, id: row.id } : { status: 'ambiguous' };
+  if (!path || !meta || meta.id !== row.id || meta.cwd !== cwd) return { status: 'ambiguous' };
+  if (!side) return { status: 'found', path, id: row.id };
+  const parent = row.parent;
+  if (meta.thread_source !== 'tui_side_chat' || !isObj(parent) || typeof parent.rollout_path !== 'string' ||
+      typeof parent.id !== 'string' || parent.id === row.id) return { status: 'ambiguous' };
+  const sideParentPath = await resolveTranscriptFile(parent.rollout_path, root);
+  const parentMeta = sideParentPath && await metadata(sideParentPath, root);
+  if (!sideParentPath || !parentMeta || parentMeta.id !== parent.id || parentMeta.cwd !== cwd) return { status: 'ambiguous' };
+  return { status: 'found', path, id: row.id, sideParentPath };
 }

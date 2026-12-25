@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { ClientKey, ScreenSnapshot } from '../shared/types';
+import type { ClientKey, DialogInput, ScreenSnapshot } from '../shared/types';
 import { codexInputVisible, codexModelMenu, slashCommand } from '../shared/slash-command';
 import { t } from './locale';
 import { api, ApiError, OfflineError } from './api';
@@ -13,13 +13,17 @@ function matchingScreen(snap: ScreenSnapshot | null, paneId: string, viewport: b
 export function useAgentTerminal(props: AgentContext) {
   const { paneId, agent } = props;
   const [command, setCommand] = useState<{ name: string; outcome: 'sent' | 'unknown' | 'needs-input'; model: boolean } | null>(null);
-  const viewport = command !== null;
+  const blocked = agent?.status === 'blocked';
+  const [controls, setControls] = useState<'fallback' | 'requested' | null>(null);
+  const manual = controls !== null && blocked;
+  const setManualOpen = (open: boolean) => setControls(open ? 'requested' : null);
+  const viewport = command !== null || manual;
   const chat = useAgentChat(props, viewport);
   const { page: { view, agentId }, request, showScreen, dispatch } = chat;
   const agentIdRef = useRef<string | null>(null);
   agentIdRef.current = agentId;
-  const latestView = useRef({ view, command });
-  latestView.current = { view, command };
+  const latestView = useRef({ view, command, manual });
+  latestView.current = { view, command, manual };
   const modelMenuSeen = useRef<typeof command>(null);
   // 单发 "/" 只打开 agent 的指令菜单；没在菜单里确认（回车/Tab）就离开时，要把输入框里的 "/" 删掉
   const slashChosen = useRef(false);
@@ -30,7 +34,6 @@ export function useAgentTerminal(props: AgentContext) {
   }, [paneId, props.live]);
 
   // 打开指令结果、终端或确认卡片时，先主动拉一次画面。
-  const blocked = agent?.status === 'blocked';
   async function refreshScreen(viewport: boolean, active: () => boolean) {
     const before = screen.peek();
     const dialogOnly = !showScreen && !viewport;
@@ -59,6 +62,28 @@ export function useAgentTerminal(props: AgentContext) {
 
   const scr = matchingScreen(screen.value, paneId, viewport, !showScreen);
   const dialog = blocked && !command ? scr?.dialog ?? null : null;
+  useEffect(() => {
+    if (!blocked || view !== 'chat') setControls(null);
+    else if (dialog) setControls((current) =>
+      current === 'requested' ? current : dialog.options.length === 0 ? 'fallback' : null);
+  }, [blocked, view, dialog]);
+  useEffect(() => {
+    if (chat.page.sideId && (command?.name === '/side' || command?.name === '/btw')) setCommand(null);
+  }, [chat.page.sideId, command]);
+
+  async function refreshPrompt() {
+    const id = agentId;
+    await refreshScreen(true, () => agentIdRef.current === id && latestView.current.manual && latestView.current.view === 'chat');
+  }
+
+  async function sendPromptInput(input: DialogInput, frameId: string) {
+    if (!manual || !frameId || scr?.frameId !== frameId) throw new ApiError(409, 'dialog_changed');
+    try {
+      await api.dialogInput(paneId, input, target(), frameId);
+    } finally {
+      await refreshPrompt().catch(() => undefined);
+    }
+  }
   const codexModel = command?.model && agent?.kind === 'codex';
   const modelMenu = codexModel && scr ? codexModelMenu(scr.text) : null;
   const commandNotice = command?.outcome === 'needs-input'
@@ -92,6 +117,7 @@ export function useAgentTerminal(props: AgentContext) {
 
   function openView(next: 'chat' | 'terminal') {
     closeCommand();
+    setManualOpen(false);
     dispatch({ type: 'chose', view: next });
   }
 
@@ -145,5 +171,5 @@ export function useAgentTerminal(props: AgentContext) {
   }
 
   return { chat, scr, dialog, command, commandNotice, modelMenu, target, openView,
-    sendInput, sendKey, sendMenuKey, closeCommand, reconfirm };
+    sendInput, sendKey, sendMenuKey, closeCommand, reconfirm, manual, setManualOpen, sendPromptInput, refreshPrompt };
 }

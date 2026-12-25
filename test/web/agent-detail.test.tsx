@@ -611,7 +611,7 @@ describe('AgentDetail', () => {
     await page.findByText('Updated?');
     finish();
     await page.findByText(/文字可能已填入/);
-    expect(page.getByRole('button', { name: '终端' }).getAttribute('aria-pressed')).toBe('true');
+    expect(page.getByRole('button', { name: '对话' }).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('answers a question in your own words and submits a multi-select through their own routes', async () => {

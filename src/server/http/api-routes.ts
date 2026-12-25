@@ -2,7 +2,7 @@ import { agentWrites } from './agent-writes.js';
 import { homedir } from 'node:os';
 import { attachmentLine, MAX_ATTACHMENTS, type UploadStore } from '../uploads/store.js';
 import type { FastifyPluginAsync } from 'fastify';
-import { isLaunchKind, type PendingAttachment } from '../../shared/types.js';
+import { DIALOG_KEYS, isLaunchKind, type PendingAttachment } from '../../shared/types.js';
 import { UsageService } from '../usage/service.js';
 import { queryUserTask } from '../usage/user-task.js';
 import { slashCommand } from '../../shared/slash-command.js';
@@ -15,7 +15,7 @@ import type { SessionStore } from '../auth/sessions.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
 import { PolicyError, assertAgentPane, assertAgentTarget, textParam, toHerdrKeys } from '../policy.js';
 import { dialogActions } from './dialog-actions.js';
-import { readDialogScreen, readScreen } from '../screen.js';
+import { dialogFrameId, readDialogScreen, readPromptFrame, readScreen } from '../screen.js';
 import { FORMATS, TranscriptChangedError, readPage } from '../transcripts/paging.js';
 import { UploadExpired } from '../uploads/files.js';
 import { openImage } from '../transcripts/image-files.js';
@@ -90,7 +90,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       return reply.code(500).send({ error: 'internal' });
     });
 
-    const { write, dispatch, prepareSlashInput, flush } = agentWrites(d);
+    const { write, dispatch, prepareSlashInput, switchCodexChat, flush } = agentWrites(d);
     const { checkDialog, choose, answer, submit } = dialogActions(d.herdr, dispatch, d.choiceWaitMs);
     app.addHook('onClose', async () => flush());
 
@@ -123,7 +123,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       const images = { paneId: r.raw.pane_id, cwd: r.raw.cwd, format: r.transcript.format, uploadRoot: d.config.paths.uploadDir };
       const tools = req.headers['x-herdr-compact'] === '1' ? images : undefined;
       const page = await readPage(r.transcript, FORMATS[r.transcript.format], { before, transcriptId, images, tools });
-      return { ...page, agentId: r.agentId };
+      return { ...page, agentId: r.agentId, ...(r.transcript.sideParentPath ? { codexThread: 'side' } : {}) };
     });
 
     // 标识放在请求头，避免在访问日志中出现。只从当前窗格已确认的对话读取。
@@ -185,8 +185,17 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
 
     app.get<PaneParams & { Querystring: { view?: string } }>('/api/agents/:paneId/screen', async (req) => {
       const raw = await assertAgentPane(d.agents, req.params.paneId);
+      if (await d.agents.isReview(raw) && (raw.agent_status !== 'blocked' ||
+          (req.query.view !== 'visible' && req.headers['x-herdr-compact'] !== '1'))) throw new PolicyError('agent_changed');
       if (req.headers['x-herdr-compact'] === '1' && req.query.view !== 'visible') return readDialogScreen(d.herdr, raw);
       return readScreen(d.herdr, raw, req.query.view === 'visible');
+    });
+
+    app.post<PaneParams & { Body: { target?: unknown } }>('/api/agents/:paneId/side-chat', (req) => {
+      const target = req.body?.target;
+      if (target !== 'main' && target !== 'side') throw new PolicyError('bad_request');
+      return write(req, 'side-chat', (markTouched) =>
+        switchCodexChat(req.params.paneId, req.headers['x-herdr-agent'], target, markTouched));
     });
 
     app.post<PaneParams & { Body: { text?: unknown; attachments?: unknown; lang?: unknown } }>('/api/agents/:paneId/prompt', (req) => {
@@ -228,14 +237,34 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       }, ids.length ? { attachments: ids.length } : {});
     });
 
+    // 不能还原成标准选项的提问：每次只传一个动作，按键前核对用户所见的完整画面（含高亮）。
+    app.post<PaneParams & { Body: { frameId?: unknown; key?: unknown; text?: unknown } }>(
+      '/api/agents/:paneId/dialog-input',
+      (req) => write(req, 'dialog-input', async (markTouched) => {
+        const { frameId, key, text } = req.body ?? {};
+        if (!isIdentity(frameId) || (text === undefined) === (key === undefined)) throw new PolicyError('bad_request');
+        if (key !== undefined && !DIALOG_KEYS.some((k) => k === key)) throw new PolicyError('bad_key');
+        const input = text === undefined ? null : textParam(text, ANSWER_MAX, { multiline: false });
+        const raw = await assertAgentTarget(d.agents, req.params.paneId, req.headers['x-herdr-agent'], true);
+        if (raw.agent_status !== 'blocked') throw new OperationError('dialog_changed', 409);
+        const frame = await readPromptFrame(d.herdr, raw.pane_id);
+        if (!frame.text.trim() || frameId !== dialogFrameId(raw.pane_id, frame.text)) throw new OperationError('dialog_changed', 409);
+        if (input !== null) {
+          await dispatch(markTouched, 'pane.send_text', { pane_id: raw.pane_id, text: input });
+        } else {
+          await dispatch(markTouched, 'agent.send_keys', { target: raw.pane_id, keys: toHerdrKeys([key]) });
+        }
+      }),
+    );
+
     app.post<PaneParams & { Body: { keys?: unknown; dialog?: { id?: unknown } } }>(
       '/api/agents/:paneId/keys',
       (req) => write(req, 'keys', async (markTouched) => {
         const keys = toHerdrKeys(req.body?.keys);
         const paneId = req.params.paneId;
         // 先确认是 agent 的 pane，再读它的画面
-        const raw = await assertAgentTarget(d.agents, paneId, req.headers['x-herdr-agent']);
         const seen = req.body?.dialog;
+        const raw = await assertAgentTarget(d.agents, paneId, req.headers['x-herdr-agent'], seen !== undefined);
         const now = await checkDialog(raw, seen);
         const [key] = keys;
         if (now) {
@@ -254,7 +283,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         if (typeof key !== 'string' || !/^[1-9]$/.test(key) || req.body?.dialog === undefined) throw new PolicyError('bad_request');
         // 选择题的输入框只有一行：换行会被当成提交
         const text = textParam(req.body?.text, ANSWER_MAX, { multiline: false });
-        const raw = await assertAgentTarget(d.agents, req.params.paneId, req.headers['x-herdr-agent']);
+        const raw = await assertAgentTarget(d.agents, req.params.paneId, req.headers['x-herdr-agent'], true);
         const now = (await checkDialog(raw, req.body.dialog))!;
         if (now.dialog.multiSelect || !now.dialog.options.some((o) => o.key === key && o.role === 'input')) throw new PolicyError('bad_request');
         await answer(markTouched, raw.pane_id, key, text, now);
@@ -267,11 +296,11 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         if (req.body?.dialog === undefined) throw new PolicyError('bad_request');
         // 可选的补充回答：填进「Type something」行，和勾选一起提交；那一行只有一行
         const text = req.body.text === undefined ? null : textParam(req.body.text, ANSWER_MAX, { multiline: false });
-        const raw = await assertAgentTarget(d.agents, req.params.paneId, req.headers['x-herdr-agent']);
+        const raw = await assertAgentTarget(d.agents, req.params.paneId, req.headers['x-herdr-agent'], true);
         const now = (await checkDialog(raw, req.body.dialog))!;
         if (!now.dialog.multiSelect) throw new PolicyError('bad_request');
         await submit(markTouched, raw.pane_id, now, text, async () => {
-          const current = await assertAgentTarget(d.agents, raw.pane_id, req.headers['x-herdr-agent']);
+          const current = await assertAgentTarget(d.agents, raw.pane_id, req.headers['x-herdr-agent'], true);
           if (current.agent_status !== 'blocked') throw new OperationError('dialog_changed', 409);
         });
       }),

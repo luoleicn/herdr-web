@@ -188,6 +188,7 @@ export class WatchPoll {
   private async tickView(c: Client, w: Watch, reads: WatchReads): Promise<void> {
     const agent = this.feed.agents.get(w.paneId);
     const status = agent?.status ?? null;
+    if (agent?.codexThread === 'review' && (status !== 'blocked' || (w.terminal && !w.viewport))) return;
     if (!w.terminal && status === 'working') {
       const vis = await sharedRead(reads.visible, w.paneId, () => readVisibleResult(this.d.herdr, w.paneId)).catch(() => null);
       if (vis) {

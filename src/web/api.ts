@@ -7,6 +7,7 @@ import type {
   ClientKey,
   CreatedWorkspace,
   DirListing,
+  DialogInput,
   LaunchKind,
   LaunchOptions,
   ScreenSnapshot,
@@ -236,6 +237,8 @@ export const api = {
   chat: (paneId: string, older?: Pick<ChatCursor, 'transcriptId'> & { before: number }) =>
     apiFetch<AgentPage>(`${pane(paneId)}/chat${older ? `?before=${older.before}&transcriptId=${encodeURIComponent(older.transcriptId)}` : ''}`, { headers: compactHeaders }),
   changes: (paneId: string) => apiFetch<ChangesResponse>(`${pane(paneId)}/changes`),
+  switchCodexChat: (paneId: string, target: 'side' | 'main', agentId: string) =>
+    post<Ok>(`${pane(paneId)}/side-chat`, { target }, agentId),
   usage: (paneId: string, agentId: string, refresh: boolean) =>
     apiFetch<UsageSnapshot>(`${pane(paneId)}/usage${refresh ? '?refresh=1' : ''}`, {
       headers: { 'x-herdr-agent': agentId }, signal: AbortSignal.timeout(20_000),
@@ -248,6 +251,8 @@ export const api = {
   prompt: (paneId: string, text: string, agentId: string, attachments?: string[]) =>
     post<Ok>(`${pane(paneId)}/prompt`, attachments?.length ? { text, attachments, lang: language.value } : { text }, agentId),
   upload: uploadAttachment,
+  dialogInput: (paneId: string, input: DialogInput, agentId: string, frameId: string) =>
+    post<Ok>(`${pane(paneId)}/dialog-input`, { ...input, frameId }, agentId),
   keys: (paneId: string, keys: ClientKey[], agentId: string, dialog?: { id: string }) =>
     post<Ok>(`${pane(paneId)}/keys`, dialog ? { keys, dialog } : { keys }, agentId),
   text: (paneId: string, text: string, agentId: string) => post<Ok>(`${pane(paneId)}/text`, { text }, agentId),

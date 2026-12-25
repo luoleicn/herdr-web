@@ -12,6 +12,9 @@ interface Props {
   agentId: string;
   kind: LaunchKind;
   ready: boolean;
+  side: boolean;
+  switchHint?: string;
+  onSwitch(): void;
   onClose(): void;
   onNewChat(): void;
   onNative(command: string): void;
@@ -124,10 +127,26 @@ export function ChatActions(props: Props) {
       onCancel={(e) => { e.preventDefault(); props.onClose(); }}>
       {usage ? <Usage {...props} /> : (
         <div tabIndex={-1}>
-          <button type="button" disabled={!props.ready} onClick={props.onNewChat}>
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
-            {t('newChat')}
-          </button>
+          {!props.side && (
+            <button type="button" disabled={!props.ready} onClick={props.onNewChat}>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+              {t('newChat')}
+            </button>
+          )}
+          {props.kind === 'codex' && (
+            <button type="button" disabled={!!props.switchHint} onClick={props.onSwitch}
+              aria-label={t(props.side ? 'backToMain' : 'sideChat')} aria-describedby={props.switchHint ? 'switch-hint' : undefined}>
+              <svg aria-hidden="true" viewBox="0 0 24 24" stroke-linejoin="round">
+                {props.side ? <path d="M10 5 4 11l6 6M4 11h10a6 6 0 0 1 6 6v2" /> : <>
+                  <circle cx="6" cy="5" r="2.4" /><circle cx="6" cy="19" r="2.4" /><circle cx="18" cy="7" r="2.4" />
+                  <path d="M6 7.4v9.2M6 16c0-5 12-1 12-6.6" />
+                </>}
+              </svg>
+              <span>{t(props.side ? 'backToMain' : 'sideChat')}
+                {props.switchHint && <small id="switch-hint">{props.switchHint}</small>}
+              </span>
+            </button>
+          )}
           <button type="button" onClick={() => setUsage(true)}>
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 19V5M4 19h16M9 15v-4m5 4V5m5 10V8" /></svg>
             {t('usage')}

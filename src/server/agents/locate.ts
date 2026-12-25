@@ -9,7 +9,7 @@ import { type CodexBatch, codexTitleThreadId, findCodexThread, matchCodexScreen 
 import { insideDirectory, resolveTranscriptFile } from '../transcripts/file.js';
 
 /** threadId：Codex 对话的线程 ID，只留在工作站。 */
-export type TranscriptRef = { format: 'claude' | 'codex' | 'agy'; path: string; root: string; threadId?: string } | { format: null; reason: TranscriptReason };
+export type TranscriptRef = { format: 'claude' | 'codex' | 'agy'; path: string; root: string; threadId?: string; sideParentPath?: string } | { format: null; reason: TranscriptReason };
 
 /** 这些情况多半很快就会好（记录还没写出、状态库正忙）：缓存只留一小会儿，好了马上能看到对话。 */
 const PENDING_REASONS: ReadonlySet<TranscriptReason> = new Set(['noConversation', 'codexBusy', 'agyMissing']);
@@ -74,7 +74,9 @@ export async function locateTranscript(agent: RawAgent, ctx: LocateContext): Pro
     const titleId = codexTitleThreadId(agent.terminal_title_stripped);
     if (titleId) {
       const r = await findCodexThread(titleId, agent.cwd, root, ctx.codexBatch);
-      if (r.status === 'found') return { format: 'codex', path: r.path, root, threadId: r.id };
+      if (r.status === 'found') return { format: 'codex', path: r.path, root, threadId: r.id,
+        ...(r.sideParentPath ? { sideParentPath: r.sideParentPath } : {}) };
+      if (r.status === 'review') return { format: null, reason: 'codexReview' };
       if (r.status === 'pending') return { format: null, reason: 'noConversation' };
       return { format: null, reason: r.status === 'busy' ? 'codexBusy' : 'codexUnconfirmed' };
     }

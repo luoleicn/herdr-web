@@ -10,6 +10,16 @@ const records = readFileSync(resolve(import.meta.dirname, '../fixtures/codex/rol
   .map((l) => JSON.parse(l) as unknown);
 
 describe('codex transcript', () => {
+  it('hides the side chat boundary from the chat and prompt detector, keeping the actual question', () => {
+    const row = (text: string) => ({ type: 'response_item', payload: { type: 'message', role: 'user', content: text } });
+    const marker = row('Side conversation boundary.\n\nEverything before this boundary is inherited history. Fixture only.');
+    expect(isCodexPromptRecord(marker)).toBe(false);
+    expect(parseCodexRecords([marker])).toEqual([]);
+    expect(parseCodexRecords([marker, row('Side conversation boundary. What is it?')])).toMatchObject([
+      { kind: 'user', text: 'Side conversation boundary. What is it?' },
+    ]);
+  });
+
   it('parses basic rollout', () => {
     const items = parseCodexRecords(records);
     expect(items.map((i) => i.kind)).toEqual(['user', 'assistant', 'tool', 'tool', 'assistant']);

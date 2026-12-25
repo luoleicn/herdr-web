@@ -75,7 +75,7 @@ async function setup(agents: RawAgent[], extra: Record<string, (p: any) => unkno
     plugins: [apiRoutes({ agents: agentsSvc, herdr, audit: auth.audit, config, sessions: auth.sessions, devices: auth.devices, usage, uploads, choiceWaitMs: 300, errorLog: createErrorLog({ write: (l) => logged.push(l) }) })],
   });
   const cookie = loginCookie(auth);
-  return { app, state, cookie, config, uploads };
+  return { app, state, cookie, config, uploads, agentsSvc };
 }
 
 const W = (cookie: string) => ({ ...ORIGIN, cookie });
@@ -84,7 +84,7 @@ const pixelPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A
 // 标题只显示前 29 个字符，合成 ID 要在这一段里就不同
 const CODEX_ID = (n: number) => `0190aaaa-bbbb-7ccc-8ddd-${String(n).padStart(4, '0')}eeeeeeee`;
 const titled = (name: string, n: number) => `${name ? `${name} | ` : ''}p | ${CODEX_ID(n).slice(0, 29)}...`;
-type CodexThread = { id: string; reply: string; users?: string[]; cwd?: string; file?: string };
+type CodexThread = { id: string; reply: string; users?: string[]; cwd?: string; file?: string; source?: string; parent?: string };
 /** 合成的 Codex 主目录：每个线程一份对话文件，加一张 threads 表。 */
 async function codexThreads(config: ReturnType<typeof testConfig>, threads: CodexThread[]) {
   const { DatabaseSync } = await import('node:sqlite');
@@ -92,14 +92,14 @@ async function codexThreads(config: ReturnType<typeof testConfig>, threads: Code
   const root = config.paths.codexSessions = join(home, 'sessions');
   mkdirSync(root, { recursive: true });
   const db = new DatabaseSync(join(home, 'state_9.sqlite'));
-  db.exec('CREATE TABLE threads (id, cwd, name, rollout_path, archived, thread_source, recency_at_ms)');
+  db.exec('CREATE TABLE threads (id, cwd, name, rollout_path, archived, thread_source, recency_at_ms, attached_thread_parent_id)');
   const add = (t: CodexThread) => {
     const file = t.file ?? join(root, `rollout-${t.id}.jsonl`);
     const cwd = t.cwd ?? '/repo/p';
     const message = (role: string, text: string) => ({ type: 'response_item', payload: { type: 'message', role, content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }] } });
-    writeFileSync(file, [{ type: 'session_meta', payload: { id: t.id, cwd, thread_source: 'user' } },
+    writeFileSync(file, [{ type: 'session_meta', payload: { id: t.id, cwd, thread_source: t.source ?? 'user' } },
       ...(t.users ?? []).map((u) => message('user', u)), message('assistant', t.reply)].map((r) => JSON.stringify(r)).join('\n') + '\n');
-    db.prepare("INSERT INTO threads VALUES (?, ?, 'Task', ?, 0, 'user', 1)").run(t.id, cwd, file);
+    db.prepare("INSERT INTO threads VALUES (?, ?, 'Task', ?, 0, ?, 1, ?)").run(t.id, cwd, file, t.source ?? 'user', t.parent ?? null);
   };
   threads.forEach(add);
   return { add, db, root, home };
@@ -727,6 +727,191 @@ describe('agent api', () => {
       expect(changed.items.at(-1).markdown).toBe('新对话的合成回复');
       expect(changed.agentId).not.toBe(page.agentId);
       expect(changed.transcriptId).not.toBe(page.transcriptId);
+    } finally {
+      codex.db.close();
+    }
+  });
+
+  it('follows the active side chat, isolates writes, and never serves automatic review history', async () => {
+    const raw = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: titled('Main', 1) });
+    const { app, cookie, config, agentsSvc } = await setup([raw]);
+    const codex = await codexThreads(config, [
+      { id: CODEX_ID(1), reply: 'main reply' },
+      { id: CODEX_ID(2), reply: 'side reply', source: 'tui_side_chat', parent: CODEX_ID(1) },
+      { id: CODEX_ID(3), reply: 'internal review', source: 'guardian_review' },
+    ]);
+    const chat = async () => (await app.inject({ url: P + '/chat', headers: W(cookie) })).json();
+    const list = async () => (await app.inject({ url: '/herdr/api/agents', headers: W(cookie) })).json().groups[0].agents;
+    const post = (agentId: string, action: string, payload: object) =>
+      app.inject({ url: P + '/' + action, method: 'POST', headers: { ...W(cookie), 'x-herdr-agent': agentId }, payload });
+    try {
+      const main = await chat();
+      raw.terminal_title_stripped = titled('Side', 2);
+      expect(await list()).toMatchObject([{ chatMode: 'chat', codexThread: 'side' }]);
+      const side = await chat();
+      expect(side).toMatchObject({ mode: 'chat', codexThread: 'side', items: [{ markdown: 'side reply' }] });
+      expect(side.agentId).not.toBe(main.agentId);
+      expect(JSON.stringify(side)).not.toContain(CODEX_ID(2));
+      expect((await agentsSvc.liveTranscripts()).running.size).toBe(2);
+      expect((await post(main.agentId, 'prompt', { text: 'old' })).statusCode).toBe(409);
+      expect((await post(side.agentId, 'prompt', { text: 'new' })).statusCode).toBe(200);
+      raw.terminal_title_stripped = titled('internal review', 3);
+      const before = sent('pane.read').length;
+      const cards = await list();
+      expect(cards).toMatchObject([{ codexThread: 'review', preview: '' }]);
+      expect(JSON.stringify(cards)).not.toContain('internal review');
+      expect(await chat()).toEqual({ mode: 'terminal', reason: 'codexReview', agentId: null });
+      expect((await app.inject({ url: P + '/screen', headers: W(cookie) })).statusCode).toBe(409);
+      expect(sent('pane.read')).toHaveLength(before);
+      expect((await post(side.agentId, 'prompt', { text: 'wrong' })).statusCode).toBe(409);
+      raw.agent_status = 'blocked';
+      const review = await chat();
+      expect(review.agentId).toBeTruthy();
+      expect((await post(review.agentId, 'prompt', { text: 'wrong' })).statusCode).toBe(409);
+      expect((await post(review.agentId, 'keys', { keys: ['Enter'] })).statusCode).toBe(409);
+      const screen = await app.inject({ url: P + '/screen?view=visible', headers: W(cookie) });
+      expect((await post(review.agentId, 'dialog-input', { key: 'Down', frameId: screen.json().frameId })).statusCode).toBe(200);
+      expect(sent('agent.prompt').map((call) => call.params.text)).toEqual(['new']);
+    } finally {
+      codex.db.close();
+    }
+  });
+
+  it('requires an unchanged visible prompt and one explicit action for inline controls', async () => {
+    let text = 'Pick one\n› Fast\n  Slow';
+    const raw = agent({ pane_id: 'w1:p1', agent_status: 'blocked' });
+    const { app, cookie } = await setup([raw], { 'pane.read': () => ({ read: { text, revision: 2 } }) });
+    const headers = await writeHeaders(app, cookie);
+    const frame = async () => (await app.inject({ url: P + '/screen?view=visible', headers })).json().frameId;
+    const frameId = await frame();
+    const input = (body: object) => app.inject({ method: 'POST', url: P + '/dialog-input', headers, payload: { frameId, ...body } });
+    expect((await input({ key: 'Down' })).statusCode).toBe(200);
+    expect((await input({ key: 'CtrlC' })).statusCode).toBe(400);
+    expect((await input({ key: 'Enter', text: 'typed' })).statusCode).toBe(400);
+    expect((await input({ text: 'hidden\nenter' })).statusCode).toBe(400);
+    text = 'Pick one\n  Fast\n› Slow';
+    expect((await input({ key: 'Enter' })).json().error).toBe('dialog_changed');
+    const next = await frame();
+    expect(next).not.toBe(frameId);
+    expect((await input({ frameId: next, text: 'example' })).statusCode).toBe(200);
+    expect(sent('pane.send_text').map(c => c.params.text)).toEqual(['example']);
+    expect((await input({ frameId: next, key: 'Enter' })).statusCode).toBe(200);
+    raw.agent_status = 'idle';
+    expect((await input({ frameId: next, key: 'Enter' })).statusCode).toBe(409);
+    expect(sent('agent.send_keys').map(c => c.params.keys)).toEqual([['down'], ['enter']]);
+    expect(sent('pane.read').every((c) => c.params.source === 'visible')).toBe(true);
+  });
+
+  it('switches Codex between verified main and side chats and deduplicates transport retries', async () => {
+    const raw = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: titled('Main', 1), agent_status: 'working' });
+    let text = '› Ask Codex to do anything\n──────────────\n  demo · Ready\n  ? for shortcuts';
+    const { app, cookie, config } = await setup([raw], {
+      'pane.read': () => ({ read: { text, revision: 1, truncated: false } }),
+      'agent.prompt': () => {
+        raw.terminal_title_stripped = titled('Side', 2);
+        text = '› Ask a follow-up question\n──────────────\n  demo · Ready\n  ← for agents · Side 1/1 from main · ^/ to cycle · ^c to stop & leave';
+        return { type: 'agent_prompt' };
+      },
+      'agent.send_keys': () => {
+        raw.terminal_title_stripped = titled('Main', 1);
+        return { type: 'agent_send_keys' };
+      },
+    });
+    const codex = await codexThreads(config, [
+      { id: CODEX_ID(1), reply: 'main' },
+      { id: CODEX_ID(2), reply: 'side', source: 'tui_side_chat', parent: CODEX_ID(1) },
+    ]);
+    const request = (target: string, headers: Record<string, string>) => app.inject({
+      method: 'POST', url: P + '/side-chat', headers, payload: { target },
+    });
+    try {
+      const main = await writeHeaders(app, cookie);
+      expect((await request('main', main)).statusCode).toBe(409);
+      expect((await request('arbitrary', main)).statusCode).toBe(400);
+      expect((await request('side', main)).statusCode).toBe(200);
+      expect(sent('agent.prompt').map((c) => c.params)).toEqual([{ target: 'w1:p1', text: '/side' }]);
+      const side = await writeHeaders(app, cookie);
+      expect((await request('main', main)).statusCode).toBe(409);
+      expect((await request('side', side)).statusCode).toBe(409);
+      expect((await request('main', side)).json().error).toBe('agent_not_ready');
+      expect(sent('agent.send_keys')).toHaveLength(0);
+      raw.agent_status = 'done';
+      const once = { ...side, 'x-herdr-operation': 'aaaaaaaa-1111-4444-8222-bbbbbbbbbbbb' };
+      const replies = await Promise.all([request('main', once), request('main', once)]);
+      expect(replies.map((r) => r.statusCode)).toEqual([200, 200]);
+      expect((await request('main', once)).statusCode).toBe(200);
+      expect((await request('main', side)).statusCode).toBe(409);
+      expect(sent('agent.send_keys').map((c) => c.params)).toEqual([{ target: 'w1:p1', keys: ['ctrl+c'] }]);
+      expect(sent('pane.read').every((c) => c.params.source === 'visible')).toBe(true);
+    } finally {
+      codex.db.close();
+    }
+  });
+
+  it('never sends Ctrl+C for a draft, hidden return hint, changed thread, or busy side chat', async () => {
+    const raw = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: titled('Side', 2) });
+    const valid = '› Ask a follow-up question\n──────────────\n  Side from main thread · Ctrl+C to return';
+    let text = valid;
+    let changed = false;
+    const { app, cookie, config } = await setup([raw], {
+      'pane.read': () => {
+        if (changed) raw.terminal_title_stripped = titled('Main', 1);
+        return { read: { text, revision: 3, truncated: false } };
+      },
+    });
+    const codex = await codexThreads(config, [
+      { id: CODEX_ID(1), reply: 'main' },
+      { id: CODEX_ID(2), reply: 'side', source: 'tui_side_chat', parent: CODEX_ID(1) },
+    ]);
+    try {
+      const headers = await writeHeaders(app, cookie);
+      const back = () => app.inject({ method: 'POST', url: P + '/side-chat', headers, payload: { target: 'main' } });
+      for (const candidate of [
+        valid.replace('Ask a follow-up question', 'unsent text'),
+        '› Ask a follow-up question\n  ? for shortcuts',
+        valid + '\n› Ask Codex to do anything\n  ? for shortcuts',
+        '• Working (4s · esc to interrupt)\n' + valid,
+        valid.replace('Ctrl+C', 'Ctrl+D'),
+      ]) {
+        text = candidate;
+        expect((await back()).json().error).toBe('side_return_unavailable');
+      }
+      text = valid;
+      for (const state of ['working', 'unknown', 'blocked'] as const) {
+        raw.agent_status = state;
+        expect((await back()).statusCode).toBe(409);
+      }
+      raw.agent_status = 'idle';
+      changed = true;
+      expect((await back()).json().error).toBe('agent_changed');
+      expect(sent('agent.send_keys')).toHaveLength(0);
+      expect(sent('agent.prompt')).toHaveLength(0);
+    } finally {
+      codex.db.close();
+    }
+  });
+
+  it('does not assume an unrelated switch is a successful return or repeat an unconfirmed interrupt', async () => {
+    const raw = agent({ pane_id: 'w1:p1', agent: 'codex', terminal_title_stripped: titled('Side', 2) });
+    const { app, cookie, config } = await setup([raw], {
+      'pane.read': () => ({ read: { text: '› Ask a follow-up question\nSide from main thread · Ctrl+C to return', revision: 2 } }),
+      'agent.send_keys': () => {
+        raw.terminal_title_stripped = titled('Other', 3);
+        return { type: 'agent_send_keys' };
+      },
+    });
+    const codex = await codexThreads(config, [
+      { id: CODEX_ID(1), reply: 'main' },
+      { id: CODEX_ID(2), reply: 'side', source: 'tui_side_chat', parent: CODEX_ID(1) },
+      { id: CODEX_ID(3), reply: 'unrelated' },
+    ]);
+    try {
+      const headers = { ...await writeHeaders(app, cookie), 'x-herdr-operation': 'aaaaaaaa-1111-4444-8222-bbbbbbbbbbbb' };
+      const back = () => app.inject({ url: P + '/side-chat', method: 'POST', headers, payload: { target: 'main' } });
+      expect((await back()).json().error).toBe('side_switch_unknown');
+      raw.terminal_title_stripped = titled('Side', 2);
+      expect((await back()).json().error).toBe('side_switch_unknown');
+      expect(sent('agent.send_keys')).toHaveLength(1);
     } finally {
       codex.db.close();
     }

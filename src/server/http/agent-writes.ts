@@ -4,12 +4,13 @@ import type { FastifyRequest } from 'fastify';
 import { slashCommand } from '../../shared/slash-command.js';
 import { isLaunchKind } from '../../shared/types.js';
 import type { AuditEntry } from '../audit.js';
-import { codexScreen } from '../agents/codex-screen.js';
+import { codexScreen, codexSwitchTarget } from '../agents/codex-screen.js';
+import { codexTitleThreadId } from '../transcripts/codex-threads.js';
 import { HerdrError, HerdrUnavailableError } from '../herdr/client.js';
 import type { RawAgent } from '../herdr/types.js';
 import { PolicyError, assertAgentTarget } from '../policy.js';
-import { readVisible } from '../screen.js';
-import { opaqueIdentity } from '../identity.js';
+import { readVisible, readVisibleResult } from '../screen.js';
+import { isIdentity, opaqueIdentity } from '../identity.js';
 import { OperationError, OperationReceipts } from './operations.js';
 import type { ApiDeps } from './api-routes.js';
 
@@ -118,5 +119,45 @@ export function agentWrites(d: Pick<ApiDeps, 'config' | 'agents' | 'herdr' | 'au
     return true;
   }
 
-  return { write, dispatch, prepareSlashInput, flush: () => receipts.flush() };
+  async function switchCodexChat(paneId: string, expected: unknown, target: 'side' | 'main', markTouched: () => void) {
+    const current = await d.agents.resolve(paneId, true);
+    if (!current || !isIdentity(expected) || current.agentId !== expected) throw new PolicyError('agent_changed');
+    const { raw, transcript } = current;
+    if (raw.agent !== 'codex') throw new PolicyError('bad_request');
+    if (!transcript.format && transcript.reason === 'noConversation') throw new OperationError('side_needs_chat', 409);
+    const title = codexTitleThreadId(raw.terminal_title_stripped);
+    if (!title || transcript.format !== 'codex' || !transcript.threadId?.startsWith(title) ||
+        Boolean(transcript.sideParentPath) !== (target === 'main')) throw new PolicyError('agent_changed');
+
+    // 主任务运行中可以问旁支问题。返回用的是 Ctrl+C，只有侧边任务空闲且页脚明确提示时才发送。
+    function checkReady(agent: RawAgent) {
+      if (agent.agent_status === 'idle' || agent.agent_status === 'done') return;
+      if (target === 'side' && agent.agent_status === 'working') return;
+      throw new OperationError('agent_not_ready', 409);
+    }
+    checkReady(raw);
+    const frame = await readVisibleResult(d.herdr, paneId);
+    if (frame.truncated || codexSwitchTarget(frame.text) !== target) {
+      throw new OperationError(target === 'main' ? 'side_return_unavailable' : 'side_input_unavailable', 409);
+    }
+    const latest = await assertAgentTarget(d.agents, paneId, expected);
+    if (codexTitleThreadId(latest.terminal_title_stripped) !== title) throw new PolicyError('agent_changed');
+    checkReady(latest);
+    if (target === 'main') await dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: ['ctrl+c'] });
+    else await dispatch(markTouched, 'agent.prompt', { target: paneId, text: '/side' });
+
+    // 只复查，不重发。确认是同一对主/侧对话，避免屏幕重绘或其他客户端切换造成误报。
+    for (const ms of [100, 250, 500, 1000]) {
+      await delay(ms);
+      const next = await d.agents.resolve(paneId).catch(() => null);
+      if (!next || next.raw.agent !== 'codex' || next.raw.terminal_id !== raw.terminal_id) break;
+      const ref = next.transcript;
+      if (ref.format !== 'codex' || ref.path === transcript.path) continue;
+      if (target === 'side' ? ref.sideParentPath === transcript.path : ref.path === transcript.sideParentPath && !ref.sideParentPath) return;
+      break;
+    }
+    throw new OperationError('side_switch_unknown', 409);
+  }
+
+  return { write, dispatch, prepareSlashInput, switchCodexChat, flush: () => receipts.flush() };
 }

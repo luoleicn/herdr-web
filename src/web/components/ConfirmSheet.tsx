@@ -34,7 +34,8 @@ export function ConfirmSheet(props: {
   /** 提交多选题；text 是补充的回答，填进题目自带的「Type something」，和勾选一起提交。 */
   onSubmit?(text?: string): Promise<void>;
   onRejectWithMessage(text: string): Promise<void>;
-  onOpenTerminal(): void;
+  onManual(): void;
+  reviewOnly?: boolean;
   onAnswerUnverified?(): void;
   onReconfirm?(): void;
   sentTimeoutMs?: number;
@@ -108,6 +109,9 @@ export function ConfirmSheet(props: {
       <div class="grab" />
       <div class="ask-h">
         <span class="dot-a">!</span>{t('reviewRequired')}
+        {d.options.length > 0 && !incomplete && (
+          <button type="button" class="adjust-choice" disabled={busy} onClick={props.onManual}>{t('adjustChoice')}</button>
+        )}
       </div>
       {d.title !== DEFAULT_DIALOG_TITLE && <div class="ask-s">{d.title}</div>}
       {d.detail && <pre class="cmd">{d.detail}</pre>}
@@ -139,16 +143,16 @@ export function ConfirmSheet(props: {
           )}
         </div>
       ) : (
-        <button class="btn sec" onClick={props.onOpenTerminal}>
-          {t('openTerminal')}
+        <button class="btn sec" onClick={props.onManual}>
+          {t('adjustChoice')}
         </button>
       )}
       {error ? (
         <div key="sheet-error" class="comp-error" role="alert">
           <span>{error}</span>
           {incomplete && (
-            <button type="button" class="reconfirm-btn" onClick={props.onOpenTerminal}>
-              {t('openTerminal')}
+            <button type="button" class="reconfirm-btn" onClick={props.onManual}>
+              {t('adjustChoice')}
             </button>
           )}
           {stale && props.onReconfirm && (
@@ -158,7 +162,7 @@ export function ConfirmSheet(props: {
           )}
         </div>
       ) : null}
-      {d.options.length > 0 && (!d.multiSelect || multiInput) && (
+      {d.options.length > 0 && (!d.multiSelect || multiInput) && (!props.reviewOnly || typed || multiInput) && (
         <div key="sheet-comp" class="comp sheet-comp">
           <textarea
             ref={input}
