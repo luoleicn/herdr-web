@@ -1,5 +1,5 @@
 import { language, t } from '../locale';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { PromptIndexItem, PromptsResponse } from '../../shared/types';
 import { api } from '../api';
 
@@ -74,18 +74,28 @@ export function PromptIndexSheet(props: {
   }, [items, trimmedQuery]);
 
   // 首次打开自动定位到当前阅读的那条提问；没有匹配时滚到最新一条（列表底部）。
-  useEffect(() => {
+  // 直接设置 list.scrollTop，避免 scrollIntoView 带动底层文档滚动。
+  useLayoutEffect(() => {
     if (!index || scrolled.current || trimmedQuery) return;
+    const list = listRef.current;
+    if (!list) return;
     scrolled.current = true;
-    if (activeRef.current && typeof activeRef.current.scrollIntoView === 'function') {
-      activeRef.current.scrollIntoView({ block: 'center' });
-    } else if (listRef.current) {
-      listRef.current.scrollTop = listRef.current.scrollHeight;
+    const active = activeRef.current;
+    if (active) {
+      const targetTop = active.offsetTop - Math.max(0, (list.clientHeight - active.offsetHeight) / 2);
+      list.scrollTop = Math.max(0, targetTop);
+    } else {
+      list.scrollTop = list.scrollHeight;
     }
   }, [index, trimmedQuery]);
 
   return (
-    <div class="changes prompt-index" role="dialog" aria-modal="true" aria-label={t('promptIndex')}>
+    <div
+      class="changes prompt-index"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('promptIndex')}
+    >
       <div class="changes-h">
         <b>{t('promptIndex')}</b>
         <span class="sum">

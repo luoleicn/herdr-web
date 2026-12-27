@@ -364,12 +364,12 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .changes-entry .n, .changes-card .n { color: var(--muted); font-weight: 500; font-size: 11.5px; }
 .changes-entry .go, .changes-card .go { margin-left: auto; color: var(--accent); }
 .tool-diffn { font-size: 11px; color: var(--muted); white-space: nowrap; }
-.changes { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--bg); }
-.changes-h { display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top) + 10px) 10px 8px 16px; background: var(--sheet); border-bottom: 1px solid var(--line); }
+.changes { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); }
+.changes-h { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top) + 10px) 10px 8px 16px; background: var(--sheet); border-bottom: 1px solid var(--line); }
 .changes-h b { font-size: 15px; flex-shrink: 0; }
 .changes-h .sum { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.changes-h .x { font-size: 22px; line-height: 1; padding: 4px 8px; color: var(--muted); }
-.changes-body { flex: 1; overflow-y: auto; padding: 10px 10px 16px; display: flex; flex-direction: column; gap: 8px; }
+.changes-h .x { display: grid; place-items: center; min-width: 44px; min-height: 44px; font-size: 22px; line-height: 1; color: var(--muted); }
+.changes-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 10px 10px 16px; display: flex; flex-direction: column; gap: 8px; }
 .checks, .risks { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; padding: 0 4px; }
 .check.ok { color: var(--green); }
 .check.bad { color: var(--red); }
@@ -400,11 +400,11 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .hunk-ask { color: var(--accent); font-size: 11.5px; font-weight: 650; padding: 0 2px; white-space: nowrap; }
 
 /* 对话索引抽屉与跳转高亮 */
-.prompt-filter { display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: var(--sheet); border-bottom: 1px solid var(--line); }
+.prompt-filter { flex-shrink: 0; display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: var(--sheet); border-bottom: 1px solid var(--line); }
 .prompt-filter input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--card); color: var(--text); font-size: 13.5px; }
 .prompt-filter button { min-width: 34px; min-height: 34px; color: var(--muted); font-size: 18px; line-height: 1; }
 .prompt-list { padding-bottom: calc(env(safe-area-inset-bottom) + 16px); }
-.prompt-row { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 11px 12px; border-radius: 12px; background: var(--card); box-shadow: var(--shadow); text-align: left; color: var(--text); min-height: 48px; }
+.prompt-row { flex-shrink: 0; display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 11px 12px; border-radius: 12px; background: var(--card); box-shadow: var(--shadow); text-align: left; color: var(--text); min-height: 48px; }
 .prompt-row.active { box-shadow: var(--shadow), inset 0 0 0 1.5px var(--accent); }
 .prompt-num { font-size: 11.5px; font-weight: 650; color: var(--muted); min-width: 26px; padding-top: 2px; flex-shrink: 0; }
 .prompt-row.active .prompt-num { color: var(--accent); }
