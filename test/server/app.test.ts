@@ -102,6 +102,48 @@ describe('gateway app', () => {
     expect((await app.inject({ url: '/herdr/', headers })).headers['cache-control']).toBe('no-cache');
   });
 
+  it('compresses large API JSON only for clients that accept gzip', async () => {
+    const body = { items: Array.from({ length: 200 }, (_, i) => ({ id: `m${i}`, text: '合成消息' })) };
+    app = await buildApp({
+      config: testConfig(), staticDir: staticDir(),
+      plugins: [async (a) => { a.get('/api/large', async () => body); }],
+    });
+    const url = '/herdr/api/large';
+    const get = (encoding?: string) => app!.inject({
+      url, headers: { host: 'example.com', ...(encoding ? { 'accept-encoding': encoding } : {}) },
+    });
+    const zipped = await get('gzip, deflate, br');
+    expect(zipped.headers['content-encoding']).toBe('gzip');
+    expect(zipped.headers['content-type']).toContain('application/json');
+    expect(zipped.headers['cache-control']).toBe('no-store');
+    expect(Number(zipped.headers['content-length'])).toBe(zipped.rawPayload.length);
+    expect(JSON.parse(gunzipSync(zipped.rawPayload).toString())).toEqual(body);
+    for (const encoding of [undefined, 'br', 'gzip;q=0']) {
+      const plain = await get(encoding);
+      expect(plain.headers['content-encoding']).toBeUndefined();
+      expect(plain.headers.vary).toMatch(/accept-encoding/i);
+      expect(plain.json()).toEqual(body);
+    }
+  });
+
+  it('leaves small JSON and binary API responses uncompressed', async () => {
+    const image = Buffer.alloc(4096, 1);
+    app = await buildApp({
+      config: testConfig(), staticDir: staticDir(),
+      plugins: [async (a) => {
+        a.get('/api/small', async () => ({ ok: true }));
+        a.get('/api/image', async (_req, reply) => reply.type('image/png').send(image));
+      }],
+    });
+    const headers = { host: 'example.com', 'accept-encoding': 'gzip' };
+    const small = await app.inject({ url: '/herdr/api/small', headers });
+    expect(small.headers['content-encoding']).toBeUndefined();
+    expect(small.json()).toEqual({ ok: true });
+    const binary = await app.inject({ url: '/herdr/api/image', headers });
+    expect(binary.headers['content-encoding']).toBeUndefined();
+    expect(binary.rawPayload.equals(image)).toBe(true);
+  });
+
   it('404 outside base', async () => {
     app = await buildApp({ config: testConfig(), staticDir: staticDir() });
     const r = await app.inject({ url: '/other', headers: { host: 'example.com' } });

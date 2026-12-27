@@ -3,6 +3,7 @@ import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import fastifyCookie from '@fastify/cookie';
 import type { Config } from '../config.js';
+import { applyCompression } from './compress.js';
 import { applySecurity } from './security.js';
 import { errorLog, type ErrorLog } from '../errlog.js';
 
@@ -20,6 +21,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
   const app = Fastify({ logger: false, trustProxy: false, bodyLimit: 64 * 1024 });
 
   applySecurity(app, config);
+  applyCompression(app);
   // 各路由没接住的错误：手机只拿到错误类别，内部消息不外传；意外错误记进日志
   const log = opts.errorLog ?? errorLog;
   app.setErrorHandler((err, req, reply) => {
