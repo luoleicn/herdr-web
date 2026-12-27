@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
-import type { AgentSummary } from '../shared/types';
+import type { AgentPage, AgentSummary } from '../shared/types';
 import { api, ApiError } from './api';
 import { ChatStore } from './chat-store';
 import type { LiveHandle } from './live';
@@ -10,6 +10,8 @@ export interface AgentContext {
   paneId: string;
   agent: AgentSummary | null;
   live: LiveHandle;
+  /** 打开页面时已经发出的第一页请求，只用一次。 */
+  firstPage?: Promise<AgentPage>;
 }
 
 /** 首屏、历史和实时消息共用同一代游标。切换对话后忽略上一次请求的结果。 */
@@ -24,6 +26,7 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
   const showScreen = view === 'terminal' || viewport;
   const latestView = useRef({ viewport, showScreen });
   latestView.current = { viewport, showScreen };
+  const firstPage = useRef(props.firstPage);
   const generation = useRef(0);
   const [request, setRequest] = useState(0);
   // 已经为哪个列表状态重新加载过一次对话：避免同一状态下反复加载
@@ -52,8 +55,9 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
   useEffect(() => {
     let cancelled = false;
     const started = generation.current;
-    api
-      .chat(paneId)
+    const first = firstPage.current ?? api.chat(paneId);
+    firstPage.current = undefined;
+    first
       .then((r) => {
         if (cancelled || started !== generation.current) return;
         const current = latestView.current;

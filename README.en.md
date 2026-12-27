@@ -54,7 +54,7 @@ Phone browser ─HTTPS─▶ public server: nginx /herdr/ ─▶ 127.0.0.1:<REMO
 - **Lightweight public server.** The server reuses nginx and SSH. The application, conversation history, and application state stay on the workstation.
 - **Live updates on demand.** Each connection starts with a snapshot. A single card change sends just that card, with the new ordering when needed. The connection closes in the background. Connections and retries pause after 10 minutes of inactivity.
 - **Approval cards.** Chat receives changed cards only. Opening the terminal loads its history. The gateway rechecks the current screen before acting on a selection.
-- **Static assets.** The workstation precompresses assets with gzip during the build. The home page, chat and math renderer load separately. Browsers cache fingerprinted files for a year, revalidate the entry HTML and never cache API responses.
+- **Static assets.** The workstation precompresses assets with gzip during the build. The home page, chat and math renderer load separately. Browsers cache fingerprinted files for a year, revalidate the entry HTML and never cache API responses. Once the list is showing, the chat code downloads in the background. The workstation compresses larger JSON responses before sending them.
 
 Before you deploy, check these security assumptions:
 

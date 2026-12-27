@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render } from '@testing-library/preact';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact';
 import { App } from '../../src/web/app.js';
 import { stopLive } from '../../src/web/state.js';
 import { loadDraft, saveDraft } from '../../src/web/drafts.js';
@@ -88,4 +88,97 @@ it('does not open a zombie WebSocket after 401 unauthorized before /me finishes'
   }));
   await findByRole('heading', { name: 'herdr' });
   expect(sockets).toBe(1);
+});
+
+/** 记录建立过的连接；/me 的回复由测试决定何时返回。 */
+function stubStartup() {
+  const sockets: Array<{ closed: boolean }> = [];
+  vi.stubGlobal('WebSocket', class {
+    readyState = 0;
+    closed = false;
+    constructor() { sockets.push(this); }
+    close() { this.closed = true; }
+  });
+  let answer!: (authenticated: boolean) => void;
+  let fail!: () => void;
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    if (!url.endsWith('/me')) return Promise.resolve(Response.json({ ok: true }));
+    return new Promise<Response>((resolve, reject) => {
+      answer = (authenticated) => resolve(Response.json({ authenticated, displayName: 'Fixture' }));
+      fail = () => reject(new TypeError('synthetic offline'));
+    });
+  }));
+  return { sockets, answer: (ok: boolean) => answer(ok), fail: () => fail() };
+}
+
+/** 关掉页面。真实浏览器会一并断开连接，测试里共用模块状态，要自己断开。 */
+function closePage(page: { unmount(): void }) {
+  page.unmount();
+  stopLive();
+}
+
+async function signInOnce() {
+  const { answer } = stubStartup();
+  const page = render(<App />);
+  answer(true);
+  await page.findByRole('button', { name: '设置' });
+  return page;
+}
+
+it('connects live updates without waiting for /me on a phone that was signed in', async () => {
+  closePage(await signInOnce());
+  const { sockets, answer } = stubStartup();
+  const page = render(<App />);
+  await waitFor(() => expect(sockets).toHaveLength(1));
+  expect(page.queryByRole('button', { name: '设置' })).toBeNull();
+  answer(true);
+  await page.findByRole('button', { name: '设置' });
+  expect(sockets).toEqual([expect.objectContaining({ closed: false })]);
+});
+
+it('waits for /me before connecting on a phone that has not signed in', async () => {
+  const { sockets, answer } = stubStartup();
+  const page = render(<App />);
+  await act(async () => {});
+  expect(sockets).toHaveLength(0);
+  answer(false);
+  await page.findByRole('heading', { name: 'herdr' });
+  expect(sockets).toHaveLength(0);
+});
+
+it('drops the early connection and stops connecting early once the session has ended', async () => {
+  closePage(await signInOnce());
+  const expired = stubStartup();
+  const page = render(<App />);
+  await waitFor(() => expect(expired.sockets).toHaveLength(1));
+  expired.answer(false);
+  await page.findByRole('heading', { name: 'herdr' });
+  await waitFor(() => expect(expired.sockets[0]!.closed).toBe(true));
+  expect(expired.sockets).toHaveLength(1);
+  closePage(page);
+  const next = stubStartup();
+  render(<App />);
+  await act(async () => {});
+  expect(next.sockets).toHaveLength(0);
+});
+
+it('drops the early connection when /me cannot reach the computer', async () => {
+  closePage(await signInOnce());
+  const { sockets, fail } = stubStartup();
+  render(<App />);
+  await waitFor(() => expect(sockets).toHaveLength(1));
+  await act(async () => { fail(); });
+  await waitFor(() => expect(sockets[0]!.closed).toBe(true));
+});
+
+it('does not connect early after signing out', async () => {
+  const page = await signInOnce();
+  fireEvent.click(await page.findByRole('button', { name: '设置' }));
+  fireEvent.click(await page.findByRole('button', { name: '退出登录' }));
+  await page.findByRole('heading', { name: 'herdr' });
+  closePage(page);
+  const { sockets } = stubStartup();
+  render(<App />);
+  await act(async () => {});
+  expect(sockets).toHaveLength(0);
 });

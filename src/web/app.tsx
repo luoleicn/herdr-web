@@ -11,14 +11,23 @@ import { ensureLive, liveState, snapshot, stopLive } from './state';
 import { NewAgent } from './pages/NewAgent';
 import { NewWorkspace } from './pages/NewWorkspace';
 import { clearAllDrafts } from './drafts';
+import { rememberSignedIn, wasSignedIn } from './signed-in';
+
+/** 列表显示后稍等片刻再下载对话页代码，不和列表抢带宽。 */
+const PRELOAD_DELAY_MS = 500;
 
 // 失败只属于本次打开。重试或重新进入时重新请求分包，避免 lazy 缓存错误页面。
 function DetailRoute(props: AgentContext) {
   const [loaded, setLoaded] = useState<Awaited<ReturnType<typeof loadDetail>> | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // 第一页对话和页面代码同时请求。重试时重新请求，不沿用上一次的结果。
+  const firstPage = useRef<AgentContext['firstPage']>(undefined);
   useEffect(() => {
     let active = true;
+    firstPage.current = api.chat(props.paneId);
+    // 代码下载失败时没有人接手这个请求；接手后由对话页处理错误。
+    firstPage.current.catch(() => {});
     loadDetail().then((m) => { if (active) setLoaded(m); }, () => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [attempt]);
@@ -28,7 +37,7 @@ function DetailRoute(props: AgentContext) {
     setAttempt((n) => n + 1);
   }
 
-  if (loaded) return <loaded.AgentDetail {...props} />;
+  if (loaded) return <loaded.AgentDetail {...props} firstPage={firstPage.current} />;
   if (!failed) return <div class="center-note">{t('loading')}</div>;
   return (
     <div class="center-note">
@@ -71,12 +80,20 @@ export function App() {
   const [logoutState, setLogoutState] = useState<'pending' | 'failed' | null>(() => pendingLogout() ? 'failed' : null);
   const meRequest = useRef(0);
   const logoutInFlight = useRef(false);
+  const signedInBefore = useRef(wasSignedIn());
+
+  function setSignedIn(signedIn: boolean) {
+    signedInBefore.current = signedIn;
+    rememberSignedIn(signedIn);
+  }
 
   async function refreshMe() {
     const request = ++meRequest.current;
     try {
       const result = await api.me();
-      if (request === meRequest.current) setMe({ status: 'ready', me: result });
+      if (request !== meRequest.current) return;
+      setSignedIn(result.authenticated);
+      setMe({ status: 'ready', me: result });
     } catch {
       if (request === meRequest.current) setMe({ status: 'offline' });
     }
@@ -103,20 +120,31 @@ export function App() {
   }, [me, logoutState]);
 
   const authed = !logoutState && me.status === 'ready' && me.me.authenticated;
-  const authedRef = useRef(authed);
-  authedRef.current = authed;
+  // 上次登录着的手机不等 /me 就建立实时连接，省一次公网往返。/me 确认后沿用同一条连接，否则断开。
+  const connected = authed || (!logoutState && me.status === 'loading' && signedInBefore.current);
+  const connectedRef = useRef(connected);
+  connectedRef.current = connected;
   useEffect(() => {
-    if (!authed) {
+    if (!connected) {
       stopLive();
       return;
     }
-    if (authedRef.current) ensureLive();
+    if (connectedRef.current) ensureLive();
     return () => stopLive();
-  }, [authed]);
+  }, [connected]);
+
+  const listReady = authed && route.name === 'list' && snapshot.value !== null;
+  useEffect(() => {
+    if (!listReady) return;
+    // 失败时不提示，打开对话时会再次请求。
+    const timer = setTimeout(() => void loadDetail().catch(() => {}), PRELOAD_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [listReady]);
 
   useEffect(() => {
     const onUnauthorized = () => {
-      authedRef.current = false;
+      connectedRef.current = false;
+      setSignedIn(false);
       stopLive();
       setMe({ status: 'loading' });
       void refreshMe();
@@ -127,7 +155,8 @@ export function App() {
 
   useEffect(() => {
     if (authed && liveState.value === 'unauthorized') {
-      authedRef.current = false;
+      connectedRef.current = false;
+      setSignedIn(false);
       stopLive();
       setMe({ status: 'loading' });
       void refreshMe();
@@ -139,6 +168,7 @@ export function App() {
     logoutInFlight.current = true;
     meRequest.current++;
     saveLogout(true);
+    setSignedIn(false);
     clearAllDrafts();
     setLogoutState('pending');
     stopLive();
