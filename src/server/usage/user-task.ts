@@ -7,15 +7,19 @@ import { record } from './parse.js';
 const run = promisify(execFile);
 type Kind = 'codex' | 'agy';
 
+/** 限时、限权的一次性用户任务。 */
+export function userTaskArgs(unit: string, worker: string, ...args: string[]): string[] {
+  return [
+    '--user', '--quiet', '--pipe', '--wait', '--collect', '--unit=' + unit,
+    '--property=RuntimeMaxSec=16s', '--property=TimeoutStopSec=1s', '--property=UMask=0077',
+    '--', process.execPath, worker, ...args,
+  ];
+}
+
 // 仅在工作站明确配置后使用。任务不接收 HTTP 参数、目录、会话、终端输入或自定义命令。
 export function usageTaskArgs(kind: Kind): string[] {
   if (kind !== 'codex' && kind !== 'agy') throw new Error('unsupported usage provider');
-  return [
-    '--user', '--quiet', '--pipe', '--wait', '--collect',
-    '--unit=herdr-web-usage-' + kind,
-    '--property=RuntimeMaxSec=16s', '--property=TimeoutStopSec=1s', '--property=UMask=0077',
-    '--', process.execPath, join(import.meta.dirname, 'worker.js'), kind,
-  ];
+  return userTaskArgs('herdr-web-usage-' + kind, join(import.meta.dirname, 'worker.js'), kind);
 }
 
 function readWindow(input: unknown): QuotaWindow | undefined {

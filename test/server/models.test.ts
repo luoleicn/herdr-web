@@ -1,0 +1,114 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { agyModels, CLAUDE_MODELS, codexModels, ModelCatalog } from '../../src/server/models/catalog.js';
+import { describeCurrent, readCurrentModel } from '../../src/server/models/current.js';
+import { openTranscript } from '../../src/server/transcripts/file.js';
+import { agyReply } from '../helpers/agyGen.js';
+import { prompt, turns } from '../helpers/claudeGen.js';
+
+const dirs: string[] = [];
+afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+function file(name: string, text: string) {
+  const dir = mkdtempSync(join(tmpdir(), 'hw-models-'));
+  dirs.push(dir);
+  writeFileSync(join(dir, name), text);
+  return join(dir, name);
+}
+
+const codexCache = {
+  models: [
+    { slug: 'gpt-b', display_name: 'GPT-B', visibility: 'list', priority: 2, default_reasoning_level: 'low', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'high' }] },
+    { slug: 'gpt-hidden', display_name: 'Hidden', visibility: 'hide', priority: 0, supported_reasoning_levels: [] },
+    { slug: 'gpt-a', display_name: 'GPT-A', visibility: 'list', priority: 1, default_reasoning_level: 'medium', supported_reasoning_levels: [{ effort: 'medium' }, { effort: 'persistent' }] },
+    { slug: 'bad slug; rm', display_name: 'Bad', visibility: 'list', priority: 3, supported_reasoning_levels: [] },
+  ],
+};
+const agyList = [
+  'Fetching available models...',
+  'gemini-neon-high\tGemini Neon (High)', 'gemini-neon-xhigh\tGemini Neon (XHigh)', 'gemini-neon-low\tGemini Neon (Low)',
+  'gemini-orchestrator\tOrchestrator (Carbon)', 'not a model line',
+].join('\n');
+
+describe('model lists', () => {
+  it('lists visible Codex models in order with the levels each supports', () => {
+    expect(codexModels(codexCache)).toEqual([
+      { id: 'gpt-a', label: 'GPT-A', efforts: ['medium', 'persistent'], defaultEffort: 'medium' },
+      { id: 'gpt-b', label: 'GPT-B', efforts: ['low', 'high'], defaultEffort: 'low' },
+    ]);
+    for (const bad of [null, {}, { models: 'x' }, { models: [null, 1] }]) expect(codexModels(bad)).toEqual([]);
+  });
+
+  it('groups AGY variants into one model with ordered levels and keeps fixed models separate', () => {
+    expect(agyModels(agyList)).toEqual([
+      { id: 'gemini-neon', label: 'Gemini Neon', efforts: ['low', 'high', 'xhigh'] },
+      { id: 'gemini-orchestrator', label: 'Orchestrator (Carbon)', efforts: [] },
+    ]);
+  });
+
+  it('asks AGY once, shares requests in flight, and retries soon after a failure', async () => {
+    const clock = { now: 0 };
+    const query = vi.fn(async () => agyList);
+    const catalog = new ModelCatalog({ codexCache: '/nonexistent', queryAgy: query, now: () => clock.now });
+    await Promise.all([catalog.list('agy'), catalog.list('agy')]);
+    clock.now += 9 * 60_000;
+    expect(await catalog.list('agy')).toHaveLength(2);
+    expect(query).toHaveBeenCalledTimes(1);
+    clock.now += 2 * 60_000;
+    query.mockRejectedValueOnce(new Error('offline'));
+    expect(await catalog.list('agy')).toEqual([]);
+    clock.now += 10_000;
+    expect(await catalog.list('agy')).toHaveLength(2);
+    expect(query).toHaveBeenCalledTimes(3);
+  });
+
+  it('reads the Codex cache file and treats a missing one as no list', async () => {
+    const path = file('models_cache.json', JSON.stringify(codexCache));
+    expect(await new ModelCatalog({ codexCache: path }).list('codex')).toHaveLength(2);
+    expect(await new ModelCatalog({ codexCache: path + '.none' }).list('codex')).toEqual([]);
+    expect((await new ModelCatalog({ codexCache: path }).list('claude')).map((m) => m.id)).toEqual(['fable', 'opus', 'sonnet', 'haiku']);
+  });
+});
+
+describe('current model', () => {
+  const claudeReply = (model: string, effort: string | undefined, extra: object = {}) => JSON.stringify({
+    type: 'assistant', uuid: 'x', timestamp: '2026-12-05T06:00:00Z', isSidechain: false, ...(effort ? { effort } : {}),
+    message: { role: 'assistant', model, content: [{ type: 'text', text: 'ok' }] }, ...extra,
+  });
+  const read = async (format: 'claude' | 'codex' | 'agy', ...lines: string[]) => {
+    const opened = await openTranscript(file('t.jsonl', lines.join('\n') + '\n'));
+    try { return await readCurrentModel(opened, format); } finally { await opened.file.close(); }
+  };
+
+  it('uses the last real reply of the main Claude conversation', async () => {
+    expect(await read('claude', claudeReply('claude-haiku-5-5', 'low'), claudeReply('claude-opus-5-6', 'xhigh'),
+      claudeReply('<synthetic>', undefined), claudeReply('claude-sonnet-5-6', 'low', { isSidechain: true }), prompt('继续')))
+      .toEqual({ model: 'claude-opus-5-6', effort: 'xhigh', at: Date.parse('2026-12-05T06:00:00Z') });
+  });
+
+  it('uses the last Codex turn context and AGY reply', async () => {
+    const context = (model: string, effort?: string) => JSON.stringify({ type: 'turn_context', timestamp: '2026-12-05T06:00:00Z', payload: { model, effort } });
+    expect(await read('codex', context('gpt-a', 'medium'), context('gpt-b'))).toMatchObject({ model: 'gpt-b', effort: null });
+    const agy = JSON.stringify({ ...JSON.parse(agyReply(1, 'ok')), model: 'gemini-neon-high', created_at: '2026-12-05T06:00:00Z' });
+    expect(await read('agy', agy, agyReply(2, 'no model'))).toMatchObject({ model: 'gemini-neon-high' });
+  });
+
+  it('has no current model before the first reply', async () => {
+    expect(await read('claude', turns(2).trimEnd())).toBeNull();
+  });
+
+  it('matches the current model to the list and still names one that is not on it', () => {
+    const at = null;
+    expect(describeCurrent('claude', { model: 'claude-opus-5-6', effort: 'xhigh', at }, CLAUDE_MODELS)).toEqual({ id: 'opus', label: 'Opus 5.6', effort: 'xhigh' });
+    expect(describeCurrent('claude', { model: 'claude-haiku-5-5-20261001', effort: null, at }, CLAUDE_MODELS)).toEqual({ id: 'haiku', label: 'Haiku 5.5', effort: null });
+    const codex = codexModels(codexCache);
+    expect(describeCurrent('codex', { model: 'gpt-a', effort: 'medium', at }, codex)).toEqual({ id: 'gpt-a', label: 'GPT-A', effort: 'medium' });
+    expect(describeCurrent('codex', { model: 'gpt-hidden', effort: 'low', at }, codex)).toEqual({ id: null, label: 'gpt-hidden', effort: 'low' });
+    const agy = agyModels(agyList);
+    expect(describeCurrent('agy', { model: 'gemini-neon-xhigh', effort: null, at }, agy)).toEqual({ id: 'gemini-neon', label: 'Gemini Neon', effort: 'xhigh' });
+    expect(describeCurrent('agy', { model: 'gemini-orchestrator', effort: null, at }, agy)).toEqual({ id: 'gemini-orchestrator', label: 'Orchestrator (Carbon)', effort: null });
+    expect(describeCurrent('agy', { model: 'gemini-old-high', effort: null, at }, agy)).toEqual({ id: null, label: 'gemini-old-high', effort: null });
+    expect(describeCurrent('agy', null, agy)).toBeNull();
+  });
+});

@@ -27,6 +27,25 @@ export interface UsageSnapshot {
   updatedAt: number | null;
 }
 
+/** 可以切换到的模型。efforts 为空表示不能调。 */
+export interface ModelChoice {
+  id: string;
+  label: string;
+  efforts: string[];
+  defaultEffort?: string;
+}
+
+export interface ModelInfo {
+  models: ModelChoice[];
+  /** 最近一次回复用的，或刚切换到的。不在列表里时 id 为 null，只显示名称。 */
+  current: { id: string | null; label: string; effort: string | null } | null;
+  /** session：只影响当前会话；default：同时成为新会话的默认。 */
+  scope: 'session' | 'default';
+}
+
+/** confirm：agent 要求再次确认，由确认卡片处理；sent：已发送，但没能从画面确认结果。 */
+export type ModelSwitched = { ok: true; state: 'done' | 'confirm' | 'sent' };
+
 /** 选目录时的提醒：家目录、根目录、不在任何 git 仓库里。只提醒，不拦。 */
 export type DirWarning = 'home' | 'root' | 'not_project' | null;
 
