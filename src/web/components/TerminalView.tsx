@@ -80,10 +80,11 @@ export function TerminalView(props: TerminalProps) {
 
   const display = (
     <div class="term-box" ref={boxRef}>
-      {props.note && <div class="div">{props.note}</div>}
+      {/* 画面由代码直接写入节点，必须有 key，避免它被复用成提示文字 */}
+      {props.note && <div key="note" class="div">{props.note}</div>}
       {props.snapshot
-        ? <div class={`term${props.wrap ? ' command-wrap' : props.snapshot.viewport ? ' viewport' : ''}`} ref={screenRef} />
-        : !props.notice && <div class="div">{t('loading')}</div>}
+        ? <div key="screen" class={`term${props.wrap ? ' command-wrap' : props.snapshot.viewport ? ' viewport' : ''}`} ref={screenRef} />
+        : !props.notice && <div key="loading" class="div">{t('loading')}</div>}
     </div>
   );
   const controls = (

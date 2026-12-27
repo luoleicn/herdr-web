@@ -51,7 +51,7 @@ async function setup(agents: RawAgent[], heartbeatMs = 30_000, errorLog?: ErrorL
   writeFileSync(transcript, [prompt('你好'), reply('你好！')].join('\n') + '\n');
   config.paths.claudeProjects = projects;
   config.paths.codexSessions = mkdtempSync(join(tmpdir(), 'hw-codex-'));
-  const state = { agents, revision: 1, visible: claudeScreen };
+  const state = { agents, revision: 1, visible: claudeScreen, processes: [] as Array<{ pid: number; name: string; argv: string[] }> };
   fake = await startFakeHerdr({
     'session.snapshot': () => ({ type: 'session_snapshot', snapshot: { version: '0.9.5', protocol: 22 } }),
     'workspace.list': () => ({ type: 'workspace_list', workspaces: [{ workspace_id: 'w1', number: 1, label: 'p' }] }),
@@ -60,7 +60,7 @@ async function setup(agents: RawAgent[], heartbeatMs = 30_000, errorLog?: ErrorL
       type: 'pane_read',
       read: { text: p.source === 'visible' ? state.visible : 'screen', revision: state.revision, truncated: false },
     }),
-    'pane.process_info': () => ({ process_info: { foreground_processes: [] } }),
+    'pane.process_info': () => ({ process_info: { foreground_processes: state.processes } }),
   });
   const herdr = new HerdrClient({ socketPath: fake.socketPath, timeoutMs: 1000 });
   const auth = authDeps(config);
@@ -418,6 +418,74 @@ describe('live hub', () => {
     await sleep(100);
     expect(of(msgs, 'chat_reset')).toHaveLength(1);
     expect(of(msgs, 'chat_upsert')).toHaveLength(1);
+  });
+
+  /** 手机声明自己正显示什么，返回收到的重新加载通知。 */
+  async function showing(cookie: string, page: { reason: string | null; verified: boolean }) {
+    const { ws, msgs } = await connect(cookie);
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: page.reason !== null, page }));
+    return () => of(msgs, 'chat_reset').length;
+  }
+
+  it('tells a page without a conversation to reload once the first message is written', async () => {
+    const { cookie, transcript, state } = await setup([]);
+    state.agents = [agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind: 'id', value: '33333333-0000-4000-8000-000000000003' } })];
+    const resets = await showing(cookie, { reason: 'noConversation', verified: true });
+    await sleep(150);
+    expect(resets()).toBe(0);
+    writeFileSync(join(dirname(transcript), '33333333-0000-4000-8000-000000000003.jsonl'), prompt('第一条') + '\n');
+    await until(() => resets() === 1, 4000);
+    await sleep(150);
+    expect(resets()).toBe(1);
+  });
+
+  it('tells a page to reload when the reason it shows is out of date', async () => {
+    const { cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const resets = await showing(cookie, { reason: 'noConversation', verified: false });
+    await until(() => resets() === 1);
+  });
+
+  it('tells an unverified page to reload when the agent can be verified', async () => {
+    const { cookie, state } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const resets = await showing(cookie, { reason: 'claudeMissing', verified: false });
+    await sleep(150);
+    expect(resets()).toBe(0);
+    state.processes = [{ pid: process.pid, name: 'claude', argv: [] }];
+    await until(() => resets() === 1);
+  });
+
+  it('does not reload a verified page because one process lookup came back empty', async () => {
+    const { cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const resets = await showing(cookie, { reason: 'claudeMissing', verified: true });
+    await sleep(200);
+    expect(resets()).toBe(0);
+  });
+
+  it('tells an approval page to reload when Codex starts and stops needing an answer', async () => {
+    const raw = agent({ pane_id: 'w1:p1', agent: 'codex' });
+    const { cookie, agentsSvc } = await setup([raw]);
+    let agentId: string | null = null;
+    agentsSvc.resolve = async () => ({ raw, transcript: { format: null, reason: 'codexReview' }, agentId });
+    const waiting = await showing(cookie, { reason: 'codexReview', verified: false });
+    await sleep(120);
+    expect(waiting()).toBe(0);
+    agentId = 'review';
+    await until(() => waiting() === 1);
+    const answering = await showing(cookie, { reason: 'codexReview', verified: true });
+    await sleep(120);
+    expect(answering()).toBe(0);
+    agentId = null;
+    await until(() => answering() === 1);
+  });
+
+  it('ignores a malformed page description', async () => {
+    const { cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const { ws, msgs } = await connect(cookie);
+    for (const page of ['x', { reason: 1, verified: false }, { reason: 'noConversation' }, { reason: 'made-up', verified: true }]) {
+      ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: true, page }));
+      await sleep(60);
+    }
+    expect(of(msgs, 'chat_reset')).toHaveLength(0);
   });
 
   it('pushes appended AGY messages and resets when the pane reports a new conversation', async () => {

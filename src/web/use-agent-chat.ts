@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
-import type { AgentPage, AgentSummary } from '../shared/types';
+import type { AgentPage, AgentSummary, ShownPage, WatchState } from '../shared/types';
 import { api, ApiError } from './api';
 import { ChatStore } from './chat-store';
 import type { LiveHandle } from './live';
 import { activity, liveState, onChat, pendingInputs, screen } from './state';
-import { initialPageState, pageReducer, returnsToChat } from './agent-page-state';
+import { initialPageState, pageReducer } from './agent-page-state';
 
 export interface AgentContext {
   paneId: string;
@@ -29,13 +29,17 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
   const firstPage = useRef(props.firstPage);
   const generation = useRef(0);
   const [request, setRequest] = useState(0);
-  // 已经为哪个列表状态重新加载过一次对话：避免同一状态下反复加载
-  const chatReloadKey = useRef<string | null>(null);
   const live = liveState.value;
-  const probeKey = `${live}|${agent?.status ?? ''}|${agent?.title ?? ''}|${agent?.chatMode ?? ''}|${agent?.codexThread ?? ''}`;
-  const lastProbeKey = useRef(probeKey);
-  const blocked = useRef(false);
-  blocked.current = agent?.status === 'blocked';
+  const isBlocked = agent?.status === 'blocked';
+  const blocked = useRef(isBlocked);
+  blocked.current = isBlocked;
+
+  /** 读到的位置和正在显示的页面。网关据此推送后续内容，页面过时时发 chat_reset。 */
+  function shown(): WatchState {
+    const { load, reason, agentId } = latestPage.current;
+    if (load !== 'ready') return {};
+    return { ...store.cursor(), page: { reason: (reason || null) as ShownPage['reason'], verified: agentId !== null } };
+  }
 
   function reload() {
     generation.current++;
@@ -47,9 +51,10 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
   }
 
   useEffect(() => onChat((m) => {
-    if (m.paneId !== paneId || store.end.peek() === null) return;
-    if (m.type === 'chat_reset') reload();
-    else store.upsert(m.items, m.end);
+    if (m.paneId !== paneId) return;
+    if (m.type === 'chat_reset') {
+      if (latestPage.current.load === 'ready') reload();
+    } else if (store.end.peek() !== null) store.upsert(m.items, m.end);
   }), [paneId, store]);
 
   useEffect(() => {
@@ -60,12 +65,8 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
     first
       .then((r) => {
         if (cancelled || started !== generation.current) return;
-        const current = latestView.current;
-        if (r.mode === 'chat') {
-          store.setInitial(r);
-          props.live.watch(paneId, current.showScreen, () => store.cursor(), current.viewport);
-        }
-        dispatch({ type: 'loaded', page: r, agentId: r.agentId, panelOpen: current.viewport, blocked: blocked.current });
+        if (r.mode === 'chat') store.setInitial(r);
+        dispatch({ type: 'loaded', page: r, agentId: r.agentId, panelOpen: latestView.current.viewport, blocked: blocked.current });
       })
       .catch(() => {
         if (cancelled || started !== generation.current) return;
@@ -80,50 +81,10 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
     if (live === 'open' && loadState === 'failed') reload();
   }, [live]);
 
-  // 页面打开后，窗格的对话可能才确认下来（例如发出第一条消息之后）。列表说能看对话、页面却还停在终端时重新加载一次；
-  // 按当前状态判断，而不是只看"终端变成对话"那一下：/chat 的回复可能比列表的变化晚到。
+  // 没有对话记录时终端是默认视图；弹出确认后回到对话页，用确认卡片处理。
   useEffect(() => {
-    if (loadState === 'ready' && reason && blocked.current && page.preferChat && view === 'terminal') {
-      dispatch({ type: 'chatConfirmed' });
-    }
-    // 自动审批不订阅对话记录，依靠现有列表更新发现切换和新的待确认请求。
-    if (loadState === 'ready' && agent?.kind === 'codex' &&
-        (agent.codexThread === 'review' || reason === 'codexReview') &&
-        (agent.codexThread !== 'review' || reason !== 'codexReview' || (agentId !== null) !== blocked.current) &&
-        chatReloadKey.current !== probeKey) {
-      chatReloadKey.current = probeKey;
-      reload();
-      return;
-    }
-    if (agent?.chatMode === 'chat' && reason && loadState === 'ready' && chatReloadKey.current !== probeKey) {
-      chatReloadKey.current = probeKey;
-      dispatch({ type: 'chatConfirmed' });
-      reload();
-      return;
-    }
-    if (loadState !== 'ready' || agentId !== null) {
-      lastProbeKey.current = probeKey;
-      return;
-    }
-    if (probeKey === lastProbeKey.current) return;
-    lastProbeKey.current = probeKey;
-    if (live === 'offline' || live === 'paused' || live === 'hidden' || live === 'unauthorized') return;
-    let cancelled = false;
-    const started = generation.current;
-    void api.chat(paneId).then((r) => {
-      if (cancelled || started !== generation.current) return;
-      const current = latestView.current;
-      if (r.mode === 'chat') {
-        store.setInitial(r);
-        const switchChat = returnsToChat(latestPage.current, current.viewport);
-        props.live.watch(paneId, switchChat ? false : current.showScreen, () => store.cursor(), current.viewport);
-      }
-      dispatch({ type: 'probed', page: r, agentId: r.agentId, panelOpen: current.viewport });
-    }).catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [agent?.chatMode, loadState, agentId, probeKey, live, paneId, props.live, reason, store, page.preferChat]);
+    if (loadState === 'ready' && reason && isBlocked && page.preferChat && view === 'terminal') dispatch({ type: 'blocked' });
+  }, [loadState, reason, isBlocked, page.preferChat, view]);
 
   useEffect(() => () => {
     props.live.watch(null, false);
@@ -134,8 +95,12 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
   useEffect(() => {
     if (showScreen && activity.peek()?.paneId === paneId) activity.value = null;
     if (showScreen && pendingInputs.peek()?.paneId === paneId) pendingInputs.value = null;
-    props.live.watch(paneId, showScreen, () => store.cursor(), viewport);
-  }, [paneId, props.live, store, showScreen, viewport]);
+  }, [paneId, showScreen]);
+
+  // 页面加载完或视图变化后重新订阅
+  useEffect(() => {
+    props.live.watch(paneId, showScreen, shown, viewport);
+  }, [paneId, props.live, store, showScreen, viewport, loadState, reason, agentId]);
 
   // 指令面板收起：之前等着切终端的，现在切
   useEffect(() => {
@@ -173,7 +138,7 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
       if (r.mode === 'chat') {
         store.setAnchored(r);
         const current = latestView.current;
-        props.live.watch(paneId, current.showScreen, () => store.cursor(), current.viewport);
+        props.live.watch(paneId, current.showScreen, shown, current.viewport);
         return 'loaded';
       }
       reload();

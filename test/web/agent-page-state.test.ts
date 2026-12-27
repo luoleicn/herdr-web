@@ -59,26 +59,26 @@ describe('agent page state', () => {
     expect(run([{ type: 'failed' }])).toMatchObject({ load: 'failed' });
   });
 
-  it('a recheck that finds the conversation returns to the chat view unless the user chose the terminal', () => {
+  it('a reload that finds the conversation returns to the chat view unless the user chose the terminal', () => {
     const waiting = run([{ type: 'loaded', page: terminal('codexNoId'), agentId: null, panelOpen: false }]);
-    expect(pageReducer(waiting, { type: 'probed', page: chat, agentId: 'a', panelOpen: false }))
-      .toMatchObject({ view: 'chat', reason: '', agentId: 'a' });
+    const found = (panelOpen: boolean): PageEvent[] => [{ type: 'reload' }, { type: 'loaded', page: chat, agentId: 'a', panelOpen }];
+    expect(run(found(false), waiting)).toMatchObject({ view: 'chat', reason: '', agentId: 'a' });
     const chose = pageReducer(waiting, { type: 'chose', view: 'terminal' });
-    expect(pageReducer(chose, { type: 'probed', page: chat, agentId: 'a', panelOpen: false })).toMatchObject({ view: 'terminal', reason: '' });
-    expect(pageReducer(waiting, { type: 'probed', page: chat, agentId: 'a', panelOpen: true })).toMatchObject({ view: 'terminal' });
+    expect(run(found(false), chose)).toMatchObject({ view: 'terminal', reason: '' });
+    expect(run(found(true), waiting)).toMatchObject({ view: 'terminal' });
   });
 
-  it('a recheck that still cannot show the conversation only updates the reason', () => {
+  it('a reload that still cannot show the conversation only updates the reason', () => {
     const waiting = run([{ type: 'loaded', page: terminal('codexNoId'), agentId: null, panelOpen: false }]);
-    expect(pageReducer(waiting, { type: 'probed', page: terminal('codexBusy'), agentId: 'a', panelOpen: false }))
+    expect(run([{ type: 'reload' }, { type: 'loaded', page: terminal('codexBusy'), agentId: 'a', panelOpen: false }], waiting))
       .toMatchObject({ view: 'terminal', reason: 'codexBusy', agentId: 'a' });
   });
 
-  it('when the list confirms a conversation, returns to the chat view if the user prefers it', () => {
+  it('when a confirmation appears without a conversation, returns to the chat view if the user prefers it', () => {
     const s = run([{ type: 'loaded', page: terminal('codexNoId'), agentId: 'a', panelOpen: false }]);
-    expect(pageReducer(s, { type: 'chatConfirmed' })).toMatchObject({ view: 'chat' });
+    expect(pageReducer(s, { type: 'blocked' })).toMatchObject({ view: 'chat' });
     const chose = pageReducer(s, { type: 'chose', view: 'terminal' });
-    expect(pageReducer(chose, { type: 'chatConfirmed' })).toMatchObject({ view: 'terminal' });
+    expect(pageReducer(chose, { type: 'blocked' })).toMatchObject({ view: 'terminal' });
   });
 
   it('records the view the user chose as their preference', () => {

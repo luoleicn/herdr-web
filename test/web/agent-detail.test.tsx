@@ -69,11 +69,12 @@ describe('AgentDetail', () => {
     const live = liveStub();
     const page = render(<AgentDetail paneId={paneId} live={live} agent={summary({ paneId, chatMode: 'terminal' })} />);
     await page.findByText('等待会话名称');
+    expect(live.watch.mock.calls.at(-1)?.[2]?.()).toEqual({ page: { reason: '等待会话名称', verified: true } });
     named = true;
-    page.rerender(<AgentDetail paneId={paneId} live={live} agent={summary({ paneId, chatMode: 'chat' })} />);
+    handleServerMsg({ type: 'chat_reset', paneId });
     await page.findByText('fixture message');
   });
-  it('still opens the chat when the list turns to chat before a late terminal answer arrives', async () => {
+  it('tells the gateway about a late terminal answer and opens the chat when told it is out of date', async () => {
     const paneId = 'w1:p1';
     let written = false;
     let releaseFirst: () => void = () => {};
@@ -95,9 +96,13 @@ describe('AgentDetail', () => {
     const live = liveStub();
     const page = render(<AgentDetail paneId={paneId} live={live} agent={summary({ paneId, chatMode: 'terminal' })} />);
     await waitFor(() => expect(chatCalls).toBe(1));
+    // 加载期间没有可以核对的页面
+    expect(live.watch.mock.calls.at(-1)?.[2]?.()).toEqual({});
     written = true;
-    page.rerender(<AgentDetail paneId={paneId} live={live} agent={summary({ paneId, chatMode: 'chat' })} />);
     releaseFirst();
+    await waitFor(() => expect(live.watch.mock.calls.at(-1)?.[2]?.()).toEqual({ page: { reason: 'noConversation', verified: true } }));
+    expect(chatCalls).toBe(1);
+    handleServerMsg({ type: 'chat_reset', paneId });
     await page.findByText('first fixture message');
   });
 
@@ -230,8 +235,10 @@ describe('AgentDetail', () => {
     await page.findByText('等待同步');
     currentAgent = 'agent-ready';
     currentReason = '同步完成';
-    page.rerender(<AgentDetail paneId={paneId} agent={summary({ paneId, chatMode: 'terminal', title: '同步后标题' })} live={live} />);
+    expect(live.watch.mock.calls.at(-1)?.[2]?.()).toEqual({ page: { reason: '等待同步', verified: false } });
+    handleServerMsg({ type: 'chat_reset', paneId });
     await page.findByText('同步完成');
+    await waitFor(() => expect(page.container.querySelector('.term')?.textContent).toBe('terminal output'));
     fireEvent.click(page.getByRole('button', { name: 'Esc' }));
     await waitFor(() => expect(fetch.mock.calls.filter(([u]) => String(u).endsWith('/keys'))).toHaveLength(1));
     expect(new Headers((fetch.mock.calls.at(-1)?.[1] as RequestInit)?.headers).get('x-herdr-agent')).toBe('agent-ready');
@@ -489,13 +496,13 @@ describe('AgentDetail', () => {
     liveState.value = 'open';
     const { findByText } = render(<AgentDetail paneId="w1:p1" agent={summary({ paneId: 'w1:p1' })} live={live} />);
     const chats = () => f.mock.calls.filter((c) => String(c[0]).includes('/chat')).length;
-    await waitFor(() => expect(live.watch.mock.calls.at(-1)?.[2]?.()).toEqual({ after: 42, transcriptId: 'transcript' }));
+    await waitFor(() => expect(live.watch.mock.calls.at(-1)?.[2]?.()).toEqual({ after: 42, transcriptId: 'transcript', page: { reason: null, verified: true } }));
     liveState.value = 'offline';
     await findByText('电脑离线');
     liveState.value = 'open';
     handleServerMsg({ type: 'chat_upsert', paneId: 'w1:p1', end: 80, items: [{ kind: 'assistant', id: 'a', ts: null, markdown: '补上的回复' }] });
     await findByText('补上的回复');
-    expect(live.watch.mock.calls.at(-1)?.[2]?.()).toEqual({ after: 80, transcriptId: 'transcript' });
+    expect(live.watch.mock.calls.at(-1)?.[2]?.()).toEqual({ after: 80, transcriptId: 'transcript', page: { reason: null, verified: true } });
     expect(chats()).toBe(1);
   });
 
@@ -503,13 +510,13 @@ describe('AgentDetail', () => {
     const f = stubFetch();
     const live = liveStub();
     const { findByText, queryByText } = render(<AgentDetail paneId="w1:p1" agent={summary({ paneId: 'w1:p1' })} live={live} />);
-    await waitFor(() => expect(live.watch.mock.calls.at(-1)?.[2]?.()).toEqual({ after: 42, transcriptId: 'transcript' }));
+    await waitFor(() => expect(live.watch.mock.calls.at(-1)?.[2]?.()).toEqual({ after: 42, transcriptId: 'transcript', page: { reason: null, verified: true } }));
     handleServerMsg({ type: 'chat_upsert', paneId: 'w1:p1', end: 80, items: [{ kind: 'assistant', id: 'a', ts: null, markdown: '旧回复' }] });
     await findByText('旧回复');
     handleServerMsg({ type: 'chat_reset', paneId: 'w1:p1' });
     await findByText('还没有对话');
     expect(queryByText('旧回复')).toBeNull();
-    expect(live.watch.mock.calls.at(-1)?.[2]?.()).toEqual({ after: 42, transcriptId: 'transcript' });
+    expect(live.watch.mock.calls.at(-1)?.[2]?.()).toEqual({ after: 42, transcriptId: 'transcript', page: { reason: null, verified: true } });
     expect(f.mock.calls.filter((c) => String(c[0]).includes('/chat'))).toHaveLength(2);
   });
 

@@ -129,10 +129,12 @@ describe('handling prompts in the chat', () => {
     expect(read).not.toHaveBeenCalled();
     get.mockResolvedValue({ mode: 'terminal', reason: 'codexReview', agentId: 'review-agent' });
     page.rerender(<AgentDetail paneId={paneId} live={conn} agent={{ ...agent, status: 'blocked' }} />);
+    act(() => handleServerMsg({ type: 'chat_reset', paneId }));
     await page.findByText(/› First/);
     await waitFor(() => expect((page.getByText('回车确认') as HTMLButtonElement).disabled).toBe(false));
     get.mockResolvedValue(chat());
     page.rerender(<AgentDetail paneId={paneId} live={conn} agent={summary({ paneId, kind: 'codex' })} />);
+    act(() => handleServerMsg({ type: 'chat_reset', paneId }));
     await page.findByText('Main answer');
     expect(page.queryByText('回车确认')).toBeNull();
   });

@@ -26,10 +26,8 @@ export type PageEvent =
   /** 加载完成。panelOpen：此刻指令面板是否开着。 */
   | { type: 'loaded'; page: Page; agentId: string | null; panelOpen: boolean; blocked?: boolean }
   | { type: 'failed' }
-  /** 页面停在终端时，列表状态变了，再问一次服务器。 */
-  | { type: 'probed'; page: Page; agentId: string | null; panelOpen: boolean }
-  /** 列表说这个窗格已经能看对话，页面却还停在终端：接下来会重新加载。 */
-  | { type: 'chatConfirmed' }
+  /** 没有对话可显示、页面停在终端时，agent 弹出了确认。 */
+  | { type: 'blocked' }
   /** 用户点了「对话」或「终端」。 */
   | { type: 'chose'; view: PageView }
   | { type: 'panelClosed' };
@@ -39,7 +37,7 @@ export const initialPageState: PageState = {
 };
 
 /** 重新确认到对话时是否切回对话页：用户没选终端，且指令面板没开着。 */
-export function returnsToChat(s: PageState, panelOpen: boolean): boolean {
+function returnsToChat(s: PageState, panelOpen: boolean): boolean {
   return s.preferChat && !panelOpen;
 }
 
@@ -52,7 +50,7 @@ export function pageReducer(s: PageState, e: PageEvent): PageState {
     case 'loaded': {
       const ready = { ...s, load: 'ready' as const, agentId: e.agentId,
         sideId: e.page.mode === 'chat' && e.page.codexThread === 'side' ? e.page.transcriptId : undefined };
-      if (e.page.mode === 'chat') return { ...ready, reason: '' };
+      if (e.page.mode === 'chat') return { ...ready, reason: '', view: returnsToChat(s, e.panelOpen) ? 'chat' : s.view };
       if (e.page.reason === 'codexReview' || (e.blocked && s.preferChat)) {
         return { ...ready, view: 'chat', reason: e.page.reason, terminalPending: false };
       }
@@ -62,11 +60,7 @@ export function pageReducer(s: PageState, e: PageEvent): PageState {
         ? { ...ready, reason: e.page.reason, terminalPending: true }
         : { ...ready, reason: e.page.reason, view: 'terminal' };
     }
-    case 'probed':
-      if (e.page.mode === 'terminal') return { ...s, reason: e.page.reason, agentId: e.agentId, sideId: undefined };
-      return { ...s, reason: '', agentId: e.agentId, sideId: e.page.codexThread === 'side' ? e.page.transcriptId : undefined,
-        view: returnsToChat(s, e.panelOpen) ? 'chat' : s.view };
-    case 'chatConfirmed':
+    case 'blocked':
       return s.preferChat ? { ...s, view: 'chat' } : s;
     case 'chose':
       return { ...s, view: e.view, preferChat: e.view === 'chat' };

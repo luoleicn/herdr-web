@@ -3,7 +3,7 @@ import { AgentFeed } from './feed.js';
 import { WatchPoll, type Client, type Watch } from './watch.js';
 import type { FastifyPluginAsync } from 'fastify';
 import type WebSocket from 'ws';
-import type { ServerMsg } from '../../shared/types.js';
+import { TRANSCRIPT_REASONS, type ServerMsg, type ShownPage } from '../../shared/types.js';
 import type { Config } from '../config.js';
 import type { AgentService } from '../agents/service.js';
 import type { PendingInputTracker, PendingInputsMsg } from '../pending/tracker.js';
@@ -32,6 +32,13 @@ const EMPTY_PENDING_KEY = JSON.stringify({ transcriptId: undefined, pending: nul
 
 function pendingKeyOf(msg: PendingInputsMsg): string {
   return JSON.stringify({ transcriptId: msg.transcriptId, pending: msg.pending });
+}
+
+function shownPage(v: unknown): ShownPage | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const { reason, verified } = v as Record<string, unknown>;
+  const known = reason === null ? null : TRANSCRIPT_REASONS.find((r) => r === reason);
+  return known === undefined || typeof verified !== 'boolean' ? null : { reason: known, verified };
 }
 
 export class LiveHub {
@@ -190,7 +197,7 @@ export class LiveHub {
       return;
     }
     if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) return;
-    const m = msg as { type?: unknown; paneId?: unknown; terminal?: unknown; viewport?: unknown; after?: unknown; transcriptId?: unknown };
+    const m = msg as { type?: unknown; paneId?: unknown; terminal?: unknown; viewport?: unknown; after?: unknown; transcriptId?: unknown; page?: unknown };
     if (m.type === 'ping') {
       this.send(client, { type: 'pong' });
       return;
@@ -208,6 +215,7 @@ export class LiveHub {
       viewport: m.terminal === true && m.viewport === true,
       end: after === 0 || transcriptId ? after : null,
       transcriptId,
+      page: shownPage(m.page),
       chat: null,
       cwd: null,
       checked: null,

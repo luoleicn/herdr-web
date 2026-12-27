@@ -1,5 +1,5 @@
 // 实时连接：页面在前台且在用时才连；进后台立即断；10 分钟不动就暂停；断线按退避重连。
-import type { ChatCursor, ClientMsg, ServerMsg } from '../shared/types';
+import type { ClientMsg, ServerMsg, WatchState } from '../shared/types';
 
 export type LiveState = 'connecting' | 'open' | 'offline' | 'paused' | 'hidden' | 'unauthorized';
 
@@ -14,7 +14,8 @@ export interface LiveOptions {
 }
 
 export interface LiveHandle {
-  watch(paneId: string | null, terminal: boolean, cursor?: () => ChatCursor | null, viewport?: boolean): void;
+  /** shown 在每次（重新）连接时调用，给出当时的读取位置和页面。 */
+  watch(paneId: string | null, terminal: boolean, shown?: () => WatchState, viewport?: boolean): void;
   touch(): void;
   resume(): void;
   close(): void;
@@ -32,7 +33,7 @@ export function createLive(o: LiveOptions): LiveHandle {
 
   let ws: WebSocket | null = null;
   let state: LiveState | null = null;
-  let subscription: { paneId: string | null; terminal: boolean; cursor?: () => ChatCursor | null; viewport?: boolean } | null = null;
+  let subscription: { paneId: string | null; terminal: boolean; shown?: () => WatchState; viewport?: boolean } | null = null;
   let attempt = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -53,8 +54,8 @@ export function createLive(o: LiveOptions): LiveHandle {
 
   function sendWatch() {
     if (!subscription || ws?.readyState !== 1) return;
-    const { paneId, terminal, cursor, viewport } = subscription;
-    send({ type: 'watch', paneId, terminal, ...(viewport ? { viewport: true } : {}), ...cursor?.() });
+    const { paneId, terminal, shown, viewport } = subscription;
+    send({ type: 'watch', paneId, terminal, ...(viewport ? { viewport: true } : {}), ...shown?.() });
   }
 
   function clearConnectionTimers() {
@@ -144,8 +145,8 @@ export function createLive(o: LiveOptions): LiveHandle {
   else connect();
 
   return {
-    watch(paneId, terminal, cursor, viewport) {
-      subscription = { paneId, terminal, cursor, viewport };
+    watch(paneId, terminal, shown, viewport) {
+      subscription = { paneId, terminal, shown, viewport };
       sendWatch();
     },
     touch() {

@@ -351,8 +351,17 @@ export type ClientKey =
 export const DIALOG_KEYS = ['Up', 'Down', 'Left', 'Right', 'Tab', 'Backspace', 'Esc', 'Enter', 'y', 'n'] as const;
 export type DialogInput = { key: typeof DIALOG_KEYS[number] } | { text: string };
 
+/** 手机此刻显示的页面：显示不了对话的原因（能显示时为 null），以及有没有拿到可以写入的 agent 标识。 */
+export interface ShownPage {
+  reason: TranscriptReason | null;
+  verified: boolean;
+}
+
+/** page 在加载期间省略。网关发现它过时后发 chat_reset，手机重新加载。 */
+export type WatchState = Partial<ChatCursor> & { page?: ShownPage };
+
 export type ClientMsg =
-  | { type: 'watch'; paneId: string | null; terminal: boolean; viewport?: true; after?: number; transcriptId?: string }
+  | ({ type: 'watch'; paneId: string | null; terminal: boolean; viewport?: true } & WatchState)
   | { type: 'ping' };
 
 export interface AgentsDelta {

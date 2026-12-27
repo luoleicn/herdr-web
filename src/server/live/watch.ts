@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type WebSocket from 'ws';
-import type { ScreenSnapshot, ServerMsg } from '../../shared/types.js';
+import type { ScreenSnapshot, ServerMsg, ShownPage } from '../../shared/types.js';
 import type { AgentService } from '../agents/service.js';
 import type { TranscriptRef } from '../agents/locate.js';
 import type { LiveDeps } from './hub.js';
@@ -38,6 +38,7 @@ function sharedRead<T>(reads: Map<string, Promise<T>>, key: string, read: () => 
 }
 
 interface WatchReads {
+  target: Map<string, ReturnType<AgentService['resolve']>>;
   resolve: Map<string, ReturnType<AgentService['resolve']>>;
   file: Map<string, ReturnType<typeof openTranscript>>;
   delta: Map<string, ReturnType<typeof readOpenedSince>>;
@@ -53,6 +54,8 @@ export interface Watch {
   viewport: boolean;
   end: number | null;
   transcriptId: string | null;
+  /** 手机声明自己正显示的页面；通知它重新加载后清掉，等它再次声明。 */
+  page: ShownPage | null;
   chat: Extract<TranscriptRef, { path: string }> | null;
   cwd: string | null;
   checked: { size: number; mtimeMs: number } | null;
@@ -75,7 +78,7 @@ export class WatchPoll {
   async run(): Promise<void> {
     const clients = [...this.clients].filter((c) => c.watch);
     const reads: WatchReads = {
-      resolve: new Map(), file: new Map(), delta: new Map(), visible: new Map(),
+      target: new Map(), resolve: new Map(), file: new Map(), delta: new Map(), visible: new Map(),
       screen: new Map(), claudeQueue: new Map(), screenQueue: new Map(),
     };
     for (let i = 0; i < clients.length; i += WATCH_CONCURRENCY) {
@@ -94,8 +97,26 @@ export class WatchPoll {
   }
 
   private resetChat(client: Client, watch: Watch): void {
+    if (watch.end === null && !watch.page) return;
     watch.end = null;
+    watch.page = null;
     this.send(client, { type: 'chat_reset', paneId: watch.paneId });
+  }
+
+  /**
+   * 页面没能显示对话、或还没拿到可写的标识时，每轮重新确认一次，变了就让手机重新加载。
+   * 正常显示对话的页面由 tickChat 按读取位置核对。
+   */
+  private async tickPage(client: Client, watch: Watch, reads: WatchReads): Promise<void> {
+    const shown = watch.page;
+    if (!shown || (shown.reason === null && shown.verified)) return;
+    const now = await sharedRead(reads.target, watch.paneId, () => this.d.agents.resolve(watch.paneId, true)).catch(() => null);
+    if (!now || client.watch !== watch || watch.page !== shown) return;
+    const reason = now.transcript.format ? null : now.transcript.reason;
+    const verified = now.agentId !== null;
+    // 标识消失可能只是一次进程查询落空，写入时还会核对；只有自动审批结束时必须收回。
+    const reverified = verified ? !shown.verified : shown.verified && reason === 'codexReview';
+    if (reason !== shown.reason || reverified) this.resetChat(client, watch);
   }
 
   private async observeClaudePending(
@@ -261,6 +282,6 @@ export class WatchPoll {
   private async tickClient(c: Client, reads: WatchReads): Promise<void> {
     const watch = c.watch;
     if (!watch || !this.clients.has(c)) return;
-    await Promise.allSettled([this.tickChat(c, watch, reads), this.tickView(c, watch, reads)]);
+    await Promise.allSettled([this.tickPage(c, watch, reads), this.tickChat(c, watch, reads), this.tickView(c, watch, reads)]);
   }
 }
