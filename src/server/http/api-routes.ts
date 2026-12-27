@@ -26,6 +26,7 @@ import { readToolDetails } from '../transcripts/tool-details.js';
 import { readChanges } from '../transcripts/changes.js';
 import { isIdentity } from '../identity.js';
 import { requireSameOrigin, requireSession } from './guard.js';
+import { knownError, limitConcurrency } from './errors.js';
 import { OperationError } from './operations.js';
 import { errorLog, type ErrorLog } from '../errlog.js';
 
@@ -56,37 +57,27 @@ function attachmentIds(v: unknown): string[] {
 
 const REJECT_WAIT_MS = 10_000;
 const ANSWER_MAX = 2000;
-const MAX_IMAGE_REQUESTS = 4;
 const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
 
 export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
   return async (app) => {
-    let imageRequests = 0;
-    let toolRequests = 0;
-    let usageRequests = 0;
-    let promptRequests = 0;
+    // 翻页和跳转可能连着来，对话读取放宽一些
+    const limited = {
+      chat: limitConcurrency(8, 'chat'), changes: limitConcurrency(4, 'changes'), prompts: limitConcurrency(4, 'prompts'),
+      tool: limitConcurrency(4, 'tool'), image: limitConcurrency(4, 'image'), usage: limitConcurrency(4, 'usage'),
+    };
     const usage = d.usage ?? new UsageService(d.config.usage.runner === 'systemd-user' ? queryUserTask : undefined);
     app.addHook('preHandler', requireSession(d));
     app.addHook('preHandler', requireSameOrigin(d.config));
 
     const log = d.errorLog ?? errorLog;
     app.setErrorHandler((err, req, reply) => {
-      if (err instanceof PolicyError) {
-        return reply.code(err.code === 'not_agent_pane' || err.code === 'agent_changed' ? 409 : 400).send({ error: err.code });
-      }
-      if (err instanceof UploadExpired) return reply.code(410).send({ error: 'attachment_expired' });
-      if (err instanceof TranscriptChangedError) return reply.code(409).send({ error: 'transcript_changed' });
-      if (err instanceof OperationError) return reply.code(err.status).send({ error: err.code });
-      if (err instanceof HerdrUnavailableError) return reply.code(503).send({ error: 'herdr_unavailable' });
-      if (err instanceof HerdrError) {
-        if (err.code === 'agent_blocked') return reply.code(409).send({ error: 'agent_blocked' });
-        if (err.code === 'agent_not_ready') return reply.code(409).send({ error: 'agent_not_ready' });
-        if (err.code === 'pane_not_found' || err.code === 'agent_not_found') {
-          return reply.code(409).send({ error: 'not_agent_pane' });
-        }
+      const known = knownError(err);
+      if (known?.code === 'herdr_error' && err instanceof HerdrError) {
         log.report(`${req.method} ${req.routeOptions.url}`, err);
-        return reply.code(502).send({ error: 'herdr_error', code: err.code });
+        return reply.code(known.status).send({ error: known.code, code: err.code });
       }
+      if (known) return reply.code(known.status).send({ error: known.code });
       const status = (err as { statusCode?: number }).statusCode;
       if (status && status >= 400 && status < 500) return reply.code(status).send({ error: 'bad_request' });
       log.report(`${req.method} ${req.routeOptions.url}`, err);
@@ -100,19 +91,13 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
 
     app.get('/api/agents', async () => d.agents.list());
 
-    app.get<PaneParams & { Querystring: { refresh?: string } }>('/api/agents/:paneId/usage', async (req, reply) => {
-      if (usageRequests >= 4) return reply.code(503).send({ error: 'usage_busy' });
-      usageRequests++;
-      try {
-        const raw = await assertAgentTarget(d.agents, req.params.paneId, req.headers['x-herdr-agent']);
-        if (!isLaunchKind(raw.agent)) throw new PolicyError('bad_request');
-        return await usage.read(raw, req.query.refresh === '1');
-      } finally {
-        usageRequests--;
-      }
-    });
+    app.get<PaneParams & { Querystring: { refresh?: string } }>('/api/agents/:paneId/usage', (req) => limited.usage(async () => {
+      const raw = await assertAgentTarget(d.agents, req.params.paneId, req.headers['x-herdr-agent']);
+      if (!isLaunchKind(raw.agent)) throw new PolicyError('bad_request');
+      return await usage.read(raw, req.query.refresh === '1');
+    }));
 
-    app.get<PaneParams & { Querystring: { before?: string; from?: string; transcriptId?: string } }>('/api/agents/:paneId/chat', async (req) => {
+    app.get<PaneParams & { Querystring: { before?: string; from?: string; transcriptId?: string } }>('/api/agents/:paneId/chat', (req) => limited.chat(async () => {
       const rawBefore = req.query.before;
       const rawFrom = req.query.from;
       if (rawBefore !== undefined && rawFrom !== undefined) throw new PolicyError('bad_request');
@@ -135,77 +120,59 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         ? await readPageFrom(r.transcript, FORMATS[r.transcript.format], { from, transcriptId, images, tools })
         : await readPage(r.transcript, FORMATS[r.transcript.format], { before, transcriptId, images, tools });
       return { ...page, agentId: r.agentId, ...(r.transcript.sideParentPath ? { codexThread: 'side' } : {}) };
-    });
+    }));
 
-    app.get<PaneParams>('/api/agents/:paneId/prompts', async (req, reply) => {
-      if (promptRequests >= 4) return reply.code(503).send({ error: 'prompts_busy' });
-      promptRequests++;
-      try {
-        const r = await d.agents.resolve(req.params.paneId);
-        if (!r) throw new PolicyError('not_agent_pane');
-        if (!r.transcript.format) return { mode: 'unsupported' };
-        return await readPromptIndex(r.transcript, r.transcript.format, { uploadRoot: d.config.paths.uploadDir });
-      } finally {
-        promptRequests--;
-      }
-    });
+    app.get<PaneParams>('/api/agents/:paneId/prompts', (req) => limited.prompts(async () => {
+      const r = await d.agents.resolve(req.params.paneId);
+      if (!r) throw new PolicyError('not_agent_pane');
+      if (!r.transcript.format) return { mode: 'unsupported' };
+      return await readPromptIndex(r.transcript, r.transcript.format, { uploadRoot: d.config.paths.uploadDir });
+    }));
 
     // 标识放在请求头，避免在访问日志中出现。只从当前窗格已确认的对话读取。
-    app.get<PaneParams>('/api/agents/:paneId/tool', async (req, reply) => {
+    app.get<PaneParams>('/api/agents/:paneId/tool', (req) => limited.tool(async () => {
       const token = req.headers['x-herdr-tool'];
       if (typeof token !== 'string' || !token || token.length > 200) throw new PolicyError('bad_request');
-      if (toolRequests >= 4) return reply.code(503).send({ error: 'tool_busy' });
-      toolRequests++;
-      try {
-        const r = await d.agents.resolve(req.params.paneId);
-        if (!r?.transcript.format) throw new TranscriptChangedError();
-        const scope = { paneId: r.raw.pane_id, cwd: r.raw.cwd, format: r.transcript.format };
-        const details = await readToolDetails(r.transcript, scope, token).catch((err: NodeJS.ErrnoException) => {
-          if (err.code === 'ENOENT') return null;
-          throw err;
-        });
-        if (!details) throw new TranscriptChangedError();
-        return details;
-      } finally {
-        toolRequests--;
-      }
-    });
+      const r = await d.agents.resolve(req.params.paneId);
+      if (!r?.transcript.format) throw new TranscriptChangedError();
+      const scope = { paneId: r.raw.pane_id, cwd: r.raw.cwd, format: r.transcript.format };
+      const details = await readToolDetails(r.transcript, scope, token).catch((err: NodeJS.ErrnoException) => {
+        if (err.code === 'ENOENT') return null;
+        throw err;
+      });
+      if (!details) throw new TranscriptChangedError();
+      return details;
+    }));
 
     // 这一轮用编辑工具改了什么：只读对话记录，不读项目文件
-    app.get<PaneParams>('/api/agents/:paneId/changes', async (req) => {
+    app.get<PaneParams>('/api/agents/:paneId/changes', (req) => limited.changes(async () => {
       const r = await d.agents.resolve(req.params.paneId);
       if (!r) throw new PolicyError('not_agent_pane');
       const { transcript } = r;
       if (transcript.format !== 'claude' && transcript.format !== 'codex') return { mode: 'unsupported' };
-      return readChanges(transcript, transcript.format, { cwd: r.raw.cwd, home: homedir() });
-    });
+      return await readChanges(transcript, transcript.format, { cwd: r.raw.cwd, home: homedir() });
+    }));
 
-    app.get<{ Params: { paneId: string; imageId: string }; Querystring: { preview?: string } }>('/api/agents/:paneId/images/:imageId', async (req, reply) => {
+    app.get<{ Params: { paneId: string; imageId: string }; Querystring: { preview?: string } }>('/api/agents/:paneId/images/:imageId', (req, reply) => limited.image(async () => {
       const { paneId, imageId } = req.params;
-      if (imageRequests >= MAX_IMAGE_REQUESTS) return reply.code(503).send({ error: 'image_busy' });
-      imageRequests++;
-      try {
-        const agent = await d.agents.resolve(paneId);
-        const image = agent?.transcript.format ? await openImage(d.config, agent.raw, agent.transcript, imageId).catch((err) => {
-          if (err instanceof UploadExpired) throw err;
-          return null;
-        }) : null;
-        if (!image) return reply.code(404).send({ error: 'image_unavailable' });
-        if (req.query.preview === '1' && image.size > MAX_PREVIEW_BYTES) {
-          if ('file' in image) await image.file.close();
-          return reply.code(413).send({ error: 'image_preview_too_large' });
-        }
-
-        reply.header('Content-Length', image.size).type(image.mime);
-        if (req.method === 'HEAD') {
-          if ('file' in image) await image.file.close();
-          return reply.send();
-        }
-        await reply.send('file' in image ? image.file.createReadStream({ start: 0, end: image.size - 1 }) : image.bytes);
-      } finally {
-        imageRequests--;
+      const agent = await d.agents.resolve(paneId);
+      const image = agent?.transcript.format ? await openImage(d.config, agent.raw, agent.transcript, imageId).catch((err) => {
+        if (err instanceof UploadExpired) throw err;
+        return null;
+      }) : null;
+      if (!image) return reply.code(404).send({ error: 'image_unavailable' });
+      if (req.query.preview === '1' && image.size > MAX_PREVIEW_BYTES) {
+        if ('file' in image) await image.file.close();
+        return reply.code(413).send({ error: 'image_preview_too_large' });
       }
-    });
+
+      reply.header('Content-Length', image.size).type(image.mime);
+      if (req.method === 'HEAD') {
+        if ('file' in image) await image.file.close();
+        return reply.send();
+      }
+      await reply.send('file' in image ? image.file.createReadStream({ start: 0, end: image.size - 1 }) : image.bytes);
+    }));
 
     app.get<PaneParams & { Querystring: { view?: string } }>('/api/agents/:paneId/screen', async (req) => {
       const raw = await assertAgentPane(d.agents, req.params.paneId);

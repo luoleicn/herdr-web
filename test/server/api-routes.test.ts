@@ -1563,4 +1563,20 @@ describe('agent api', () => {
     expect(r.json()).toEqual({ ok: true });
     expect(sent('agent.send_keys').map((call) => call.params.keys)).toEqual([['2']]);
   });
+
+  it.each([['chat', 8], ['changes', 4]])('limits how many %s reads run at once and recovers afterwards', async (route, max) => {
+    let release: () => void = () => {};
+    let gate: Promise<void> | null = null;
+    const list = { type: 'agent_list', agents: [agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind: 'id', value: 'sess-1' } })] };
+    const { app, cookie } = await setup([], { 'agent.list': async () => { await gate; return list; } });
+    const get = () => app.inject({ url: `${P}/${route}`, headers: W(cookie) });
+    gate = new Promise((r) => { release = r; });
+    const held = Array.from({ length: max }, get);
+    await new Promise((r) => setTimeout(r, 50));
+    const refused = await get();
+    expect([refused.statusCode, refused.json()]).toEqual([503, { error: `${route}_busy` }]);
+    release();
+    expect((await Promise.all(held)).map((r) => r.statusCode)).toEqual(Array(max).fill(200));
+    expect((await get()).statusCode).toBe(200);
+  });
 });

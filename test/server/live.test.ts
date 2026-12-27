@@ -76,10 +76,10 @@ async function setup(agents: RawAgent[], heartbeatMs = 30_000, errorLog?: ErrorL
   return { app, state, cookie: loginCookie(auth), transcript, auth, config, agentsSvc };
 }
 
-async function connect(cookie: string, origin = 'https://example.com', delta = false, compact = false) {
+async function connect(cookie: string, origin = 'https://example.com') {
   const msgs: ServerMsg[] = [];
   // 缓存快照可能在握手完成的同一刻到达。
-  const ws = await app!.injectWS('/herdr/api/live' + (compact ? '?delta=1&compact=1' : delta ? '?delta=1' : ''), { headers: { host: 'example.com', origin, cookie } }, {
+  const ws = await app!.injectWS('/herdr/api/live', { headers: { host: 'example.com', origin, cookie } }, {
     onInit: (socket) => { socket.on('message', (d) => msgs.push(JSON.parse(String(d)) as ServerMsg)); },
   });
   sockets.push(ws);
@@ -119,20 +119,18 @@ describe('live hub', () => {
     expect(msgs[0]).toMatchObject({ type: 'agents', snapshot: { herdr: 'ok' } });
   });
 
-  it('negotiates deltas per client and always starts a new connection with the current snapshot', async () => {
+  it('sends only changed cards after the first snapshot and starts a new connection with the current one', async () => {
     const { state, cookie } = await setup([agent({ pane_id: 'w1:p1' }), agent({ pane_id: 'w1:p2' })]);
-    const modern = await connect(cookie, undefined, true);
-    const legacy = await connect(cookie);
-    await until(() => modern.msgs.length > 0 && legacy.msgs.length > 0);
-    expect(modern.msgs[0]?.type).toBe('agents');
+    const { msgs } = await connect(cookie);
+    await until(() => msgs.length > 0);
+    expect(msgs[0]?.type).toBe('agents');
     state.agents[1] = agent({ pane_id: 'w1:p2', terminal_title_stripped: 'new' });
-    await until(() => modern.msgs.length >= 2 && legacy.msgs.length >= 2);
-    expect(modern.msgs[1]).toMatchObject({ type: 'agents_delta', changed: [{ paneId: 'w1:p2', title: 'new' }] });
-    expect(modern.msgs[1]).not.toHaveProperty('layout');
-    expect(legacy.msgs[1]!.type).toBe('agents');
-    const next = await connect(cookie, undefined, true);
+    await until(() => msgs.length >= 2);
+    expect(msgs[1]).toMatchObject({ type: 'agents_delta', changed: [{ paneId: 'w1:p2', title: 'new' }] });
+    expect(msgs[1]).not.toHaveProperty('layout');
+    const next = await connect(cookie);
     await until(() => next.msgs.length > 0);
-    expect(next.msgs[0]).toEqual(legacy.msgs[1]);
+    expect(of(next.msgs, 'agents')[0]!.snapshot.groups[0]!.agents.map((a) => a.title)).toContain('new');
   });
 
   it('logs an unexpected failure while polling and keeps going', async () => {
@@ -216,7 +214,7 @@ describe('live hub', () => {
     const pane = agent({ pane_id: 'w1:p1', agent: 'codex', agent_status: 'working' });
     const { state, cookie } = await setup([pane]);
     state.visible = '• Working (3s)\n• Queued follow-up inputs\n? 1 question\nshift+← to answer\n› Ask Codex to do anything';
-    const { ws, msgs } = await connect(cookie, 'https://example.com', true, true);
+    const { ws, msgs } = await connect(cookie);
     ws.send(JSON.stringify({ type: 'watch', paneId: pane.pane_id, terminal: false }));
     await until(() => of(msgs, 'screen').length === 1);
     expect(of(msgs, 'screen')[0]!.snapshot).toMatchObject({ question: { current: 0, total: 1 }, text: '', dialog: null });
@@ -241,7 +239,7 @@ describe('live hub', () => {
     const pane = agent({ pane_id: 'w1:p1', agent: 'codex', agent_status: 'blocked' });
     const { state, cookie } = await setup([pane]);
     state.visible = 'Working · Main │ Ready\n← for agents · ? for shortcuts · ^/ for side │';
-    const { ws, msgs } = await connect(cookie, undefined, true, true);
+    const { ws, msgs } = await connect(cookie);
     ws.send(JSON.stringify({ type: 'watch', paneId: pane.pane_id, terminal: true, viewport: true }));
     await until(() => of(msgs, 'screen').length === 1);
     expect(of(msgs, 'screen')[0]!.snapshot.frameId).toBeTruthy();
@@ -275,9 +273,9 @@ describe('live hub', () => {
     expect(of(terminal.msgs, 'screen')).toHaveLength(1);
   });
 
-  it('streams only changed approval cards in compact chat, and full ANSI on switching to terminal', async () => {
+  it('streams only changed approval cards in chat, and full ANSI on switching to terminal', async () => {
     const { cookie, state } = await setup([claudeAgent('blocked')]);
-    const { ws, msgs } = await connect(cookie, undefined, true, true);
+    const { ws, msgs } = await connect(cookie);
     const watch = (terminal: boolean) => ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal }));
     watch(false);
     await until(() => of(msgs, 'screen').length === 1);
@@ -300,19 +298,15 @@ describe('live hub', () => {
     expect(of(msgs, 'screen')[2]!.snapshot.text).toBe('screen');
   });
 
-  it('sends a deferred tool update and legacy output on the same transcript cursor', async () => {
+  it('sends a long tool result as a detail token', async () => {
     const { cookie, transcript } = await setup([claudeAgent()]);
     appendFileSync(transcript, toolUse('long', 'npm test') + '\n');
     const page = await readPage(transcript, FORMATS.claude, {});
-    const compact = await connect(cookie, undefined, true, true);
-    const legacy = await connect(cookie);
-    const watch = { type: 'watch', paneId: 'w1:p1', terminal: false, after: page.end, transcriptId: page.transcriptId };
-    for (const c of [compact, legacy]) c.ws.send(JSON.stringify(watch));
-    const text = 'result'.repeat(1000);
-    appendFileSync(transcript, toolResult('long', text) + '\n');
-    await until(() => [compact, legacy].every((c) => of(c.msgs, 'chat_upsert').length > 0));
-    expect(of(compact.msgs, 'chat_upsert')[0]!.items[0]).toMatchObject({ id: 'long', output: null, detailToken: expect.any(String) });
-    expect(of(legacy.msgs, 'chat_upsert')[0]!.items[0]).toMatchObject({ id: 'long', output: text });
+    const { ws, msgs } = await connect(cookie);
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: page.end, transcriptId: page.transcriptId }));
+    appendFileSync(transcript, toolResult('long', 'result'.repeat(1000)) + '\n');
+    await until(() => of(msgs, 'chat_upsert').length > 0);
+    expect(of(msgs, 'chat_upsert')[0]!.items[0]).toMatchObject({ id: 'long', output: null, detailToken: expect.any(String) });
   });
 
   it('blocked pushes dialog', async () => {

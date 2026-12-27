@@ -20,8 +20,6 @@ const WATCH_CONCURRENCY = 4;
 
 export interface Client {
   socket: WebSocket;
-  delta: boolean;
-  compact: boolean;
   token: string | null;
   watch: Watch | null;
   alive: boolean;
@@ -186,8 +184,8 @@ export class WatchPoll {
       const unchanged = info.size === after || (checked?.size === info.size && checked.mtimeMs === info.mtimeMs);
       if (!unchanged) {
         const images = cwd === undefined ? undefined : { paneId: watch.paneId, cwd, format: current.format, uploadRoot: this.d.config.paths.uploadDir };
-        const deltaKey = JSON.stringify([current.format, fileKey, info.transcriptId, info.size, info.mtimeMs, after, images, client.compact]);
-        const delta = await sharedRead(reads.delta, deltaKey, () => readOpenedSince(info, FORMATS[current.format], after, info.transcriptId, images, client.compact ? images : undefined));
+        const deltaKey = JSON.stringify([current.format, fileKey, info.transcriptId, info.size, info.mtimeMs, after, images]);
+        const delta = await sharedRead(reads.delta, deltaKey, () => readOpenedSince(info, FORMATS[current.format], after, info.transcriptId, images, images));
         if (client.watch !== watch) return;
         if (delta.reset) {
           this.resetChat(client, watch);
@@ -248,12 +246,12 @@ export class WatchPoll {
       this.send(c, { type: 'activity', paneId: w.paneId, activity: null });
     }
     // Codex 的追问不会暂停工作。复用进度读取；空闲时仅在首次打开、记录变化或仍有提问时检查。
-    const watchQuestions = agent?.kind === 'codex' && c.compact && !w.terminal && agent.codexThread !== 'review';
+    const watchQuestions = agent?.kind === 'codex' && !w.terminal && agent.codexThread !== 'review';
     const probe = watchQuestions ? JSON.stringify([status, w.transcriptId, w.end, agent.codexThread]) : undefined;
     const checkQuestion = watchQuestions && (status === 'working' || w.screenKey !== null || w.questionProbe !== probe);
     if (status && (w.terminal || status === 'blocked' || checkQuestion)) {
       const raw = { pane_id: w.paneId, agent_status: status, agent: agent?.kind } as RawAgent;
-      const dialogOnly = c.compact && !w.terminal;
+      const dialogOnly = !w.terminal;
       const frameKey = JSON.stringify([w.paneId, status, w.viewport, dialogOnly]);
       const frame = await sharedRead(reads.screen, frameKey, async () => {
         const visible = () => sharedRead(reads.visible, w.paneId, () => readVisibleResult(this.d.herdr, w.paneId));

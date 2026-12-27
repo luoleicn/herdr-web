@@ -64,15 +64,13 @@ export class LiveHub {
       : null;
   }
 
-  add(socket: WebSocket, token: string | null, delta = false, compact = false): void {
+  add(socket: WebSocket, token: string | null): void {
     if (this.clients.size >= CLIENT_LIMIT) {
       socket.close(1013, 'client limit');
       return;
     }
     const client: Client = {
       socket,
-      delta,
-      compact,
       token,
       watch: null,
       alive: true,
@@ -258,7 +256,7 @@ export class LiveHub {
         }
       }
       if (!update) return;
-      for (const c of this.clients) this.send(c, c.delta ? update : this.feed.initial()!);
+      for (const c of this.clients) this.send(c, update);
     } catch (err) {
       // 下一轮再试；herdr 不可用不会走到这里（list 自己会报 unavailable），到这里的是意外
       (this.d.errorLog ?? errorLog).report('live agents', err);
@@ -299,8 +297,7 @@ export function liveRoutes(d: LiveDeps): FastifyPluginAsync {
           socket.close(4401, 'unauthorized');
           return;
         }
-        const query = req.query as { delta?: string; compact?: string };
-        hub.add(socket, token, query.delta === '1', query.compact === '1');
+        hub.add(socket, token);
       },
     );
   };

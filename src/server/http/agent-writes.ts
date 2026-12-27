@@ -6,11 +6,12 @@ import { isLaunchKind } from '../../shared/types.js';
 import type { AuditEntry } from '../audit.js';
 import { codexScreen, codexSwitchAction } from '../agents/codex-screen.js';
 import { codexTitleThreadId } from '../transcripts/codex-threads.js';
-import { HerdrError, HerdrUnavailableError } from '../herdr/client.js';
+import { HerdrUnavailableError } from '../herdr/client.js';
 import type { RawAgent } from '../herdr/types.js';
 import { PolicyError, assertAgentTarget } from '../policy.js';
 import { readVisible, readVisibleResult } from '../screen.js';
 import { isIdentity, opaqueIdentity } from '../identity.js';
+import { knownError } from './errors.js';
 import { OperationError, OperationReceipts } from './operations.js';
 import type { ApiDeps } from './api-routes.js';
 
@@ -21,20 +22,10 @@ const HOOKS_EXIT_POLL_MS = 75;
 export function agentWrites(d: Pick<ApiDeps, 'config' | 'agents' | 'herdr' | 'audit'>) {
   const receipts = new OperationReceipts({ file: join(d.config.paths.dataDir, 'receipts.json') });
 
+  /** 已经按过键之后的错误都要有明确结论，回执才会保留。 */
   function toTouchedError(err: unknown): OperationError {
-    if (err instanceof OperationError) return err;
-    if (err instanceof PolicyError) {
-      return new OperationError(err.code, err.code === 'not_agent_pane' || err.code === 'agent_changed' ? 409 : 400);
-    }
-    if (err instanceof HerdrUnavailableError) {
-      return new OperationError(err.possiblySent ? 'agent_outcome_unknown' : 'herdr_unavailable', err.possiblySent ? 504 : 503);
-    }
-    if (err instanceof HerdrError) {
-      if (err.code === 'agent_blocked' || err.code === 'agent_not_ready') return new OperationError(err.code, 409);
-      if (err.code === 'pane_not_found' || err.code === 'agent_not_found') return new OperationError('not_agent_pane', 409);
-      return new OperationError('herdr_error', 502);
-    }
-    return new OperationError('internal', 500);
+    if (err instanceof HerdrUnavailableError && err.possiblySent) return new OperationError('agent_outcome_unknown', 504);
+    return knownError(err) ?? new OperationError('internal', 500);
   }
 
   function write(
