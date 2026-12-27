@@ -238,13 +238,13 @@ export class WatchPoll {
         const visible = () => sharedRead(reads.visible, w.paneId, () => readVisibleResult(this.d.herdr, w.paneId));
         if (dialogOnly) {
           const snapshot = await readDialogScreen(this.d.herdr, raw, visible, agent?.codexThread === 'side');
-          const key = snapshot.question?.id ?? (snapshot.dialog ? JSON.stringify(snapshot.dialog) : null);
+          const key = snapshot.question?.id ?? (snapshot.dialog ? JSON.stringify([snapshot.dialog, snapshot.questionShortcut]) : null);
           return { snapshot, key };
         }
-        const snapshot = await readScreen(this.d.herdr, raw, w.viewport, visible);
+        const snapshot = await readScreen(this.d.herdr, raw, w.viewport, visible, agent?.codexThread === 'side');
         // Herdr can redraw a menu without changing the pane revision.
         const digest = createHash('sha256').update(snapshot.text).digest('base64url');
-        const key = JSON.stringify([status, digest, snapshot.dialog]);
+        const key = JSON.stringify([status, digest, snapshot.dialog, snapshot.question?.id, snapshot.questionShortcut]);
         return { snapshot, key };
       }).catch(() => null);
       if (frame && c.watch === w) w.questionProbe = probe;

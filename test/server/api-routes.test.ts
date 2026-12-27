@@ -824,6 +824,39 @@ describe('agent api', () => {
     } finally { codex.db.close(); }
   });
 
+  it('only offers a recovery shortcut for a blocked empty Codex prompt and checks the result before answering', async () => {
+    const pane = agent({ pane_id: 'w1:p1', agent: 'codex', agent_status: 'blocked', terminal_title_stripped: titled('Example', 1) });
+    const empty = '› Ask Codex to do anything │›\nFixture · Working · Main │ Fixture\n[default] │ Ready\n← for agents · ? for shortcuts · ^/ for side │';
+    const active = '• Queued follow-up inputs\n\nSelect a theme\n\n› 1. Light\n  2. Dark\n  3. Other\n\nenter submit   ^] skip   shift+→ main prompt';
+    let text = empty;
+    const { app, cookie, config } = await setup([pane], {
+      'pane.read': () => ({ read: { text, revision: 3 } }),
+      'agent.send_keys': () => { text = active; return { type: 'agent_send_keys' }; },
+    });
+    const codex = await codexThreads(config, [{ id: CODEX_ID(1), reply: 'fixture' }]);
+    try {
+      const headers = await writeHeaders(app, cookie);
+      const read = async (query = '') => (await app.inject({ url: P + '/screen' + query, headers: { ...headers, 'x-herdr-compact': '1' } })).json();
+      const id = (await read()).questionShortcut;
+      expect(id).toEqual(expect.any(String));
+      const submit = (action: string) => app.inject({ method: 'POST', url: P + '/question', headers, payload: { id, action, key: '1' } });
+      expect((await submit('choose')).statusCode).toBe(409);
+      pane.agent_status = 'working';
+      expect((await submit('open')).statusCode).toBe(409);
+      pane.agent_status = 'blocked';
+      text = empty.replace('Ask Codex to do anything', 'draft');
+      expect((await submit('open')).statusCode).toBe(409);
+      expect(sent('agent.send_keys')).toHaveLength(0);
+      text = empty;
+      expect((await submit('open')).statusCode).toBe(200);
+      const snap = await read('?view=visible');
+      expect(snap).toMatchObject({ dialog: null, question: { current: 1, title: 'Select a theme' } });
+      expect(snap.frameId).toBeUndefined();
+      expect((await submit('open')).statusCode).toBe(409);
+      expect(sent('agent.send_keys').map((c) => c.params.keys)).toEqual([['shift+left']]);
+    } finally { codex.db.close(); }
+  });
+
   it('requires an unchanged visible prompt and one explicit action for inline controls', async () => {
     let text = 'Pick one\n› Fast\n  Slow';
     const raw = agent({ pane_id: 'w1:p1', agent_status: 'blocked' });

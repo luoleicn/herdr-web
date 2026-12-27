@@ -512,6 +512,10 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .question-history .ai { font-size: 14px; }
 .question-history .ai ul { color: var(--code-fg); }
 .question-entry { flex-shrink: 0; margin: 4px 12px 0; }
+.question-entry:has(.question-preview) { background: var(--card); box-shadow: var(--shadow); border-radius: 16px; overflow: hidden; }
+.question-preview { max-height: min(34dvh, 300px); padding: 12px 14px; overflow: auto; overscroll-behavior: contain; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.question-entry .question-preview + button { box-shadow: none; border-top: 1px solid var(--line); border-radius: 0; }
+.question-entry .question-nav { justify-content: center; margin: 0; border-top: 1px solid var(--line); }
 .question-entry > button { justify-content: space-between; width: 100%; min-height: 46px; padding: 7px 13px; color: var(--accent); background: var(--card); box-shadow: var(--shadow); border-radius: 14px; font-size: 13px; font-weight: 600; }
 .question-entry > button > span:last-child > span, .question-nav button > span { font-size: 19px; line-height: 1; vertical-align: -1px; }
 .question-head { min-height: 35px; }

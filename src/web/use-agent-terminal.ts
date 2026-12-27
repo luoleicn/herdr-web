@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { ClientKey, DialogInput, QuestionAction, ScreenSnapshot } from '../shared/types';
+import type { ChatItem, ClientKey, DialogInput, QuestionAction, ScreenSnapshot } from '../shared/types';
 import { codexInputVisible, codexModelMenu, slashCommand } from '../shared/slash-command';
 import { t } from './locale';
 import { api, ApiError, OfflineError } from './api';
@@ -7,7 +7,20 @@ import { screen } from './state';
 import { useAgentChat, type AgentContext } from './use-agent-chat';
 
 function matchingScreen(snap: ScreenSnapshot | null, paneId: string, viewport: boolean, dialogOnly = false) {
+  // 从手动确认切回对话时，沿用已核对的追问，直到精简画面送达。
+  if (dialogOnly && !viewport && snap?.paneId === paneId && snap.viewport && (snap.question || snap.questionShortcut)) return snap;
   return snap?.paneId === paneId && (!snap.dialogOnly || dialogOnly) && (snap.viewport === true) === viewport ? snap : null;
+}
+
+// 仅预览当前对话最后一条用户消息之后的追问。后续工具输出可能已经把题目挤出屏幕。
+function questionPreview(items: ChatItem[]) {
+  const last = items.findLast((item) => item.kind === 'user' || (item.kind === 'assistant' && item.followUp));
+  if (last?.kind !== 'assistant' || last.excerpt || last.markdown.length > 8000) return;
+  return last;
+}
+
+function questionId(snap: ScreenSnapshot | null) {
+  return snap?.question?.id ?? snap?.questionShortcut;
 }
 
 export function useAgentTerminal(props: AgentContext) {
@@ -61,24 +74,30 @@ export function useAgentTerminal(props: AgentContext) {
   }, [blocked, command]);
 
   const scr = matchingScreen(screen.value, paneId, viewport, !showScreen);
-  const dialog = blocked && !command ? scr?.dialog ?? null : null;
-  const question = agent?.kind === 'codex' && !showScreen && !dialog ? scr?.question : undefined;
+  const codex = agent?.kind === 'codex' && agent.codexThread !== 'review' && view === 'chat' && !command;
+  const shortcut = codex && blocked && controls !== 'requested' ? scr?.questionShortcut : undefined;
+  const preview = codex && (scr?.question?.current === 0 || shortcut) && chat.page.load === 'ready' &&
+    !chat.page.reason && !chat.store.tailDropped.value ? questionPreview(chat.store.items.value) : undefined;
+  // 只剩状态栏时，历史题面只提供“展开”入口。选项和提交凭据仍须等真实题面出现。
+  const question = codex ? scr?.question ?? (shortcut && preview
+    ? { id: shortcut, current: 0, total: 0, title: '', options: [] } : undefined) : undefined;
+  const dialog = blocked && !command && !question ? scr?.dialog ?? null : null;
   async function actOnQuestion(id: string, action: QuestionAction) {
-    if (question?.id !== id || screen.peek()?.question?.id !== id) throw new ApiError(409, 'dialog_changed');
+    if (question?.id !== id || questionId(screen.peek()) !== id) throw new ApiError(409, 'dialog_changed');
     const expected = target();
     try {
       await api.question(paneId, id, action, expected);
     } finally {
       const active = () => agentIdRef.current === expected && latestView.current.view === 'chat' &&
-        !latestView.current.command && !latestView.current.manual && screen.peek()?.question?.id === id;
+        !latestView.current.command && !latestView.current.manual && questionId(screen.peek()) === id;
       if (active()) await refreshScreen(false, active).catch(() => undefined);
     }
   }
   useEffect(() => {
-    if (!blocked || view !== 'chat') setControls(null);
+    if (!blocked || view !== 'chat' || question) setControls(null);
     else if (dialog) setControls((current) =>
       current === 'requested' ? current : dialog.options.length === 0 ? 'fallback' : null);
-  }, [blocked, view, dialog]);
+  }, [blocked, view, dialog, question]);
   useEffect(() => {
     if (chat.page.sideId && (command?.name === '/side' || command?.name === '/btw')) setCommand(null);
   }, [chat.page.sideId, command]);
@@ -182,6 +201,6 @@ export function useAgentTerminal(props: AgentContext) {
     chat.reload();
   }
 
-  return { chat, scr, dialog, question, actOnQuestion, command, commandNotice, modelMenu, target, openView,
+  return { chat, scr, dialog, question, preview, actOnQuestion, command, commandNotice, modelMenu, target, openView,
     sendInput, sendKey, sendMenuKey, closeCommand, reconfirm, manual, setManualOpen, sendPromptInput, refreshPrompt };
 }

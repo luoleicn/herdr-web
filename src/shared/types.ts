@@ -312,6 +312,8 @@ export type QuestionAction =
 export interface ScreenSnapshot {
   paneId: string;
   question?: CodexQuestion;
+  /** 等待确认且 Codex 输入框为空时，只允许尝试打开追问。 */
+  questionShortcut?: string;
   /** 需要手动操作时绑定用户看到的当前画面，包含光标位置和选中状态。 */
   frameId?: string;
   text: string;

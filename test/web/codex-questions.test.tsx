@@ -73,3 +73,59 @@ it('keeps an updated question when an old tap fails and never submits it automat
   expect(send).toHaveBeenCalledExactlyOnceWith(paneId, 'open', { action: 'skip' }, 'current');
   expect(page.queryByText('Pick a language')).toBeNull();
 });
+
+const statusFrame: ScreenSnapshot = {
+  paneId, revision: 3, text: 'Working · Main │ Ready', viewport: true, frameId: 'first',
+  dialog: { title: 'Review', detail: 'Working', options: [] },
+};
+
+async function blockedChat(first: ScreenSnapshot, answered = false) {
+  const items = [
+    { id: 'q', ts: null, kind: 'assistant' as const, markdown: 'Pick a language\n- English\n- 中文', followUp: true },
+    { id: 'later', ts: null, kind: 'assistant' as const, markdown: 'More progress' },
+  ];
+  vi.spyOn(api, 'chat').mockResolvedValue({ mode: 'chat', transcriptId: 'fixture', before: null, end: 80, agentId: 'current',
+    items: answered ? [...items, { id: 'answer', kind: 'user', ts: null, midTurn: true, text: '↪ English' }] : items });
+  const read = vi.spyOn(api, 'screen').mockImplementation(async (_, viewport) => viewport ? statusFrame : first);
+  const send = vi.spyOn(api, 'question').mockResolvedValue({ ok: true });
+  const manual = vi.spyOn(api, 'dialogInput');
+  const live = { watch: vi.fn(), close: vi.fn(), touch: vi.fn(), resume: vi.fn() };
+  const page = render(<AgentDetail paneId={paneId} live={live} agent={summary({ paneId, kind: 'codex', status: 'blocked' })} />);
+  await page.findByText('More progress');
+  return { page, read, send, manual };
+}
+
+it('switches from the manual viewport back to the question and pins the preview above ongoing output', async () => {
+  const { page, read, send, manual } = await blockedChat({ ...frame(), dialog: statusFrame.dialog });
+  await page.findByText(/Working · Main/);
+  read.mockResolvedValue(frame(pending));
+  act(() => handleServerMsg({ type: 'screen', snapshot: { ...statusFrame, frameId: undefined, dialog: null, question: pending } }));
+  await page.findByTitle('Shift + ←');
+  await waitFor(() => expect(read).toHaveBeenLastCalledWith(paneId, false, true));
+  expect(page.container.querySelector('.question-preview')?.textContent).toContain('中文');
+  expect(page.queryByText('回车确认')).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+  read.mockResolvedValue(frame(choice));
+  fireEvent.click(page.getByTitle('Shift + ←'));
+  await page.findByRole('button', { name: '中文' });
+  expect(send).toHaveBeenCalledExactlyOnceWith(paneId, 'pending', { action: 'open' }, 'current');
+  expect(manual).not.toHaveBeenCalled();
+});
+
+it('offers only an explicit open action for a recent question when the terminal has an empty composer', async () => {
+  const { page, read, send, manual } = await blockedChat({ ...frame(), dialog: statusFrame.dialog, questionShortcut: 'shortcut' });
+  await page.findByText('最近的追问');
+  expect(page.queryByRole('button', { name: '中文' })).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+  read.mockResolvedValue(frame(choice));
+  fireEvent.click(page.getByTitle('Shift + ←'));
+  await page.findByRole('button', { name: '中文' });
+  expect(send).toHaveBeenCalledExactlyOnceWith(paneId, 'shortcut', { action: 'open' }, 'current');
+  expect(manual).not.toHaveBeenCalled();
+});
+
+it('does not revive a previous question after a reply', async () => {
+  const { page } = await blockedChat({ ...frame(), dialog: statusFrame.dialog, questionShortcut: 'shortcut' }, true);
+  await page.findByText(/Working · Main/);
+  expect(page.queryByTitle('Shift + ←')).toBeNull();
+});

@@ -1,7 +1,7 @@
 import type { Dialog, ScreenSnapshot } from '../shared/types.js';
 import { DEFAULT_TITLE, dialogId, readDialog } from './dialog.js';
 import { opaqueIdentity } from './identity.js';
-import { readCodexQuestion } from './agents/codex-question.js';
+import { questionShortcutId, readCodexQuestion } from './agents/codex-question.js';
 import type { HerdrClient } from './herdr/client.js';
 import type { PaneReadResult, RawAgent } from './herdr/types.js';
 
@@ -27,9 +27,12 @@ export async function readDialogScreen(
   const blocked = raw.agent_status === 'blocked';
   const frame = blocked || raw.agent === 'codex' ? await visible() : null;
   const question = frame && !frame.truncated && raw.agent === 'codex' ? readCodexQuestion(frame.text, side) : null;
+  const dialog = blocked && frame && !question ? visibleDialog(frame.text) : null;
+  const questionShortcut = dialog && !dialog.options.length && frame && !frame.truncated && raw.agent === 'codex'
+    ? questionShortcutId(frame.text, side) : undefined;
   return {
-    paneId: raw.pane_id, revision: frame?.revision ?? raw.revision, text: '', dialogOnly: true,
-    dialog: blocked && frame && !question ? visibleDialog(frame.text) : null,
+    paneId: raw.pane_id, revision: frame?.revision ?? raw.revision, text: '', dialogOnly: true, dialog,
+    ...(questionShortcut ? { questionShortcut } : {}),
     ...(question ? { question } : {}),
   };
 }
@@ -49,6 +52,7 @@ export async function readPromptFrame(herdr: HerdrClient, paneId: string) {
 export async function readScreen(
   herdr: HerdrClient, raw: RawAgent, viewport = false,
   visible = () => readVisibleResult(herdr, raw.pane_id),
+  side = false,
 ): Promise<ScreenSnapshot> {
   const read = viewport ? await readPromptFrame(herdr, raw.pane_id) : (await herdr.request<PaneReadResult>('pane.read', {
     pane_id: raw.pane_id,
@@ -56,11 +60,12 @@ export async function readScreen(
     format: 'ansi',
     strip_ansi: false,
   })).read;
-  let dialog = null;
-  if (raw.agent_status === 'blocked') {
-    dialog = visibleDialog((await visible()).text);
-  }
-  return { paneId: raw.pane_id, text: read.text, revision: read.revision, dialog, ...(viewport ? { viewport: true } : {}),
+  // 首次读取可能恰逢 Codex 重绘。手动面板也要继续识别追问，不再给它签发通用按键凭据。
+  const { dialog, question, questionShortcut } = raw.agent_status === 'blocked'
+    ? await readDialogScreen(herdr, raw, visible, side) : { dialog: null };
+  return { paneId: raw.pane_id, text: read.text, revision: read.revision, dialog, ...(question ? { question } : {}),
+    ...(questionShortcut ? { questionShortcut } : {}),
+    ...(viewport ? { viewport: true } : {}),
     ...(viewport && dialog && read.text.trim() ? { frameId: dialogFrameId(raw.pane_id, read.text) } : {}) };
 }
 

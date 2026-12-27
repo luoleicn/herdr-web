@@ -189,11 +189,12 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       const raw = await assertAgentPane(d.agents, req.params.paneId);
       if (await d.agents.isReview(raw) && (raw.agent_status !== 'blocked' ||
           (req.query.view !== 'visible' && req.headers['x-herdr-compact'] !== '1'))) throw new PolicyError('agent_changed');
+      const ref = d.agents.cachedTranscript(raw.pane_id);
+      const side = !!(ref?.format && ref.sideParentPath);
       if (req.headers['x-herdr-compact'] === '1' && req.query.view !== 'visible') {
-        const ref = d.agents.cachedTranscript(raw.pane_id);
-        return readDialogScreen(d.herdr, raw, undefined, !!(ref?.format && ref.sideParentPath));
+        return readDialogScreen(d.herdr, raw, undefined, side);
       }
-      return readScreen(d.herdr, raw, req.query.view === 'visible');
+      return readScreen(d.herdr, raw, req.query.view === 'visible', undefined, side);
     });
 
     app.post<PaneParams & { Body: { target?: unknown } }>('/api/agents/:paneId/side-chat', (req) => {

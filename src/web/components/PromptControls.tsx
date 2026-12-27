@@ -35,10 +35,13 @@ export function PromptControls(props: {
   useLayoutEffect(() => {
     const el = preview.current;
     if (!snap || !el) return;
+    // 终端计时和状态栏会持续重绘，向上查看题目时保留阅读位置。
+    const top = el.scrollTop;
+    const follow = el.scrollHeight - top - el.clientHeight < 8;
     const body = snap.text.trimEnd();
     if (body.includes('\x1b')) renderAnsi(body, el);
     else el.textContent = body;
-    el.scrollTop = el.scrollHeight;
+    el.scrollTop = follow ? el.scrollHeight : top;
     setHint('');
   }, [snap?.text]);
 

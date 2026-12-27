@@ -1,15 +1,19 @@
-import { useRef, useState } from 'preact/hooks';
+import { useMemo, useRef, useState } from 'preact/hooks';
 import type { CodexQuestion, QuestionAction } from '../../shared/types';
 import { ApiError, OfflineError, agentTargetError, isStaleAgentError } from '../api';
 import { t } from '../locale';
+import { renderMarkdown } from '../markdown';
 
 export function CodexQuestions(props: {
   question: CodexQuestion;
+  preview?: string;
+  onManual(): void;
   verified: boolean;
   onAction(id: string, action: QuestionAction): Promise<void>;
   onRefresh(): void;
 }) {
   const q = props.question;
+  const preview = useMemo(() => props.preview ? renderMarkdown(props.preview) : '', [props.preview]);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -43,12 +47,16 @@ export function CodexQuestions(props: {
   );
   if (!q.current) return (
     <div class="question-entry">
+      {preview && <div class="ai question-preview" dangerouslySetInnerHTML={{ __html: preview }} />}
       <button type="button" disabled={disabled} onClick={() => void run({ action: 'open' })} title="Shift + ←">
         <span class="question-label"><span aria-hidden="true">?</span>
-          {q.total === 1 ? t('oneQuestionPending') : t('questionsPending', { count: q.total })}
+          {!q.total ? t('recentQuestion') : q.total === 1 ? t('oneQuestionPending') : t('questionsPending', { count: q.total })}
         </span>
         <span>{busy ? t('questionBusy') : t('viewQuestion')} <span aria-hidden="true">›</span></span>
       </button>
+      {!q.total && <div class="question-nav">
+        <button type="button" disabled={busy} onClick={props.onManual}>{t('adjustChoice')}</button>
+      </div>}
       {notice}
     </div>
   );

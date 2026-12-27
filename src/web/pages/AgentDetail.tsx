@@ -252,6 +252,7 @@ export function AgentDetail(props: AgentContext) {
           <ChatView
             paneId={paneId}
             items={store.items.value}
+            pinnedQuestion={terminal.preview?.id}
             before={store.before.value}
             trimmed={store.trimmed.value}
             transcriptLimited={store.transcriptLimited.value}
@@ -280,7 +281,7 @@ export function AgentDetail(props: AgentContext) {
         />
       )}
       {(view === 'chat' || review) &&
-        (terminal.manual ? (
+        (terminal.manual && !question ? (
           <PromptControls key={id ?? 'unverified'} snapshot={scr} verified={!!id}
             onInput={terminal.sendPromptInput} onRefresh={terminal.refreshPrompt}
             onReconfirm={reconfirm} onChoices={() => terminal.setManualOpen(false)} />
@@ -315,6 +316,7 @@ export function AgentDetail(props: AgentContext) {
         ) : review ? null : (
           <>
             {question && <CodexQuestions key={question.id} question={question} verified={!!id}
+              preview={terminal.preview?.markdown} onManual={() => terminal.setManualOpen(true)}
               onAction={terminal.actOnQuestion} onRefresh={reconfirm} />}
             <div class="composer-slot" hidden={!!question?.current}>
               <PendingInputBar pending={currentPending} />

@@ -147,6 +147,7 @@ export const messages = {
   approvalSent: ['已发送，等待 agent 继续…', 'Sent. Waiting for the agent…'],
   reviewRequired: [DEFAULT_DIALOG_TITLE, 'Review required'],
   codexFollowUp: ['Codex 追问', 'Codex follow-up'],
+  recentQuestion: ['最近的追问', 'Recent follow-up'],
   questionsPending: ['有 {count} 个追问', '{count} questions pending'],
   oneQuestionPending: ['有 1 个追问', '1 question pending'],
   viewQuestion: ['查看并回答', 'View and answer'],

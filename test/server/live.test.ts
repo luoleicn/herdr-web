@@ -237,6 +237,21 @@ describe('live hub', () => {
     expect(calls()).toBe(idle);
   });
 
+  it('recovers an async question when the manual viewport first saw a partial redraw', async () => {
+    const pane = agent({ pane_id: 'w1:p1', agent: 'codex', agent_status: 'blocked' });
+    const { state, cookie } = await setup([pane]);
+    state.visible = 'Working · Main │ Ready\n← for agents · ? for shortcuts · ^/ for side │';
+    const { ws, msgs } = await connect(cookie, undefined, true, true);
+    ws.send(JSON.stringify({ type: 'watch', paneId: pane.pane_id, terminal: true, viewport: true }));
+    await until(() => of(msgs, 'screen').length === 1);
+    expect(of(msgs, 'screen')[0]!.snapshot.frameId).toBeTruthy();
+    state.visible = '• Queued follow-up inputs │\n? 1 question │\nshift+← to answer │\n› Ask Codex to do anything │›\n' + state.visible;
+    await until(() => of(msgs, 'screen').length === 2);
+    const snap = of(msgs, 'screen')[1]!.snapshot;
+    expect(snap).toMatchObject({ viewport: true, question: { current: 0, total: 1 }, dialog: null });
+    expect(snap.frameId).toBeUndefined();
+  });
+
   it('streams menu changes with the same Herdr revision alongside ordinary terminal watches', async () => {
     const { cookie, state } = await setup([agent({ pane_id: 'w1:p1' })]);
     state.visible = 'Select Model\n› Model A\n  Model B';

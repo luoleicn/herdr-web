@@ -88,7 +88,7 @@ export function ensureLive(): LiveHandle {
       if (s !== 'open') {
         activity.value = null;
         pendingInputs.value = null;
-        if (screen.peek()?.question) screen.value = null;
+        if (screen.peek()?.question || screen.peek()?.questionShortcut) screen.value = null;
       }
     },
     onMessage: handleServerMsg,

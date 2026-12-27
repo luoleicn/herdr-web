@@ -118,6 +118,7 @@ function messageExcerpt(text: string, excerpt: true | undefined): string {
 export function ChatView(props: {
   paneId: string;
   items: ChatItem[];
+  pinnedQuestion?: string;
   before: number | null;
   footer?: ComponentChildren;
   trimmed?: boolean;
@@ -173,7 +174,7 @@ export function ChatView(props: {
       el.scrollTop = el.scrollHeight;
     }
     first.current = false;
-  }, [props.items, props.before, props.footer]);
+  }, [props.items, props.before, props.footer, props.pinnedQuestion]);
 
   useEffect(() => {
     if (props.newer && stick.current) props.onReload?.();
@@ -224,6 +225,7 @@ export function ChatView(props: {
       {props.transcriptLimited && <div class="div">{t('transcriptLimited')}</div>}
       {props.trimmed && <button class="div" onClick={props.onReload}>{t('chatTrimmed')}</button>}
       {props.items.map((it) => {
+        if (it.id === props.pinnedQuestion) return null;
         const label = it.kind === 'user' ? timeLabel(it.ts) : '';
         const divider = label && label !== lastDivider ? label : '';
         if (divider) lastDivider = divider;

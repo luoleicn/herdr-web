@@ -47,6 +47,17 @@ describe('Codex async question screen', () => {
     expect(readCodexQuestion(split(false))).toBeNull();
     expect(readCodexQuestion(split(true), true)).toBeNull();
   });
+
+  it('keeps the main question intact beside a table and a wrapped status line', () => {
+    const split = (text: string) => text.split('\n').map((line, i) =>
+      line.padEnd(100 - (line.match(/[一-龥。]/g)?.length ?? 0)) + '│' + (i < 5 ? '│ demo │ 42 │' : 'Ready')).join('\n');
+    const collapsed = pending.replace('questions\n    shift+←', 'questions   shift + ←')
+      .replace('Working', 'Working · Main\n[default]\n← for agents · ? for shortcuts · ^/ for side');
+    expect(readCodexQuestion(split(collapsed))).toEqual(readCodexQuestion(pending));
+    expect(readCodexQuestion(split(collapsed), true)).toBeNull();
+    const text = choices.replace('示例主题', '示例│主题');
+    expect(readCodexQuestion(split(text))).toEqual(readCodexQuestion(text));
+  });
 });
 
 describe('Codex question history', () => {

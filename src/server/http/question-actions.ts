@@ -3,7 +3,7 @@ import type { CodexQuestion } from '../../shared/types.js';
 import { readCodexQuestion } from '../agents/codex-question.js';
 import { isIdentity } from '../identity.js';
 import { assertAgentTarget, PolicyError, textParam } from '../policy.js';
-import { readVisibleResult } from '../screen.js';
+import { readDialogScreen, readVisibleResult } from '../screen.js';
 import type { agentWrites } from './agent-writes.js';
 import type { ApiDeps } from './api-routes.js';
 import { OperationError } from './operations.js';
@@ -28,14 +28,23 @@ export function questionActions(
       const frame = await readVisibleResult(deps.herdr, paneId);
       return frame.truncated ? null : readCodexQuestion(frame.text, side);
     }
-    const before = await read();
-    if (!before || before.id !== body.id) throw changed();
+    const { question: before, questionShortcut } = await readDialogScreen(deps.herdr, current.raw, undefined, side);
+    if (before ? before.id !== body.id : questionShortcut !== body.id || body.action !== 'open') throw changed();
     const verify = () => assertAgentTarget(deps.agents, paneId, expected);
     const press = (key: string) => dispatch(markTouched, 'agent.send_keys', { target: paneId, keys: [key] });
     await verify();
-    if (before.current === 0) {
+    if (!before || before.current === 0) {
       if (body.action !== 'open') throw invalid();
-      return press('shift+left');
+      await press('shift+left');
+      if (!before) {
+        // 空输入框上的快捷键只尝试一次。等重绘后验证是否真的进入了追问区。
+        for (const wait of [70, 120, 210, 360]) {
+          await delay(wait);
+          if ((await read())?.current) return;
+        }
+        throw changed();
+      }
+      return;
     }
 
     // 回答时每一步都只认同一题，忽略问题区域以外的动画、输出与计时。
