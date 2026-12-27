@@ -11,6 +11,8 @@ import type {
   QuestionAction,
   LaunchKind,
   LaunchOptions,
+  ModelInfo,
+  ModelSwitched,
   PromptsResponse,
   ScreenSnapshot,
   SessionList,
@@ -65,6 +67,8 @@ export function agentTargetError(e: unknown): string | null {
   if (e instanceof ApiError && e.code === 'agent_changed') return t('agentChanged');
   if (e instanceof ApiError && e.code === 'agent_unverified') return t('agentUnverified');
   if (e instanceof ApiError && e.code === 'agent_command_needs_input') return t('codexExit');
+  if (e instanceof ApiError && e.code === 'model_rejected') return t('modelRejected');
+  if (e instanceof ApiError && e.code === 'effort_rejected') return t('effortRejected');
   return null;
 }
 
@@ -252,6 +256,10 @@ export const api = {
     apiFetch<UsageSnapshot>(`${pane(paneId)}/usage${refresh ? '?refresh=1' : ''}`, {
       headers: { 'x-herdr-agent': agentId }, signal: AbortSignal.timeout(20_000),
     }),
+  models: (paneId: string, agentId: string) =>
+    apiFetch<ModelInfo>(`${pane(paneId)}/model`, { headers: { 'x-herdr-agent': agentId }, signal: AbortSignal.timeout(20_000) }),
+  switchModel: (paneId: string, model: string, effort: string | null, agentId: string) =>
+    post<ModelSwitched>(`${pane(paneId)}/model`, { model, effort }, agentId),
   tool: (paneId: string, token: string, signal: AbortSignal) =>
     apiFetch<ToolDetails>(pane(paneId) + '/tool', { headers: { 'x-herdr-tool': token }, signal }),
   screen: (paneId: string, viewport = false, dialogOnly = false) =>

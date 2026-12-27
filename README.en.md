@@ -29,7 +29,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 ## Features
 
 - **Chat view with a terminal fallback.** Agent transcripts appear as chat bubbles. When a conversation can't be confirmed, the phone shows the terminal, where you can still type.
-- **Chat actions.** Hold a blank area between or beside messages for half a second to start a new chat or check remaining five-hour and weekly limits. Hold message text to select it as usual.
+- **Chat actions.** Hold a blank area between or beside messages for half a second to start a new chat, switch the model and effort, or check remaining five-hour and weekly limits. Hold message text to select it as usual.
 - **Tool details on demand.** Chat shows the tool summary, status, images and edit counts first. Expand a row to fetch longer inputs, outputs or patches. Each chat view caches up to 16 responses totaling at most 256 KiB. Reload the chat if the transcript was replaced.
 - **Confirmation prompts and questions.** Agent prompts and questions appear as large buttons you can tap. The phone tells you when a choice did not take. To answer a question in your own words, type in the box under the card. For a question with several choices, tap options to tick them, add your own answer in the box if you like, and tap Submit once. You don't need to confirm again.
 - **Progress of running agents.** The home card and the top of the chat show this turn's step count, latest action, and elapsed time.
@@ -246,6 +246,8 @@ Hold a blank area in Chat for about 500 ms. Scrolling cancels the gesture. Tap o
 After your first Codex message, hold a blank area and choose **Side chat**. Hold again and choose **Back to main chat**. You can switch in either direction while replies continue in the background. Each chat keeps its own text draft. Send or remove attachments and handle pending approvals before switching.
 
 The gateway uses `/side` to open a side chat and prefers `Ctrl+/` to switch focus between existing chats. It never sends `Ctrl+C` for this action. If several side chats are open, the gateway remembers the last one you left in memory and verifies the parent thread after each step. Switching stops if the prompt, shortcut or destination cannot be verified.
+
+Model and effort shows what the last reply used. You can switch while the agent is idle or done, and the change applies from the next message. The gateway types the agent's own commands into the pane and confirms the result on screen. Codex gets `/model <model> --reasoning=<level>`, which affects only the current session. Claude Code gets `/model` and `/effort` and AGY gets `/model`; both also save the choice as the default for new sessions. Claude sometimes asks again because a new model must re-read the whole conversation. Answer on the approval card as usual. The model list comes from the local Codex cache and `agy models`. Claude uses its official aliases, which follow the latest version of each family.
 
 Usage limits loads on open or refresh. Codex uses the [App Server](https://developers.openai.com/codex/app-server/). AGY uses [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) and shows limits by model group. Both use the default account in the workstation login shell, which can differ from an account configured for an individual pane. The gateway caches results for 30 seconds and allows manual refresh every five seconds. Missing windows appear as unavailable.
 

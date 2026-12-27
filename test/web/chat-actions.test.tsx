@@ -182,7 +182,7 @@ describe('mobile chat actions', () => {
     const menu = () => page.getByRole('dialog').querySelectorAll('button');
     fireEvent.input(page.getByRole('textbox'), { target: { value: 'main draft' } });
     hold(box);
-    expect([...menu()].map((b) => b.textContent)).toEqual(['新建对话', '侧边对话', '使用额度']);
+    expect([...menu()].map((b) => b.textContent)).toEqual(['新建对话', '侧边对话', '模型与 effort', '使用额度']);
     expect(menu()[0]!.disabled).toBe(true);
     expect(menu()[1]!.disabled).toBe(false);
     chat.mockResolvedValue({ mode: 'chat', items: [], before: null, end: 50, transcriptId: 'side', codexThread: 'side', agentId: 'side-agent' });
@@ -235,10 +235,10 @@ describe('mobile chat actions', () => {
     expect((page.getByRole('button', { name: '侧边对话' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it.each(['agy','claude'])('keeps the existing two actions for %s', async (kind) => {
+  it.each(['agy','claude'])('offers no side chat for %s', async (kind) => {
     const { page, box } = await open(kind);
     hold(box);
-    expect([...page.getByRole('dialog').querySelectorAll('button')].map((b) => b.textContent)).toEqual(['新建对话', '使用额度']);
+    expect([...page.getByRole('dialog').querySelectorAll('button')].map((b) => b.textContent)).toEqual(['新建对话', '模型与 effort', '使用额度']);
   });
 
   it('serves multiple groups and incomplete windows during work, refreshes on demand and never types in the pane', async () => {
@@ -316,5 +316,14 @@ describe('mobile chat actions', () => {
     await page.findByText('会话已变化，请重新确认当前会话');
     await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
     expect(prompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the model panel from the menu', async () => {
+    const { page, box } = await open('claude');
+    vi.spyOn(api, 'models').mockResolvedValue({ models: [{ id: 'opus', label: 'Opus', efforts: ['low'] }], current: null, scope: 'default' });
+    hold(box);
+    fireEvent.click(page.getByRole('button', { name: '模型与 effort' }));
+    expect(await page.findByRole('radio', { name: 'Opus' })).toBeTruthy();
+    expect(page.getByRole('dialog', { name: '模型与 effort' })).toBeTruthy();
   });
 });

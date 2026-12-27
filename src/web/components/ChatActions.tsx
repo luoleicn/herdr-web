@@ -5,6 +5,7 @@ import { kindName } from '../agents-view';
 import { language, t } from '../locale';
 import type { PressPoint } from '../use-chat-press';
 import { AgentIcon } from './AgentIcon';
+import { ModelPanel } from './ModelPanel';
 
 interface Props {
   point: PressPoint;
@@ -105,27 +106,27 @@ function Usage(props: Props) {
 
 export function ChatActions(props: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [usage, setUsage] = useState(false);
+  const [sheet, setSheet] = useState<'usage' | 'model' | null>(null);
   useLayoutEffect(() => {
     const panel = dialog.current!;
     if (panel.showModal) panel.showModal();
     else panel.setAttribute('open', '');
     // 避免浏览器把焦点放到「新建对话」上，接触外接键盘的回车键也不会误触。
     panel.querySelector<HTMLElement>('[tabindex="-1"]')?.focus({ preventScroll: true });
-    if (!usage) {
+    if (!sheet) {
       const { x, y } = props.point;
       const above = y - panel.offsetHeight - 14;
       panel.style.left = `clamp(12px, ${x - panel.offsetWidth / 2}px, 100vw - ${panel.offsetWidth + 12}px)`;
       panel.style.top = `clamp(12px, ${above >= 12 ? above : y + 14}px, 100dvh - ${panel.offsetHeight + 12}px)`;
     }
-  }, [usage]);
+  }, [sheet]);
 
   return (
-    <dialog key={usage ? 'usage' : 'menu'} ref={dialog} class={usage ? 'usage-sheet' : 'chat-menu'}
-      aria-label={t(usage ? 'usage' : 'chatActions')}
+    <dialog key={sheet ?? 'menu'} ref={dialog} class={sheet ? 'usage-sheet' : 'chat-menu'}
+      aria-label={t(sheet ?? 'chatActions')}
       onClick={(e) => { if (e.target === e.currentTarget) props.onClose(); }}
       onCancel={(e) => { e.preventDefault(); props.onClose(); }}>
-      {usage ? <Usage {...props} /> : (
+      {sheet === 'usage' ? <Usage {...props} /> : sheet === 'model' ? <ModelPanel {...props} /> : (
         <div tabIndex={-1}>
           {!props.side && (
             <button type="button" disabled={!props.ready} onClick={props.onNewChat}>
@@ -147,7 +148,13 @@ export function ChatActions(props: Props) {
               </span>
             </button>
           )}
-          <button type="button" onClick={() => setUsage(true)}>
+          {!props.side && (
+            <button type="button" onClick={() => setSheet('model')}>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h10m4 0h2M4 17h2m4 0h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></svg>
+              {t('model')}
+            </button>
+          )}
+          <button type="button" onClick={() => setSheet('usage')}>
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 19V5M4 19h16M9 15v-4m5 4V5m5 10V8" /></svg>
             {t('usage')}
           </button>
