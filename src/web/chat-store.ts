@@ -40,6 +40,10 @@ export class ChatStore {
     return after === null || !this.transcriptId ? null : { after, transcriptId: this.transcriptId };
   }
 
+  hasItem(id: string): boolean {
+    return this.items.peek().some((item) => item.id === id);
+  }
+
   setInitial(p: ChatPage): void {
     this.transcriptId = p.transcriptId;
     this.reviewingHistory = false;
@@ -51,6 +55,24 @@ export class ChatStore {
       this.trimmed.value = items.length < p.items.length;
       this.transcriptLimited.value = p.limited === true;
       this.before.value = this.trimmed.value ? null : p.before;
+      this.end.value = p.end;
+    });
+  }
+
+  /** 索引跳转加载指定历史锚点片段：始终从目标提问开头保留，尾部还有更新内容时标记 tailDropped。 */
+  setAnchored(p: ChatPage): void {
+    this.transcriptId = p.transcriptId;
+    const items = bounded(p.items, true);
+    const clipped = items.length < p.items.length;
+    const hasNewer = p.hasNewer === true || clipped;
+    this.reviewingHistory = hasNewer;
+    batch(() => {
+      this.newer.value = false;
+      this.tailDropped.value = hasNewer;
+      this.items.value = items;
+      this.trimmed.value = clipped || hasNewer;
+      this.transcriptLimited.value = p.limited === true;
+      this.before.value = p.before;
       this.end.value = p.end;
     });
   }

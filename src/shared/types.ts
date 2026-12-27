@@ -225,7 +225,27 @@ export interface ChatPage {
   end: number;
   transcriptId: string;
   limited?: true;
+  /** 锚点跳转加载历史片段时，当前窗口末尾之后仍有更新的内容。 */
+  hasNewer?: true;
 }
+
+export interface PromptIndexItem {
+  id: string;
+  offset: number;
+  ts: number | null;
+  preview: string;
+  images?: number;
+  files?: number;
+}
+
+export interface PromptIndex {
+  mode: 'prompts';
+  transcriptId: string;
+  items: PromptIndexItem[];
+  truncated?: true;
+}
+
+export type PromptsResponse = PromptIndex | { mode: 'unsupported' };
 
 export interface ChatCursor {
   after: number;

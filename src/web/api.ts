@@ -11,6 +11,7 @@ import type {
   QuestionAction,
   LaunchKind,
   LaunchOptions,
+  PromptsResponse,
   ScreenSnapshot,
   SessionList,
   StartResponse,
@@ -235,8 +236,15 @@ export type Ok = { ok: true };
 export const api = {
   me: () => apiFetch<Me>('/me'),
   agents: () => apiFetch<AgentsSnapshot>('/agents'),
-  chat: (paneId: string, older?: Pick<ChatCursor, 'transcriptId'> & { before: number }) =>
-    apiFetch<AgentPage>(`${pane(paneId)}/chat${older ? `?before=${older.before}&transcriptId=${encodeURIComponent(older.transcriptId)}` : ''}`, { headers: compactHeaders }),
+  chat: (paneId: string, page?: Pick<ChatCursor, 'transcriptId'> & ({ before: number; from?: never } | { from: number; before?: never })) => {
+    const query = !page
+      ? ''
+      : 'from' in page && page.from !== undefined
+        ? `?from=${page.from}&transcriptId=${encodeURIComponent(page.transcriptId)}`
+        : `?before=${page.before}&transcriptId=${encodeURIComponent(page.transcriptId)}`;
+    return apiFetch<AgentPage>(`${pane(paneId)}/chat${query}`, { headers: compactHeaders });
+  },
+  prompts: (paneId: string) => apiFetch<PromptsResponse>(`${pane(paneId)}/prompts`),
   changes: (paneId: string) => apiFetch<ChangesResponse>(`${pane(paneId)}/changes`),
   switchCodexChat: (paneId: string, target: 'side' | 'main', agentId: string) =>
     post<Ok>(`${pane(paneId)}/side-chat`, { target }, agentId),

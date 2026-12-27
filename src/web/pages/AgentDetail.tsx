@@ -1,6 +1,6 @@
 import { t, terminalReasonText } from '../locale';
-import { useEffect, useMemo, useState } from 'preact/hooks';
-import { isLaunchKind, type AgentSummary, type Dialog } from '../../shared/types';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { isLaunchKind, type AgentSummary, type Dialog, type PromptIndexItem } from '../../shared/types';
 import { agentTargetError, api, ApiError, isStaleAgentError, OfflineError } from '../api';
 import { useChatPress } from '../use-chat-press';
 import { ChatActions } from '../components/ChatActions';
@@ -15,6 +15,7 @@ import { ChatView } from '../components/ChatView';
 import { Composer } from '../components/Composer';
 import { PendingInputBar } from '../components/PendingInputBar';
 import { ChangesSheet } from '../components/ChangesSheet';
+import { PromptIndexSheet } from '../components/PromptIndexSheet';
 import { editCounts } from '../changes';
 import { ConfirmSheet } from '../components/ConfirmSheet';
 import { PromptControls } from '../components/PromptControls';
@@ -48,6 +49,14 @@ export function AgentDetail(props: AgentContext) {
   // 草稿只用一次：输入框会随审批框、命令面板卸载再挂载，不能让已经发过的草稿再出现
   const [draft, setDraft] = useState(handoff?.draft ?? null);
   const [changesOpen, setChangesOpen] = useState(false);
+  const [indexOpen, setIndexOpen] = useState(false);
+  const [activePromptId, setActivePromptId] = useState<string | null>(null);
+  const [jumpTarget, setJumpTarget] = useState<{ id: string; seq: number } | null>(null);
+  const [jumping, setJumping] = useState(false);
+  const activePromptGetter = useRef<(() => string | null) | null>(null);
+  const registerActivePrompt = useCallback((getter: (() => string | null) | null) => {
+    activePromptGetter.current = getter;
+  }, []);
   const [sendingAction, setSendingAction] = useState(false);
   const [switching, setSwitching] = useState<'side' | 'main' | null>(null);
   const [switchError, setSwitchError] = useState('');
@@ -57,7 +66,7 @@ export function AgentDetail(props: AgentContext) {
   const { paneId, agent } = props;
   const terminal = useAgentTerminal(props);
   const { chat, scr, dialog, command, commandNotice, modelMenu, target, openView, sendInput, sendKey, sendMenuKey, closeCommand } = terminal;
-  const { page: { view, reason, load: loadState }, live, store, reload, loadOlder } = chat;
+  const { page: { view, reason, load: loadState }, live, store, reload, loadOlder, jumpTo } = chat;
   const { followupError, followupStale, actions, reset } = useApproval(paneId, dialog, target);
 
   function reconfirm() {
@@ -88,7 +97,40 @@ export function AgentDetail(props: AgentContext) {
   const switchHint = hasAttachments ? t('sideAttachments') : reason === 'noConversation' ? t('sideNeedsChat')
     : reason || awaitingChat || (!working && !ready) ? t('sideUnverified') : undefined;
   const press = useChatPress(view === 'chat' && loadState === 'ready' && isLaunchKind(kind)
-    && !review && !question?.current && !needsInput && !changesOpen && !command && !dialog && !sendingAction && !switching ? id : null);
+    && !review && !question?.current && !needsInput && !changesOpen && !indexOpen && !command && !dialog && !sendingAction && !switching ? id : null);
+  const canOpenIndex = !reason && !review && !awaitingChat && loadState === 'ready';
+
+  useEffect(() => {
+    setIndexOpen(false);
+    setJumpTarget(null);
+    setJumping(false);
+  }, [paneId, chat.page.sideId]);
+
+  useEffect(() => {
+    if (loadState === 'loading') setJumpTarget(null);
+  }, [loadState]);
+
+  function openPromptIndex() {
+    press.close();
+    setActivePromptId(activePromptGetter.current?.() ?? null);
+    setIndexOpen(true);
+  }
+
+  async function selectPrompt(item: PromptIndexItem, transcriptId: string) {
+    setIndexOpen(false);
+    if (view !== 'chat') openView('chat');
+    setJumping(true);
+    try {
+      const outcome = await jumpTo({ id: item.id, offset: item.offset, transcriptId });
+      if (outcome === 'local' || outcome === 'loaded') {
+        setJumpTarget((prev) => ({ id: item.id, seq: (prev?.seq ?? 0) + 1 }));
+      }
+    } catch {
+      setNotice(t('jumpFailed'));
+    } finally {
+      setJumping(false);
+    }
+  }
 
   async function switchChat() {
     if (kind !== 'codex' || !id || switchHint || switching || sendingAction) return;
@@ -184,6 +226,7 @@ export function AgentDetail(props: AgentContext) {
       </div>
       {working && agent?.turn && <TurnLine agent={agent} />}
       {switching && <div class="switch-info" role="status">{t(switching === 'side' ? 'sideOpening' : 'sideReturning')}</div>}
+      {jumping && !switching && <div class="switch-info" role="status">{t('jumpingPrompt')}</div>}
       {switchError && (
         <div class="launch-notice switch-error" role="alert">
           <span>{switchError}</span>
@@ -213,14 +256,33 @@ export function AgentDetail(props: AgentContext) {
         </div>
       )}
       {command?.outcome === 'unknown' && <div class="comp-error" role="alert">{t('commandUnknown')}</div>}
-      {!review && <div class="seg">
-        <button class={view === 'chat' ? 'on' : ''} aria-pressed={view === 'chat'} onClick={() => openView('chat')}>
-          {t('chat')}
-        </button>
-        <button class={view === 'terminal' ? 'on' : ''} aria-pressed={view === 'terminal'} onClick={() => openView('terminal')}>
-          {t('terminal')}
-        </button>
-      </div>}
+      {!review && (
+        <div class="seg-row">
+          <div class="seg">
+            <button class={view === 'chat' ? 'on' : ''} aria-pressed={view === 'chat'} onClick={() => openView('chat')}>
+              {t('chat')}
+            </button>
+            <button class={view === 'terminal' ? 'on' : ''} aria-pressed={view === 'terminal'} onClick={() => openView('terminal')}>
+              {t('terminal')}
+            </button>
+          </div>
+          {canOpenIndex && (
+            <button
+              type="button"
+              class={indexOpen ? 'index-btn on' : 'index-btn'}
+              aria-label={t('promptIndex')}
+              aria-haspopup="dialog"
+              aria-expanded={indexOpen}
+              onClick={openPromptIndex}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />
+              </svg>
+              <span>{t('promptIndexShort')}</span>
+            </button>
+          )}
+        </div>
+      )}
       {view === 'chat' && showChanges && (
         <button type="button" class="changes-entry" onClick={() => setChangesOpen(true)}>
           <span>{counts ? t('changesEntry', { files: counts.files }) : t('changesEntryUnknown')}</span>
@@ -257,6 +319,9 @@ export function AgentDetail(props: AgentContext) {
             trimmed={store.trimmed.value}
             transcriptLimited={store.transcriptLimited.value}
             newer={store.newer.value}
+            tailDropped={store.tailDropped.value}
+            jumpTarget={jumpTarget}
+            onRegisterActivePrompt={registerActivePrompt}
             onReload={reload}
             onAtBottom={() => store.followLive()}
             footer={footer}
@@ -355,6 +420,14 @@ export function AgentDetail(props: AgentContext) {
             setChangesOpen(false);
             setInsert((prev) => ({ text, n: (prev?.n ?? 0) + 1 }));
           }}
+        />
+      )}
+      {indexOpen && (
+        <PromptIndexSheet
+          paneId={paneId}
+          activePromptId={activePromptId}
+          onClose={() => setIndexOpen(false)}
+          onSelect={(item, transcriptId) => void selectPrompt(item, transcriptId)}
         />
       )}
     </div>

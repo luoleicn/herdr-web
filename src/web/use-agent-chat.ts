@@ -157,5 +157,31 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
     }
   }
 
-  return { page, store, reload, loadOlder, request, showScreen, dispatch, live };
+  async function jumpTo(target: { id: string; offset: number; transcriptId: string }): Promise<'local' | 'loaded' | 'reloaded' | 'stale'> {
+    const cursor = store.cursor();
+    if (cursor?.transcriptId === target.transcriptId && store.hasItem(target.id)) {
+      return 'local';
+    }
+    const started = ++generation.current;
+    try {
+      const r = await api.chat(paneId, { from: target.offset, transcriptId: target.transcriptId });
+      if (started !== generation.current) return 'stale';
+      if (r.mode === 'chat') {
+        store.setAnchored(r);
+        const current = latestView.current;
+        props.live.watch(paneId, current.showScreen, () => store.cursor(), current.viewport);
+        return 'loaded';
+      }
+      reload();
+      return 'reloaded';
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'transcript_changed') {
+        if (started === generation.current) reload();
+        return 'reloaded';
+      }
+      throw err;
+    }
+  }
+
+  return { page, store, reload, loadOlder, jumpTo, request, showScreen, dispatch, live };
 }

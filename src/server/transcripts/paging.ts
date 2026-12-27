@@ -1,7 +1,7 @@
 import type { ChatItem, ChatPage } from '../../shared/types.js';
 import { compactTools, type ToolScope } from './tool-details.js';
-import { openTranscript, type TranscriptFile } from './file.js';
-import { scanBackward, type Scan, type RecordLine } from './scan.js';
+import { openTranscript, type OpenTranscript, type TranscriptFile } from './file.js';
+import { CHUNK, parseLines, scanBackward, type Scan, type RecordLine } from './scan.js';
 import {
   ITEM_BUDGET_BYTES, LOOKBACK_BYTES, clipMessage, fitsResponse, legalCuts, parse, view,
   type ImageContext, type TranscriptFormat, type View,
@@ -171,6 +171,138 @@ export async function readPage(
     return {
       mode: 'chat', items, before: before || null, end: scan.end ?? 0, transcriptId,
       ...((forced || page.limited) ? { limited: true as const } : {}),
+    };
+  } finally {
+    await file.close();
+  }
+}
+
+async function lastCompleteOffset(file: OpenTranscript['file'], size: number, fallback: number): Promise<number> {
+  if (size <= fallback) return fallback;
+  const tail = await scanBackward(file, size, (s) => s.end !== null, Math.min(size - fallback, LOOKBACK_BYTES));
+  return tail.end !== null && tail.end >= fallback ? tail.end : fallback;
+}
+
+/** 从指定记录偏移向后加载一页（用于对话索引跳转）。 */
+export async function readPageFrom(
+  source: TranscriptFile,
+  fmt: TranscriptFormat,
+  opts: { from: number; minItems?: number; maxBytes?: number; transcriptId?: string; images?: ImageContext; tools?: ToolScope },
+): Promise<ChatPage> {
+  const { file, size, transcriptId } = await openTranscript(source);
+  try {
+    if (opts.transcriptId !== undefined && opts.transcriptId !== transcriptId) throw new TranscriptChangedError();
+    const from = opts.from;
+    if (!Number.isSafeInteger(from) || from < 0 || from >= size) throw new TranscriptChangedError();
+    if (from > 0) {
+      const prev = Buffer.allocUnsafe(1);
+      const { bytesRead } = await file.read(prev, 0, 1, from - 1);
+      if (bytesRead !== 1 || prev[0] !== 0x0a) throw new TranscriptChangedError();
+    }
+
+    const minItems = opts.minItems ?? 30;
+    const maxBytes = opts.maxBytes ?? PAGE_BYTES;
+    const limit = Math.min(size, from + PAGE_SCAN_BYTES);
+    const records: RecordLine[] = [];
+    let pos = from;
+    let carry = Buffer.alloc(0);
+    let carryOffset = from;
+    let nextCheck = 0;
+
+    while (pos < limit) {
+      const len = Math.min(CHUNK, limit - pos);
+      const buf = Buffer.allocUnsafe(len);
+      const { bytesRead } = await file.read(buf, 0, len, pos);
+      if (bytesRead === 0) break;
+      const chunk = buf.subarray(0, bytesRead);
+      const combined = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk;
+      const lastNl = combined.lastIndexOf(0x0a);
+      if (lastNl >= 0) {
+        const complete = combined.subarray(0, lastNl + 1);
+        records.push(...parseLines(complete, carryOffset));
+        carry = Buffer.from(combined.subarray(lastNl + 1));
+        carryOffset += lastNl + 1;
+      } else {
+        carry = combined;
+      }
+      pos += bytesRead;
+
+      const scannedBytes = pos - from;
+      if (records.length > 0 && scannedBytes >= nextCheck) {
+        nextCheck = Math.max(CHUNK, scannedBytes * 2);
+        const parsed = parse(fmt, records);
+        if (parsed.length >= TURN_PAGE_MAX_ITEMS || (parsed.length >= minItems && shownBytes(parsed) >= maxBytes)) {
+          break;
+        }
+      }
+    }
+
+    if (records.length === 0) throw new TranscriptChangedError();
+
+    const reachedEnd = pos >= size && carry.length === 0;
+    const v = view(opts.images, transcriptId);
+    const allParsed = parse(fmt, records, false, v);
+
+    // 尽量在合法断点处截断尾部，避免把最后一个工具调用拆开；但绝不丢掉锚点记录（records[0]）。
+    let keepCount = records.length;
+    if (allParsed.length > TURN_PAGE_MAX_ITEMS || shownBytes(allParsed) > TURN_PAGE_BYTES || !fitsResponse(allParsed.map(clipMessage))) {
+      let low = 1;
+      let high = records.length;
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        const items = parse(fmt, records.slice(0, mid), false, v).map(clipMessage);
+        const ok = items.length <= TURN_PAGE_MAX_ITEMS && shownBytes(items) <= TURN_PAGE_BYTES && fitsResponse(items);
+        if (ok) low = mid;
+        else high = mid - 1;
+      }
+      keepCount = Math.max(1, low);
+    }
+
+    // 如果截断前刚好在某条完整记录之后且还有后续，尽量回退到最近合法截断点（保留至少两条记录，避免退化成孤立提问）。
+    if (keepCount < records.length && keepCount > 1) {
+      const scanStub: Scan = { records, end: records.at(-1)!.next, atStart: from === 0, bytes: pos - from };
+      const cuts = legalCuts(scanStub, fmt, true);
+      const safeCut = cuts.findLast((c) => c > 1 && c <= keepCount);
+      if (safeCut !== undefined) keepCount = safeCut;
+    }
+
+    const keptRecords = records.slice(0, keepCount);
+    const lastNext = keptRecords.at(-1)!.next;
+    const tailEnd = reachedEnd && keepCount === records.length
+      ? lastNext
+      : await lastCompleteOffset(file, size, lastNext);
+    const hasNewer = lastNext < tailEnd;
+
+    let limited = false;
+    let items = parse(fmt, keptRecords, false, v).map((item): ChatItem => {
+      const shown = clipMessage(item);
+      limited ||= shown !== item;
+      if (hasNewer && shown.kind === 'tool' && shown.status === 'pending') return { ...shown, status: 'unavailable' };
+      return shown;
+    });
+
+    if (!fitsResponse(items)) {
+      const fitted: ChatItem[] = [];
+      let bytes = 2;
+      for (const item of items) {
+        const sizeOfItem = Buffer.byteLength(JSON.stringify(item)) + (fitted.length > 0 ? 1 : 0);
+        if (fitted.length > 0 && bytes + sizeOfItem > ITEM_BUDGET_BYTES) break;
+        bytes += sizeOfItem;
+        fitted.push(item);
+      }
+      items = fitted;
+      limited = true;
+    }
+
+    const finalItems = opts.tools ? compactTools(items, keptRecords, fmt, opts.tools, transcriptId) : items;
+    return {
+      mode: 'chat',
+      items: finalItems,
+      before: from > 0 ? from : null,
+      end: tailEnd,
+      transcriptId,
+      ...(limited ? { limited: true as const } : {}),
+      ...(hasNewer ? { hasNewer: true as const } : {}),
     };
   } finally {
     await file.close();

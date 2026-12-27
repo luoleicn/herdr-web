@@ -17,7 +17,8 @@ import { PolicyError, assertAgentPane, assertAgentTarget, textParam, toHerdrKeys
 import { dialogActions } from './dialog-actions.js';
 import { questionActions, type QuestionBody } from './question-actions.js';
 import { dialogFrameId, readDialogScreen, readPromptFrame, readScreen } from '../screen.js';
-import { FORMATS, TranscriptChangedError, readPage } from '../transcripts/paging.js';
+import { FORMATS, TranscriptChangedError, readPage, readPageFrom } from '../transcripts/paging.js';
+import { readPromptIndex } from '../transcripts/prompts.js';
 import { UploadExpired } from '../uploads/files.js';
 import { openImage } from '../transcripts/image-files.js';
 import { imageMime } from '../transcripts/images.js';
@@ -63,6 +64,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
     let imageRequests = 0;
     let toolRequests = 0;
     let usageRequests = 0;
+    let promptRequests = 0;
     const usage = d.usage ?? new UsageService(d.config.usage.runner === 'systemd-user' ? queryUserTask : undefined);
     app.addHook('preHandler', requireSession(d));
     app.addHook('preHandler', requireSameOrigin(d.config));
@@ -110,22 +112,42 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       }
     });
 
-    app.get<PaneParams & { Querystring: { before?: string; transcriptId?: string } }>('/api/agents/:paneId/chat', async (req) => {
-      const raw = req.query.before;
-      const before = raw === undefined ? undefined : Number(raw);
-      if (raw !== undefined && (!/^\d+$/.test(raw) || !Number.isSafeInteger(before))) throw new PolicyError('bad_request');
+    app.get<PaneParams & { Querystring: { before?: string; from?: string; transcriptId?: string } }>('/api/agents/:paneId/chat', async (req) => {
+      const rawBefore = req.query.before;
+      const rawFrom = req.query.from;
+      if (rawBefore !== undefined && rawFrom !== undefined) throw new PolicyError('bad_request');
+      const before = rawBefore === undefined ? undefined : Number(rawBefore);
+      if (rawBefore !== undefined && (!/^\d+$/.test(rawBefore) || !Number.isSafeInteger(before))) throw new PolicyError('bad_request');
+      const from = rawFrom === undefined ? undefined : Number(rawFrom);
+      if (rawFrom !== undefined && (!/^\d+$/.test(rawFrom) || !Number.isSafeInteger(from))) throw new PolicyError('bad_request');
       const { transcriptId } = req.query;
-      if (raw !== undefined && !isIdentity(transcriptId)) throw new TranscriptChangedError();
-      const r = await d.agents.resolve(req.params.paneId, before === undefined);
+      const paged = rawBefore !== undefined || rawFrom !== undefined;
+      if (paged && !isIdentity(transcriptId)) throw new TranscriptChangedError();
+      const r = await d.agents.resolve(req.params.paneId, !paged);
       if (!r) throw new PolicyError('not_agent_pane');
       if (!r.transcript.format) {
-        if (before !== undefined) throw new TranscriptChangedError();
+        if (paged) throw new TranscriptChangedError();
         return { mode: 'terminal', reason: r.transcript.reason, agentId: r.agentId };
       }
       const images = { paneId: r.raw.pane_id, cwd: r.raw.cwd, format: r.transcript.format, uploadRoot: d.config.paths.uploadDir };
       const tools = req.headers['x-herdr-compact'] === '1' ? images : undefined;
-      const page = await readPage(r.transcript, FORMATS[r.transcript.format], { before, transcriptId, images, tools });
+      const page = from !== undefined
+        ? await readPageFrom(r.transcript, FORMATS[r.transcript.format], { from, transcriptId, images, tools })
+        : await readPage(r.transcript, FORMATS[r.transcript.format], { before, transcriptId, images, tools });
       return { ...page, agentId: r.agentId, ...(r.transcript.sideParentPath ? { codexThread: 'side' } : {}) };
+    });
+
+    app.get<PaneParams>('/api/agents/:paneId/prompts', async (req, reply) => {
+      if (promptRequests >= 4) return reply.code(503).send({ error: 'prompts_busy' });
+      promptRequests++;
+      try {
+        const r = await d.agents.resolve(req.params.paneId);
+        if (!r) throw new PolicyError('not_agent_pane');
+        if (!r.transcript.format) return { mode: 'unsupported' };
+        return await readPromptIndex(r.transcript, r.transcript.format, { uploadRoot: d.config.paths.uploadDir });
+      } finally {
+        promptRequests--;
+      }
     });
 
     // 标识放在请求头，避免在访问日志中出现。只从当前窗格已确认的对话读取。

@@ -16,7 +16,7 @@ const AssistantMessage = memo(({ id, markdown }: { id?: string; markdown: string
 const FOLD_LINES = 12;
 const FOLD_CHARS = 600;
 
-const UserMessage = memo(({ id, text }: { id?: string; text: string }) => {
+const UserMessage = memo(({ id, text, userPrompt, flash }: { id?: string; text: string; userPrompt?: boolean; flash?: boolean }) => {
   const long = text.length > FOLD_CHARS || text.split('\n').length > FOLD_LINES;
   const [open, setOpen] = useState(false);
   const more = useRef<HTMLButtonElement>(null);
@@ -27,7 +27,15 @@ const UserMessage = memo(({ id, text }: { id?: string; text: string }) => {
     toggled.current = false;
     if (!open) more.current?.scrollIntoView?.({ block: 'nearest' });
   }, [open]);
-  const bubble = <div class={long && !open ? 'me folded' : 'me'} data-item-id={id} dangerouslySetInnerHTML={{ __html: renderMessageText(text) }} />;
+  const cls = [long && !open ? 'me folded' : 'me', flash ? 'prompt-flash' : ''].filter(Boolean).join(' ');
+  const bubble = (
+    <div
+      class={cls}
+      data-item-id={id}
+      data-user-prompt={userPrompt ? '1' : undefined}
+      dangerouslySetInnerHTML={{ __html: renderMessageText(text) }}
+    />
+  );
   if (!long) return bubble;
   return (
     <>
@@ -125,6 +133,12 @@ export function ChatView(props: {
   transcriptLimited?: boolean;
   /** 有新消息因窗口已满没能显示：停在底部时自动重新加载最新一页，否则给出按钮。 */
   newer?: boolean;
+  /** 当前展示的是历史片段（末尾已被截断），在底部给出回到最新按钮。 */
+  tailDropped?: boolean;
+  /** 索引跳转目标：seq 递增后滚动定位并短暂高亮对应气泡。 */
+  jumpTarget?: { id: string; seq: number } | null;
+  /** 注册一个只读函数，供打开索引时即时计算当前视口最接近的用户提问 ID。 */
+  onRegisterActivePrompt?(getter: (() => string | null) | null): void;
   onReload?(): void;
   onAtBottom?(): void;
   onLoadOlder(): Promise<boolean | void>;
@@ -136,11 +150,40 @@ export function ChatView(props: {
   const box = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [flashId, setFlashId] = useState<string | null>(null);
   const pending = useRef(false);
   const anchor = useRef<ScrollAnchor | null>(null);
   const stick = useRef(true);
   const first = useRef(true);
   const autoLoads = useRef(0);
+  const lastJumpSeq = useRef(0);
+  const suppressTopLoad = useRef(false);
+
+  useEffect(() => {
+    if (!props.onRegisterActivePrompt) return;
+    props.onRegisterActivePrompt(() => {
+      const el = box.current;
+      if (!el) return null;
+      const boxRect = el.getBoundingClientRect();
+      let current: string | null = null;
+      let firstVisible: string | null = null;
+      for (const node of el.querySelectorAll<HTMLElement>('[data-user-prompt="1"]')) {
+        const id = node.dataset.itemId ?? null;
+        if (!id) continue;
+        const rect = node.getBoundingClientRect();
+        if (rect.top <= boxRect.top + 80) current = id;
+        else if (!firstVisible && rect.top < boxRect.bottom) firstVisible = id;
+      }
+      return current ?? firstVisible;
+    });
+    return () => props.onRegisterActivePrompt?.(null);
+  }, [props.onRegisterActivePrompt]);
+
+  useEffect(() => {
+    if (!flashId) return;
+    const timer = setTimeout(() => setFlashId(null), 1300);
+    return () => clearTimeout(timer);
+  }, [flashId]);
 
   // 确认卡展开、键盘升起时保持最新回复可见。正在翻历史时不改变阅读位置。
   useLayoutEffect(() => {
@@ -156,6 +199,26 @@ export function ChatView(props: {
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
+    const jump = props.jumpTarget;
+    if (jump && jump.seq !== lastJumpSeq.current) {
+      const node = findItemNode(el, jump.id);
+      if (node) {
+        lastJumpSeq.current = jump.seq;
+        anchor.current = null;
+        stick.current = false;
+        first.current = false;
+        suppressTopLoad.current = true;
+        const boxRect = el.getBoundingClientRect();
+        const nodeRect = node.getBoundingClientRect();
+        if (nodeRect.height > 0 || nodeRect.top !== boxRect.top) {
+          el.scrollTop = Math.max(0, el.scrollTop + (nodeRect.top - boxRect.top) - 10);
+        } else if (typeof node.scrollIntoView === 'function') {
+          node.scrollIntoView({ block: 'start' });
+        }
+        setFlashId(jump.id);
+        return;
+      }
+    }
     if (anchor.current) {
       if (props.before !== anchor.current.before) {
         const node = anchor.current.id ? findItemNode(el, anchor.current.id) : null;
@@ -174,7 +237,7 @@ export function ChatView(props: {
       el.scrollTop = el.scrollHeight;
     }
     first.current = false;
-  }, [props.items, props.before, props.footer, props.pinnedQuestion]);
+  }, [props.items, props.before, props.footer, props.pinnedQuestion, props.jumpTarget]);
 
   useEffect(() => {
     if (props.newer && stick.current) props.onReload?.();
@@ -202,11 +265,15 @@ export function ChatView(props: {
   // 内容不足一屏时没法往上滚动触发加载：自动补几页，之后仍可手动加载。
   useEffect(() => {
     const el = box.current;
-    if (!el || props.before === null || pending.current || loadError || autoLoads.current >= AUTO_LOADS) return;
+    if (!el || props.before === null || pending.current || loadError || suppressTopLoad.current || autoLoads.current >= AUTO_LOADS) return;
     if (el.clientHeight === 0 || el.scrollHeight > el.clientHeight) return;
     autoLoads.current++;
     void loadOlder();
   }, [props.items, props.before, loading]);
+
+  function onUserInteract() {
+    suppressTopLoad.current = false;
+  }
 
   function onScroll() {
     const el = box.current;
@@ -214,12 +281,16 @@ export function ChatView(props: {
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     if (stick.current) props.onAtBottom?.();
     if (anchor.current) anchor.current = captureAnchor(el, anchor.current.before);
+    if (suppressTopLoad.current) {
+      if (el.scrollTop >= 200) suppressTopLoad.current = false;
+      return;
+    }
     if (el.scrollTop < 200 && !loadError) void loadOlder();
   }
 
   let lastDivider = '';
   return (
-    <div class="msgs" ref={box} onScroll={onScroll}>
+    <div class="msgs" ref={box} onScroll={onScroll} onTouchStart={onUserInteract} onWheel={onUserInteract} onPointerDown={onUserInteract}>
       {props.before !== null && <button class="div" disabled={loading} onClick={() => void loadOlder()}>{loading ? t('loading') : t('loadEarlier')}</button>}
       {loadError && <div class="div" role="alert">{loadError}</div>}
       {props.transcriptLimited && <div class="div">{t('transcriptLimited')}</div>}
@@ -229,11 +300,13 @@ export function ChatView(props: {
         const label = it.kind === 'user' ? timeLabel(it.ts) : '';
         const divider = label && label !== lastDivider ? label : '';
         if (divider) lastDivider = divider;
+        const isUserPrompt = it.kind === 'user' && !it.midTurn;
+        const isFlashing = flashId === it.id;
         return (
           <Fragment key={it.id}>
             {divider && <div class="div">{divider}</div>}
             {it.kind === 'user' && (it.images?.length || it.files?.length ? (
-              <div class="me-group" data-item-id={it.id}>
+              <div class={isFlashing ? 'me-group prompt-flash' : 'me-group'} data-item-id={it.id} data-user-prompt={isUserPrompt ? '1' : undefined}>
                 {it.text && <UserMessage text={messageExcerpt(it.text, it.excerpt)} />}
                 <ChatImages images={it.images} paneId={props.paneId} />
                 {it.files?.length ? (
@@ -242,7 +315,7 @@ export function ChatView(props: {
                   </div>
                 ) : null}
               </div>
-            ) : <UserMessage id={it.id} text={messageExcerpt(it.text, it.excerpt)} />)}
+            ) : <UserMessage id={it.id} userPrompt={isUserPrompt} flash={isFlashing} text={messageExcerpt(it.text, it.excerpt)} />)}
             {it.kind === 'assistant' && it.followUp && (
               <section class="question-history" data-item-id={it.id}>
                 <div class="question-label"><span aria-hidden="true">?</span>{t('codexFollowUp')}</div>
@@ -262,7 +335,11 @@ export function ChatView(props: {
       })}
       {props.items.length === 0 && <div class="div">{props.transcriptLimited ? t('emptyPage') : t('emptyChat')}</div>}
       {props.footer}
-      {props.newer && <button class="div newer" onClick={props.onReload}>{t('jumpLatest')}</button>}
+      {(props.newer || props.tailDropped) && (
+        <button class="div newer" onClick={props.onReload}>
+          {props.newer ? t('jumpLatest') : t('backToLatest')}
+        </button>
+      )}
     </div>
   );
 }
