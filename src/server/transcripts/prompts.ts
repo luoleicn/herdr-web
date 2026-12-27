@@ -9,9 +9,9 @@ import { CHUNK } from './scan.js';
 
 type FormatName = NonNullable<TranscriptRef['format']>;
 
-export const PROMPT_INDEX_SCAN_BYTES = 16 * 1024 * 1024;
-export const PROMPT_INDEX_MAX_ITEMS = 200;
-const INCREMENTAL_MAX_BYTES = 4 * 1024 * 1024;
+// 索引要列出全部提问，所以扫描整份记录（分块读取，200 MB 约一秒）。上限只防异常大的文件。
+export const PROMPT_INDEX_SCAN_BYTES = 1024 * 1024 * 1024;
+export const PROMPT_INDEX_MAX_ITEMS = 2000;
 const MAX_LINE_BYTES = 2 * 1024 * 1024;
 const PREVIEW_CHARS = 160;
 const MAX_CACHE_ENTRIES = 16;
@@ -290,7 +290,8 @@ export async function readPromptIndex(
       };
     }
 
-    if (cached && size >= cached.size && cached.end <= size && size - cached.end <= INCREMENTAL_MAX_BYTES) {
+    // 记录只会追加：之后每次打开只读新增的部分
+    if (cached && size >= cached.size && cached.end <= size) {
       const delta = await scanPromptsForward(file, cached.end, size, fmt, needle, opts.uploadRoot);
       let items = delta.items.length ? [...cached.items, ...delta.items] : cached.items;
       let truncated = cached.truncated;

@@ -145,6 +145,21 @@ describe('readPromptIndex', () => {
     expect(updated.items.at(-1)?.preview).toBe('第 4 个问题');
   });
 
+  it('lists every prompt of a long conversation, and keeps doing so after it grows a lot', async () => {
+    const bulk = (mib: number) => Array.from({ length: mib }, () => hidden(1024 * 1024)).join('\n');
+    const f = makeFile([prompt('最早的提问'), bulk(18), turns(250).trimEnd()].join('\n') + '\n');
+    const index = await readPromptIndex(f, 'claude');
+    expect(index.truncated).toBeUndefined();
+    expect(index.items).toHaveLength(251);
+    expect(index.items[0]!.preview).toBe('最早的提问');
+
+    appendFileSync(f, [bulk(18), prompt('最新的提问')].join('\n') + '\n');
+    const grown = await readPromptIndex(f, 'claude');
+    expect(grown.truncated).toBeUndefined();
+    expect(grown.items).toHaveLength(252);
+    expect([grown.items[0]!.preview, grown.items.at(-1)!.preview]).toEqual(['最早的提问', '最新的提问']);
+  });
+
   it('bounds scan by maxItems / maxBytes and skips oversized non-prompt lines cleanly', async () => {
     const f = makeFile(turns(15));
     const limited = await readPromptIndex(f, 'claude', { maxItems: 5 });
