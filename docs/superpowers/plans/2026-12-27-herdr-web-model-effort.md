@@ -39,8 +39,8 @@
 - `readCurrentModel(opened: OpenTranscript, format): Promise<{ model: string; effort: string | null; at: number | null } | null>`
 - `describeCurrent(kind, raw, models): ModelInfo['current']`
 
-- [ ] 先写测试：隐藏的 Codex 模型不出现；agy 的四个级别合成一项，没有级别的单独一项；Claude 完整 ID 映射到别名并显示「Opus 5.6」；`<synthetic>` 和子 agent 的回复不算当前值；agy 列表 10 分钟内只查一次，失败不缓存。
-- [ ] 确认失败，实现，确认通过，提交。
+- [x] 先写测试：隐藏的 Codex 模型不出现；agy 的四个级别合成一项，没有级别的单独一项；Claude 完整 ID 映射到别名并显示「Opus 5.6」；`<synthetic>` 和子 agent 的回复不算当前值；agy 列表 10 分钟内只查一次，过期后先用旧列表，失败时很快重试。
+- [x] 确认失败，实现，确认通过，提交。
 
 ### Task 2: 拼指令和识别结果
 
@@ -51,8 +51,8 @@
 - `replies(kind, screen: string): Array<{ ok: boolean; line: string }>`
 - `newReply(before, after): { ok: boolean; line: string } | undefined`
 
-- [ ] 先写测试：用 spec 实测表里的画面；Claude 只改 effort 时不发 `/model`；旧的相同结果不算新结果。
-- [ ] 确认失败，实现，确认通过，提交。
+- [x] 先写测试：用 spec 实测表里的画面；Claude 只改 effort 时不发 `/model`；旧的相同结果不算新结果。
+- [x] 确认失败，实现，确认通过，提交。
 
 ### Task 3: 接口
 
@@ -63,17 +63,17 @@
 - `POST /api/agents/:paneId/model` `{ model: string, effort: string | null }` → `{ ok: true, state: 'done' | 'confirm' | 'sent' }`
 - 错误码：`model_rejected`、`effort_rejected`、`agent_not_ready`、`bad_request`
 
-- [ ] 先写测试：三家各自发出的指令；运行中拒绝；列表外的模型拒绝；Claude 确认框出现时返回 `confirm` 且不发 `/effort`；在卡片上同意后接着发 `/effort`，选「否」则不发；同一操作 ID 重试不重复发送。
-- [ ] 确认失败，实现，确认通过，提交。
+- [x] 先写测试：三家各自发出的指令；运行中拒绝；列表外的模型拒绝；Claude 确认框出现时返回 `confirm` 且不发 `/effort`；在卡片上同意后接着发 `/effort`，选「否」则不发；同一操作 ID 重试不重复发送。
+- [x] 确认失败，实现，确认通过，提交。
 
 ### Task 4: 手机面板
 
 **Files:** Create `src/web/components/ModelPanel.tsx`; Modify `src/web/components/ChatActions.tsx`、`src/web/api.ts`、`src/web/messages.ts`、`src/web/styles/app.css`、README 两份; Test `test/web/model-panel.test.tsx`
 
-- [ ] 先写测试：显示当前值并预选；换模型时 effort 落到支持的级别；没有改动时按钮不可用；运行中不可用；结果提示；侧边对话里没有入口；没有列表时可以打开 `/model`。
-- [ ] 确认失败，实现，确认通过，更新 README，提交。
+- [x] 先写测试：显示当前值并预选；换模型时 effort 落到支持的级别；没有改动时按钮不可用；运行中不可用；结果提示；侧边对话里没有入口；没有列表时可以打开 `/model`。
+- [x] 确认失败，实现，确认通过，更新 README，提交。
 
 ### Task 5: 真实验证
 
-- [ ] 在独立 herdr 会话里用真实的三个 CLI 验证接口发出的指令和结果识别，只切到当前值；结束后核对三家的设置文件没有变化。
-- [ ] 全量测试、类型检查、泄漏检查。
+- [x] 在独立 herdr 会话里用真实的三个 CLI 验证接口发出的指令和结果识别，只切到当前值；结束后核对三家的设置文件没有变化。
+- [x] 全量测试、类型检查、泄漏检查。

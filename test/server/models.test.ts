@@ -48,7 +48,7 @@ describe('model lists', () => {
     ]);
   });
 
-  it('asks AGY once, shares requests in flight, and retries soon after a failure', async () => {
+  it('asks AGY once and shares requests in flight', async () => {
     const clock = { now: 0 };
     const query = vi.fn(async () => agyList);
     const catalog = new ModelCatalog({ codexCache: '/nonexistent', queryAgy: query, now: () => clock.now });
@@ -56,12 +56,33 @@ describe('model lists', () => {
     clock.now += 9 * 60_000;
     expect(await catalog.list('agy')).toHaveLength(2);
     expect(query).toHaveBeenCalledTimes(1);
-    clock.now += 2 * 60_000;
+  });
+
+  it('shows the known AGY list while refreshing an old one, and keeps it when the refresh fails', async () => {
+    const clock = { now: 0 };
+    let answer: (text: string) => void = () => {};
+    const query = vi.fn(async () => agyList);
+    const catalog = new ModelCatalog({ codexCache: '/nonexistent', queryAgy: query, now: () => clock.now });
+    await catalog.list('agy');
+    clock.now += 11 * 60_000;
+    query.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    expect(await catalog.list('agy')).toHaveLength(2);
+    answer('gemini-new\tGemini New');
+    await vi.waitFor(async () => expect((await catalog.list('agy')).map((m) => m.id)).toEqual(['gemini-new']));
+    clock.now += 11 * 60_000;
     query.mockRejectedValueOnce(new Error('offline'));
+    await catalog.list('agy');
+    await Promise.resolve();
+    expect((await catalog.list('agy')).map((m) => m.id)).toEqual(['gemini-new']);
+  });
+
+  it('asks AGY again soon after a failure', async () => {
+    const clock = { now: 0 };
+    const query = vi.fn(async () => agyList).mockRejectedValueOnce(new Error('offline'));
+    const catalog = new ModelCatalog({ codexCache: '/nonexistent', queryAgy: query, now: () => clock.now });
     expect(await catalog.list('agy')).toEqual([]);
     clock.now += 10_000;
     expect(await catalog.list('agy')).toHaveLength(2);
-    expect(query).toHaveBeenCalledTimes(3);
   });
 
   it('reads the Codex cache file and treats a missing one as no list', async () => {

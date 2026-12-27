@@ -84,10 +84,13 @@ export class ModelCatalog {
     if (kind === 'claude') return CLAUDE_MODELS;
     if (kind === 'codex') return codexModels(await readJsonFile(this.opts.codexCache));
     if (this.agy && this.now() < this.agy.until) return this.agy.models;
+    const known = this.agy?.models ?? [];
     this.asking ??= (this.opts.queryAgy ?? runAgyModels)().then(agyModels, () => []).then((models) => {
-      this.agy = { models, until: this.now() + (models.length ? AGY_TTL_MS : AGY_RETRY_MS) };
-      return models;
+      this.agy = { models: models.length ? models : known, until: this.now() + (models.length ? AGY_TTL_MS : AGY_RETRY_MS) };
+      return this.agy.models;
     }).finally(() => { this.asking = null; });
+    // 查一次要几秒：有旧列表就先用着，后台更新
+    if (known.length) return known;
     return this.asking;
   }
 }

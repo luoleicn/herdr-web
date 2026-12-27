@@ -34,7 +34,7 @@
 
 ## 数据来源
 
-- **模型列表**：Codex 读 `models_cache.json`（只取 `visibility: list`）；agy 运行 `agy models`，结果缓存 10 分钟；Claude 用官方别名 fable、opus、sonnet、haiku，级别 low 到 max。
+- **模型列表**：Codex 读 `models_cache.json`（只取 `visibility: list`）；agy 运行 `agy models`，约需 6 秒，10 分钟后再打开时先显示旧列表并在后台更新；Claude 用官方别名 fable、opus、sonnet、haiku，级别 low 到 max。
 - **当前值**：对话记录里最近一次回复。刚切换、还没有新回复时，用网关记住的结果。
 
 ## 约束
