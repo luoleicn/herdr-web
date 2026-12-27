@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agyModels, CLAUDE_MODELS, codexModels, ModelCatalog } from '../../src/server/models/catalog.js';
 import { describeCurrent, readCurrentModel } from '../../src/server/models/current.js';
+import { modelCommands, newReply, replies } from '../../src/server/models/switch.js';
 import { openTranscript } from '../../src/server/transcripts/file.js';
 import { agyReply } from '../helpers/agyGen.js';
 import { prompt, turns } from '../helpers/claudeGen.js';
@@ -110,5 +111,52 @@ describe('current model', () => {
     expect(describeCurrent('agy', { model: 'gemini-orchestrator', effort: null, at }, agy)).toEqual({ id: 'gemini-orchestrator', label: 'Orchestrator (Carbon)', effort: null });
     expect(describeCurrent('agy', { model: 'gemini-old-high', effort: null, at }, agy)).toEqual({ id: null, label: 'gemini-old-high', effort: null });
     expect(describeCurrent('agy', null, agy)).toBeNull();
+  });
+});
+
+describe('switch commands', () => {
+  const opus = CLAUDE_MODELS.find((m) => m.id === 'opus')!;
+  const codex = codexModels(codexCache)[1]!;
+  const [neon, fixed] = agyModels(agyList) as [ReturnType<typeof agyModels>[0], ReturnType<typeof agyModels>[0]];
+
+  it('sends one command to Codex and AGY and separate ones to Claude', () => {
+    expect(modelCommands('codex', null, codex, 'high')).toEqual(['/model gpt-b --reasoning=high']);
+    expect(modelCommands('codex', null, { ...codex, efforts: [] }, null)).toEqual(['/model gpt-b']);
+    expect(modelCommands('agy', null, neon, 'xhigh')).toEqual(['/model gemini-neon-xhigh']);
+    expect(modelCommands('agy', null, fixed, null)).toEqual(['/model gemini-orchestrator']);
+    expect(modelCommands('claude', { id: 'haiku' }, opus, 'max')).toEqual(['/model opus', '/effort max']);
+  });
+
+  it('leaves the Claude model alone when only the effort changes', () => {
+    expect(modelCommands('claude', { id: 'opus' }, opus, 'low')).toEqual(['/effort low']);
+  });
+});
+
+describe('command replies', () => {
+  const claude = [
+    '❯ /effort xhigh', '  ⎿  Set effort level to xhigh (saved as your default for new sessions): Deeper reasoning than high, just',
+    '     below maximum (on supported models)', '', '❯ /model opus', '  ⎿  Set model to Opus 5.6 and saved as your default for new sessions',
+    '❯ /model nope', "  ⎿  Model 'nope' not found", '❯ /effort turbo', '  ⎿  Unknown option: turbo. Options: low, medium, high, xhigh, max, auto',
+    '❯ /model opus', '  ⎿  Kept model as Haiku 5.5', '❯ ls', '  ⎿  Set model to something in tool output',
+  ].join('\n');
+
+  it('reads what Claude, Codex and AGY answered', () => {
+    expect(replies('claude', claude).map((r) => r.ok)).toEqual([true, true, false, false, false]);
+    expect(replies('codex', [
+      '• Model changed to gpt-a xhigh for this session only', "■ Model 'nope' is unavailable. Use /model to see available models.",
+      "■ Reasoning level 'ultra' is unavailable for gpt-b. Available: low, high.", '■ Conversation interrupted',
+    ].join('\n')).map((r) => r.ok)).toEqual([true, false, false]);
+    expect(replies('agy', [
+      '> /model', '  ⎿  Model already set to Gemini Neon (XHigh)', '> /model', '  ⎿  Model set to Gemini Neon (High)',
+      '> /model', '  ⎿  Invalid model "nope" (available: gemini-neon-high,', '     gemini-neon-low)', '> /model', '  ⎿  Run /upgrade to unlock.',
+    ].join('\n')).map((r) => r.ok)).toEqual([true, true, false, false]);
+  });
+
+  it('does not mistake an earlier identical answer for a new one', () => {
+    const before = replies('codex', '• Model changed to gpt-a high for this session only');
+    expect(newReply(before, before)).toBeUndefined();
+    expect(newReply(before, [...before, ...before])).toMatchObject({ ok: true });
+    expect(newReply(before, replies('codex', "■ Model 'nope' is unavailable."))).toMatchObject({ ok: false });
+    expect(newReply(before, [])).toBeUndefined();
   });
 });
