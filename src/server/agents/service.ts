@@ -11,29 +11,19 @@ import { readOpenedTurn, type TurnState } from '../transcripts/turn.js';
 import { CodexBatch, codexTitleThreadId, stripCodexThreadId } from '../transcripts/codex.js';
 import { parseDialog } from '../dialog.js';
 import { readVisible } from '../screen.js';
+import { isRecentlyDone, observeChange, trackCompletion, type ChangeState, type CompletionState } from './completion.js';
 import { isPendingReason, locateTranscript, procStartMs, type TranscriptRef } from './locate.js';
 import { opaqueIdentity } from '../identity.js';
 
 export const SUPPORTED_PROTOCOLS = [22];
-export const RECENTLY_DONE_MS = 10 * 60_000;
 const PROTOCOL_RECHECK_MS = 60_000;
 const REF_TTL_MS = 30_000;
 const AGY_LOG_PENDING_MS = 1500;
 const PREVIEW_MAX = 120;
 const READY_CACHE_MS = 10_000;
 const SUMMARY_CONCURRENCY = 4;
-const MAX_CACHE_PANES = 256;
+const MAX_PANES = 256;
 type ProcessOwner = { pid: number | null; started: number | null };
-type ChangeState = { seq: number; status: AgentStatus; at: number | null; blockedAt: number | null };
-type CompletionState = {
-  seq: number;
-  terminalId: string | null;
-  agent: string;
-  session: string;
-  path: string | null;
-  at: number | null;
-  invalidated: boolean;
-};
 type SortMeta = { blockedAt: number | null; completedAt: number | null; startedAt: number | null };
 export interface SessionScope {
   scopeKey: string;
@@ -42,13 +32,24 @@ export interface SessionScope {
 }
 type StoredScope = SessionScope & { terminalId: string | null; session: string };
 
-function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max = MAX_CACHE_PANES): void {
-  if (map.has(key)) map.delete(key);
-  else if (map.size >= max) {
-    const oldest = map.keys().next();
-    if (!oldest.done) map.delete(oldest.value);
-  }
-  map.set(key, value);
+/** 一个窗格在两次轮询之间记住的全部内容。窗格关闭后整份丢掉。 */
+interface PaneState {
+  ref?: { key: string; ref: TranscriptRef; at: number };
+  /** 定位请求的序号：较早的请求晚到时不覆盖新结果。 */
+  refSeq: number;
+  preview?: { key: string; value: CardMessage };
+  change?: ChangeState;
+  completion?: CompletionState;
+  scope?: StoredScope;
+  /** 运行中的这一轮读到哪了；不再运行就丢掉。 */
+  turn?: { path: string; state: TurnState };
+}
+
+/** agent 自己的会话标识。Codex 的 Hook 上报可能落到别的窗格，只认标题里的线程 ID。 */
+function sessionKey(a: RawAgent): string {
+  return JSON.stringify(a.agent === 'codex'
+    ? codexTitleThreadId(a.terminal_title_stripped)
+    : [a.agent_session?.kind ?? null, a.agent_session?.value ?? null]);
 }
 
 export type DialogParser = (screen: string) => Dialog | null;
@@ -79,14 +80,7 @@ export class AgentService {
   private protocolCheckedAt = 0;
   private lastListAt: number | null = null;
   private refsGeneration = 0;
-  private readonly refs = new Map<string, { key: string; ref: TranscriptRef; at: number }>();
-  private readonly refSeq = new Map<string, number>();
-  private readonly previews = new Map<string, { key: string; value: CardMessage }>();
-  private readonly changes = new Map<string, ChangeState>();
-  private readonly completions = new Map<string, CompletionState>();
-  private readonly scopes = new Map<string, StoredScope>();
-  /** 运行中的窗格这一轮读到哪了；不再运行就丢掉。 */
-  private readonly turns = new Map<string, { path: string; state: TurnState }>();
+  private readonly panes = new Map<string, PaneState>();
   private ready: { ok: boolean; at: number } | null = null;
   private readyProbe: Promise<boolean> | null = null;
   private listing: Promise<AgentsSnapshot> | null = null;
@@ -96,6 +90,15 @@ export class AgentService {
   constructor(private readonly d: AgentServiceDeps) {
     this.now = d.now ?? Date.now;
     this.dialogParser = d.dialogParser ?? parseDialog;
+  }
+
+  private pane(paneId: string): PaneState {
+    const known = this.panes.get(paneId);
+    if (known) return known;
+    if (this.panes.size >= MAX_PANES) this.panes.delete(this.panes.keys().next().value!);
+    const created: PaneState = { refSeq: 0 };
+    this.panes.set(paneId, created);
+    return created;
   }
 
   readiness(): Promise<boolean> {
@@ -129,9 +132,7 @@ export class AgentService {
         // herdr 可能已重启或升级：pane id 会复用，缓存一并作废
         // 这一轮读到的位置不用作废：沿用前会核对对话记录的路径和文件身份
         this.refsGeneration++;
-        this.refs.clear();
-        this.refSeq.clear();
-        this.previews.clear();
+        for (const pane of this.panes.values()) pane.ref = pane.preview = undefined;
       }
       if (!this.protocolOk) return { herdr: 'incompatible', displayName, groups: [] };
 
@@ -142,9 +143,7 @@ export class AgentService {
       if (!Array.isArray(ws?.workspaces)) throw new HerdrShapeError('workspace.list: workspaces is not an array');
       const agents = normalizeAgents(al);
       const liveIds = new Set(agents.map((a) => a.pane_id));
-      for (const cache of [this.refs, this.refSeq, this.previews, this.changes, this.completions, this.scopes, this.turns]) {
-        for (const id of cache.keys()) if (!liveIds.has(id)) cache.delete(id);
-      }
+      for (const id of this.panes.keys()) if (!liveIds.has(id)) this.panes.delete(id);
       const pollGap = this.lastListAt === null ? null : Math.max(0, this.now() - this.lastListAt);
       const summaries: AgentSummary[] = [];
       const meta = new Map<string, SortMeta>();
@@ -254,7 +253,7 @@ export class AgentService {
   }
 
   cachedTranscript(paneId: string): TranscriptRef | undefined {
-    return this.refs.get(paneId)?.ref;
+    return this.panes.get(paneId)?.ref?.ref;
   }
 
   async isReview(raw: RawAgent): Promise<boolean> {
@@ -265,7 +264,7 @@ export class AgentService {
 
   /** 返回窗格当前会话作用域（同步零 RPC，用于队列隔离与会话切换检测）。 */
   sessionScope(paneId: string): SessionScope | null {
-    const s = this.scopes.get(paneId);
+    const s = this.panes.get(paneId)?.scope;
     return s ? { scopeKey: s.scopeKey, agent: s.agent, path: s.path } : null;
   }
 
@@ -273,16 +272,15 @@ export class AgentService {
   scopeOf(a: RawAgent, ref?: TranscriptRef): SessionScope {
     const resolved = ref ?? this.cachedTranscript(a.pane_id);
     const terminalId = a.terminal_id ?? null;
-    const titleId = a.agent === 'codex' ? codexTitleThreadId(a.terminal_title_stripped) : null;
-    const session = JSON.stringify(a.agent === 'codex' ? titleId : [a.agent_session?.kind ?? null, a.agent_session?.value ?? null]);
+    const session = sessionKey(a);
+    const pane = this.pane(a.pane_id);
     const rawPath = resolved?.format ? resolved.path : null;
     const pending = resolved !== undefined && resolved.format === null && isPendingReason(resolved.reason);
-    const prev = this.scopes.get(a.pane_id);
+    const prev = pane.scope;
     const sameBase = prev !== undefined && prev.terminalId === terminalId && prev.agent === a.agent && prev.session === session;
     const path = rawPath === null && (resolved === undefined || pending) && sameBase ? prev.path : rawPath;
     const scopeKey = JSON.stringify([terminalId, a.agent, session, path]);
-    const next: StoredScope = { scopeKey, agent: a.agent, path, terminalId, session };
-    setBounded(this.scopes, a.pane_id, next);
+    pane.scope = { scopeKey, agent: a.agent, path, terminalId, session };
     return { scopeKey, agent: a.agent, path };
   }
 
@@ -290,17 +288,18 @@ export class AgentService {
     const ref = await this.ref(a, codexBatch);
     const review = !ref.format && ref.reason === 'codexReview';
     this.scopeOf(a, ref);
-    const observed = this.observe(a);
+    const pane = this.pane(a.pane_id);
+    const observed = pane.change = observeChange(pane.change, a, this.now());
     // 已观测到进入等待的时刻时，卡片只需读取确认框。
     const opened = ref.format && observed.blockedAt === null ? await openTranscript(ref).catch(() => null) : null;
     let turn: TurnState | null = null;
     let preview: CardMessage;
     try {
       if (a.agent_status === 'working' && ref.format && opened) {
-        const cached = this.turns.get(a.pane_id);
+        const cached = pane.turn;
         turn = await readOpenedTurn(opened, FORMATS[ref.format], cached?.path === ref.path ? cached.state : undefined)
           .catch(() => null);
-        if (turn) setBounded(this.turns, a.pane_id, { path: ref.path, state: turn });
+        if (turn) pane.turn = { path: ref.path, state: turn };
       }
       preview = review ? { text: '', at: null, isReply: false } : turn
         ? { text: turn.action ?? '', at: turn.startedAt, isReply: false }
@@ -309,10 +308,14 @@ export class AgentService {
       await opened?.file.close();
     }
     // 等你确认时这一轮还没结束：留着读到的位置，回到运行中接着数
-    if (!turn && a.agent_status !== 'blocked') this.turns.delete(a.pane_id);
-    const messageAt = preview.at !== null && preview.at > 0 && preview.at <= this.now() ? preview.at : null;
-    const completion = this.trackCompletion(a, ref, preview.isReply ? messageAt : null, pollGap);
-    const lastActivityAt = observed.blockedAt ?? messageAt ?? completion.completedAt ??
+    if (!turn && a.agent_status !== 'blocked') pane.turn = undefined;
+    const now = this.now();
+    const messageAt = preview.at !== null && preview.at > 0 && preview.at <= now ? preview.at : null;
+    const { state, completedAt } = trackCompletion(pane.completion, {
+      raw: a, session: sessionKey(a), ref, replyAt: preview.isReply ? messageAt : null, pollGap, now,
+    });
+    pane.completion = state;
+    const lastActivityAt = observed.blockedAt ?? messageAt ?? completedAt ??
       (!ref.format || a.agent_status === 'working' ? observed.at : null);
     const summary: AgentSummary = {
       paneId: a.pane_id,
@@ -326,96 +329,21 @@ export class AgentService {
       status: a.agent_status,
       preview: preview.text,
       lastActivityAt,
-      recentlyDone: completion.recentlyDone,
+      recentlyDone: isRecentlyDone(completedAt, now),
       chatMode: ref.format ? 'chat' : 'terminal',
       ...(review ? { codexThread: 'review' } : ref.format && ref.sideParentPath ? { codexThread: 'side' } : {}),
       ...(turn ? { turn: { steps: turn.steps, startedAt: turn.startedAt ?? observed.at } } : {}),
     };
     return {
       summary,
-      meta: { blockedAt: observed.blockedAt, completedAt: completion.completedAt, startedAt: observed.at },
+      meta: { blockedAt: observed.blockedAt, completedAt, startedAt: observed.at },
     };
-  }
-
-  private observe(a: RawAgent): { at: number | null; blockedAt: number | null } {
-    const prev = this.changes.get(a.pane_id);
-    if (!prev) {
-      setBounded(this.changes, a.pane_id, { seq: a.state_change_seq, status: a.agent_status, at: null, blockedAt: null });
-      return { at: null, blockedAt: null };
-    }
-    const now = this.now();
-    const seqChanged = prev.seq !== a.state_change_seq;
-    const statusChanged = prev.status !== a.agent_status;
-    if (seqChanged) {
-      prev.seq = a.state_change_seq;
-      prev.at = now;
-    }
-    if (a.agent_status === 'blocked') {
-      if (statusChanged || seqChanged) prev.blockedAt = now;
-    } else {
-      prev.blockedAt = null;
-    }
-    prev.status = a.agent_status;
-    return { at: prev.at, blockedAt: prev.blockedAt };
-  }
-
-  private trackCompletion(
-    a: RawAgent,
-    ref: TranscriptRef,
-    replyAt: number | null,
-    pollGap: number | null,
-  ): { recentlyDone: boolean; completedAt: number | null } {
-    const seq = typeof a.completion_seq === 'number' && Number.isSafeInteger(a.completion_seq) && a.completion_seq > 0
-      ? a.completion_seq : 0;
-    const terminalId = a.terminal_id ?? null;
-    const titleId = a.agent === 'codex' ? codexTitleThreadId(a.terminal_title_stripped) : null;
-    const session = JSON.stringify(a.agent === 'codex' ? titleId : [a.agent_session?.kind ?? null, a.agent_session?.value ?? null]);
-    const path = ref.format ? ref.path : null;
-    const pending = ref.format === null && isPendingReason(ref.reason);
-    const finishable = a.agent_status === 'done' || a.agent_status === 'idle';
-    const prev = this.completions.get(a.pane_id);
-    const now = this.now();
-
-    let at: number | null = null;
-    let invalidated = false;
-    let storedPath = path;
-
-    if (!prev) {
-      invalidated = !finishable;
-    } else if (seq > 0 && seq !== prev.seq) {
-      // 观测到新一轮完成（含重启后序号归零再递增）
-      invalidated = !finishable;
-      if (finishable && !ref.format && pollGap !== null && pollGap <= RECENTLY_DONE_MS) at = now;
-    } else if (!finishable) {
-      // 开始新一轮工作、进入等待确认或状态未知：退出「刚完成」
-      invalidated = true;
-    } else {
-      const switched =
-        prev.terminalId !== terminalId ||
-        prev.agent !== a.agent ||
-        prev.session !== session ||
-        (prev.path !== null && path !== prev.path && !(path === null && pending));
-      if (switched) {
-        invalidated = true;
-      } else {
-        invalidated = prev.invalidated;
-        at = prev.at;
-        if (path === null && pending) storedPath = prev.path;
-      }
-    }
-
-    // Herdr 的完成信号可能早于回复写完。后续轮询可以补齐时间，纯元数据更新不能延长窗口。
-    if (ref.format && finishable && !invalidated && seq > 0) at = replyAt;
-    setBounded(this.completions, a.pane_id, { seq, terminalId, agent: a.agent, session, path: storedPath, at, invalidated });
-    const completedAt = finishable && !invalidated && seq > 0 ? at : null;
-    const recentlyDone = completedAt !== null && completedAt <= now && now - completedAt <= RECENTLY_DONE_MS;
-    return { recentlyDone, completedAt };
   }
 
   /** SQLite 批次与文件读取并发分开限制。只计划需要重新定位的 Codex 窗格。 */
   private *batches(agents: RawAgent[]) {
-    for (let offset = 0; offset < agents.length; offset += MAX_CACHE_PANES) {
-      const group = agents.slice(offset, offset + MAX_CACHE_PANES);
+    for (let offset = 0; offset < agents.length; offset += MAX_PANES) {
+      const group = agents.slice(offset, offset + MAX_PANES);
       const prefixes = new Set<string>();
       const dirs = new Set<string>();
       for (const a of group) {
@@ -438,7 +366,7 @@ export class AgentService {
     const legacy = a.agent === 'codex' && !titleId ? a.revision : null;
     const session = a.agent === 'codex' ? null : [a.agent_session?.kind, a.agent_session?.value];
     const key = JSON.stringify([a.terminal_id, a.agent, session, a.cwd, titleId, legacy]);
-    const cached = this.refs.get(a.pane_id);
+    const cached = this.panes.get(a.pane_id)?.ref;
     const pendingRef = cached?.ref.format === null && isPendingReason(cached.ref.reason);
     const ttl = pendingRef ? AGY_LOG_PENDING_MS : REF_TTL_MS;
     const valid = cached && cached.key === key && (cached.ref.format === 'claude' || this.now() - cached.at < ttl);
@@ -449,12 +377,10 @@ export class AgentService {
     const { key, cached } = this.refInfo(a);
     if (cached) return cached;
     const gen = this.refsGeneration;
-    const seq = (this.refSeq.get(a.pane_id) ?? 0) + 1;
-    setBounded(this.refSeq, a.pane_id, seq);
+    const pane = this.pane(a.pane_id);
+    const seq = ++pane.refSeq;
     const ref = await locateTranscript(a, { herdr: this.d.herdr, config: this.d.config, codexBatch });
-    if (gen === this.refsGeneration && this.refSeq.get(a.pane_id) === seq) {
-      setBounded(this.refs, a.pane_id, { key, ref, at: this.now() });
-    }
+    if (gen === this.refsGeneration && pane.refSeq === seq) pane.ref = { key, ref, at: this.now() };
     return ref;
   }
 
@@ -465,8 +391,8 @@ export class AgentService {
       blocked || !ref.format ? [a.terminal_id, a.revision, ref.format && ref.path] : null,
       opened ? [opened.transcriptId, opened.size, opened.mtimeMs] : null,
     ]);
-    const cached = this.previews.get(a.pane_id);
-    if (cached && cached.key === key) return cached.value;
+    const pane = this.pane(a.pane_id);
+    if (pane.preview?.key === key) return pane.preview.value;
     let value: CardMessage = { text: '', at: null, isReply: false };
     try {
       if (blocked) {
@@ -490,7 +416,7 @@ export class AgentService {
       // 对话文件暂时不可读时仍显示已读到的确认框，下次轮询重试。
       return value;
     }
-    setBounded(this.previews, a.pane_id, { key, value });
+    pane.preview = { key, value };
     return value;
   }
 }
