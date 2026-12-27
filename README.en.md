@@ -320,7 +320,9 @@ If you upgrade an existing VPS deployment, run `server-setup --print` on the wor
 
 ## Maintenance
 
-After an update, run `npm run build` on the workstation, restart the gateway and refresh the phone page. The new nginx template disables access logging and discards error logs for the herdr-web proxy and offline locations to keep directory paths and search terms off the public disk. Use the workstation gateway logs for diagnostics. Existing VPS installations can review the changes with `node dist/server/cli.js server-setup --print` and apply them following the deployment steps. Check the logs of any additional upstream proxies separately.
+To update, run `npm run deploy` in the source checkout on the workstation and refresh the phone page. It builds the committed code into a new version directory under `~/.local/share/herdr-web/releases`, switches to it, restarts the gateway and checks that it answers. If it does not, the earlier version is restored automatically. Up to three versions are kept, and `node dist/server/cli.js deploy --rollback` returns to the previous one. After the first run the service starts from the version directory, so building or editing in the checkout no longer affects the running gateway.
+
+The new nginx template disables access logging and discards error logs for the herdr-web proxy and offline locations to keep directory paths and search terms off the public disk. Use the workstation gateway logs for diagnostics. Existing VPS installations can review the changes with `node dist/server/cli.js server-setup --print` and apply them following the deployment steps. Check the logs of any additional upstream proxies separately.
 
 - **Devices.** `devices` lists paired devices. `revoke <NAME>` removes a device and immediately invalidates its sessions.
 - **Audit log.** `~/.local/state/herdr-web/audit.log` records the action, target, and outcome. It rotates at 1 MiB and retains one previous file.

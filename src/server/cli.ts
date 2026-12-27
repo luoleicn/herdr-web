@@ -3,10 +3,12 @@ import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { defaultConfigPath, loadConfig, type Config } from './config.js';
 import { renderNginxLocations, renderServerSetup, renderUnits, readOfflineHtml } from './deploy/render.js';
 import { proxyDiagnostics } from './deploy/diagnose.js';
+import { buildRelease, deployRelease, rollbackRelease, type ReleaseHost } from './deploy/release.js';
 import { HerdrClient } from './herdr/client.js';
 import { checkCodexTitles } from './herdr/codex-title.js';
 import { captureDialog } from './dialog-capture.js';
@@ -41,6 +43,8 @@ const USAGE = `用法: herdr-web <命令>
   server-setup --print        打印服务器配置脚本
   server-setup --apply        通过 SSH 在服务器上执行配置脚本
   install-services            安装并启动 systemd 用户服务（网关 + 隧道）
+  deploy                      把已提交的代码构建成新版本并上线，起不来时自动恢复
+  deploy --rollback           换回上一个版本
   status [--proxy]            检查 herdr / 网关 / 隧道 / 公网访问，--proxy 另经 SSH 检查转发与 nginx
   codex-title-status  检查 Codex 窗格的标题里是否带线程 ID
   capture-dialog <窗格> [--out <目录>]
@@ -49,6 +53,15 @@ const USAGE = `用法: herdr-web <命令>
   devices                     列出已绑定的设备
   revoke <名称或id>           吊销设备并让它的所有会话失效
 `;
+
+const releaseBase = () => join(homedir(), '.local/share/herdr-web');
+const unitPath = () => join(homedir(), '.config/systemd/user/herdr-web.service');
+
+/** 部署过就从 current 启动；没有部署过时用当前目录的构建产物。 */
+function gatewayCli(): string {
+  const current = join(releaseBase(), 'current');
+  return join(existsSync(current) ? current : root, 'dist/server/cli.js');
+}
 
 function keyPaths(c: Config) {
   return {
@@ -146,7 +159,7 @@ function cmdInstallServices(io: CliIO): number {
   const sshPath = sh('sh', ['-c', 'command -v ssh']).trim();
   const units = renderUnits(c, {
     nodePath: process.execPath,
-    cliPath: join(root, 'dist/server/cli.js'),
+    cliPath: gatewayCli(),
     sshPath,
     keyPath,
     knownHostsPath,
@@ -169,6 +182,81 @@ function cmdInstallServices(io: CliIO): number {
   sh('systemctl', ['--user', 'daemon-reload']);
   sh('systemctl', ['--user', 'enable', '--now', 'herdr-web.service', 'herdr-web-tunnel.service']);
   io.stdout(`已安装并启动 herdr-web.service 与 herdr-web-tunnel.service（${unitDir}）\n`);
+  return 0;
+}
+
+const STEP_OUTPUT_CHARS = 8000;
+
+/** 平时不显示构建输出，失败时给出最后一段。 */
+function runStep(cmd: string, args: string[], cwd: string): Promise<void> {
+  // 用运行网关的同一个 Node；NODE_ENV=production 会让 npm 跳过构建工具
+  const { NODE_ENV: _, ...inherited } = process.env;
+  const env = { ...inherited, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}` };
+  return new Promise((done, fail) => {
+    let output = '';
+    const child = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const keep = (d: Buffer) => { output = (output + String(d)).slice(-STEP_OUTPUT_CHARS); };
+    child.stdout.on('data', keep);
+    child.stderr.on('data', keep);
+    child.on('error', fail);
+    child.on('close', (code) => {
+      if (code === 0) done();
+      else fail(new Error(`${cmd === process.execPath ? 'node' : cmd} ${args[0]} 失败（${code}）\n${output.trim()}`));
+    });
+  });
+}
+
+const HEALTH_WAIT_MS = 20_000;
+
+function releaseHost(c: Config, installed: boolean): ReleaseHost {
+  return {
+    build: (dir) => buildRelease(root, dir, runStep),
+    pointService: () => {
+      if (!installed) return () => {};
+      const before = readFileSync(unitPath(), 'utf8');
+      const { keyPath, knownHostsPath } = keyPaths(c);
+      const { gateway } = renderUnits(c, { nodePath: process.execPath, cliPath: gatewayCli(), sshPath: 'ssh', keyPath, knownHostsPath });
+      const write = (unit: string) => {
+        writeFileSync(unitPath(), unit);
+        sh('systemctl', ['--user', 'daemon-reload']);
+      };
+      if (gateway === before) return () => {};
+      write(gateway);
+      return () => write(before);
+    },
+    restart: () => { if (installed) sh('systemctl', ['--user', 'restart', 'herdr-web.service']); },
+    healthy: async () => {
+      if (!installed) return true;
+      const url = `http://127.0.0.1:${c.gateway.port}${c.basePath}/healthz`;
+      for (const deadline = Date.now() + HEALTH_WAIT_MS; Date.now() < deadline;) {
+        if (await httpProbe(url) === 'ok') return true;
+        await delay(500);
+      }
+      return false;
+    },
+  };
+}
+
+async function cmdDeploy(args: string[], io: CliIO): Promise<number> {
+  const rollback = args[0] === '--rollback';
+  if (args.length > (rollback ? 1 : 0)) {
+    io.stderr(USAGE);
+    return 2;
+  }
+  const c = loadConfig();
+  const installed = existsSync(unitPath());
+  const host = releaseHost(c, installed);
+  if (rollback) {
+    io.stdout(`已换回版本 ${await rollbackRelease(releaseBase(), host)}\n`);
+    return 0;
+  }
+  if (!existsSync(join(root, '.git'))) throw new Error('请在 herdr-web 的源码仓库里部署');
+  const commit = sh('git', ['-C', root, 'rev-parse', '--short', 'HEAD']).trim();
+  if (sh('git', ['-C', root, 'status', '--porcelain']).trim()) io.stdout('提醒：未提交的改动不会上线\n');
+  const id = `${new Date().toISOString().slice(0, 19).replace(/\D/g, '')}-${commit}`;
+  io.stdout(`正在构建 ${commit} …\n`);
+  await deployRelease(releaseBase(), id, host);
+  io.stdout(installed ? `已上线版本 ${id}\n` : `已准备好版本 ${id}，请运行 install-services 安装服务\n`);
   return 0;
 }
 
@@ -332,6 +420,8 @@ export async function runCli(argv: string[], io: CliIO, deps: Partial<CliDeps> =
         return await cmdServerSetup(args, io);
       case 'install-services':
         return cmdInstallServices(io);
+      case 'deploy':
+        return await cmdDeploy(args, io);
       case 'status':
         if (args.length && (args.length !== 1 || args[0] !== '--proxy')) {
           io.stderr(USAGE);

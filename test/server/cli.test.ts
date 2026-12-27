@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, statSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, statSync, existsSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { runCli, type CliIO } from '../../src/server/cli.js';
@@ -90,6 +90,39 @@ describe('cli', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it('starts the gateway from the released version once there is one', async () => {
+    await runCli(['init'], memIO());
+    const bin = join(home, 'fixture-bin');
+    mkdirSync(bin);
+    const install = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o700 });
+    install('ssh-keygen', 'echo "example.com ssh-ed25519 AAAAFIXTURE"');
+    install('loginctl', 'echo yes');
+    install('systemctl', 'exit 0');
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    const unit = () => readFileSync(join(home, '.config/systemd/user/herdr-web.service'), 'utf8');
+    try {
+      expect(await runCli(['install-services'], memIO())).toBe(0);
+      expect(unit()).toContain(resolve(import.meta.dirname, '../../dist/server/cli.js'));
+      const releases = join(home, '.local/share/herdr-web');
+      mkdirSync(join(releases, 'releases/r1'), { recursive: true });
+      symlinkSync('releases/r1', join(releases, 'current'));
+      expect(await runCli(['install-services'], memIO())).toBe(0);
+      expect(unit()).toContain(`"${releases}/current/dist/server/cli.js" serve`);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('deploy takes only --rollback and needs an earlier version to return to', async () => {
+    await runCli(['init'], memIO());
+    const usage = memIO();
+    expect(await runCli(['deploy', '--force'], usage)).toBe(2);
+    expect(usage.err).toContain('deploy');
+    const io = memIO();
+    expect(await runCli(['deploy', '--rollback'], io)).toBe(1);
+    expect(io.err).toContain('没有可以回退的版本');
   });
 
   it('checks the forwarded port and local nginx separately only on explicit request', async () => {
