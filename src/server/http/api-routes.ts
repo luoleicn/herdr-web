@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { attachmentLine, MAX_ATTACHMENTS, type UploadStore } from '../uploads/store.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { DIALOG_KEYS, isLaunchKind, type PendingAttachment } from '../../shared/types.js';
+import type { ModelCatalog } from '../models/catalog.js';
 import { UsageService } from '../usage/service.js';
 import { queryUserTask } from '../usage/user-task.js';
 import { slashCommand } from '../../shared/slash-command.js';
@@ -15,6 +16,7 @@ import type { SessionStore } from '../auth/sessions.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
 import { PolicyError, assertAgentPane, assertAgentTarget, textParam, toHerdrKeys } from '../policy.js';
 import { dialogActions } from './dialog-actions.js';
+import { modelActions } from './model-actions.js';
 import { questionActions, type QuestionBody } from './question-actions.js';
 import { dialogFrameId, readDialogScreen, readPromptFrame, readScreen } from '../screen.js';
 import { FORMATS, TranscriptChangedError, readPage, readPageFrom } from '../transcripts/paging.js';
@@ -34,6 +36,7 @@ export interface ApiDeps {
   agents: AgentService;
   pending?: PendingInputTracker;
   usage?: Pick<UsageService, 'read'>;
+  models?: Pick<ModelCatalog, 'list'>;
   uploads: UploadStore;
   herdr: HerdrClient;
   audit: AuditLog;
@@ -42,6 +45,8 @@ export interface ApiDeps {
   devices: DeviceStore;
   /** 选择后等画面确认的最长时间（测试可缩短）。 */
   choiceWaitMs?: number;
+  /** 切换模型后等画面给出结果的最长时间（测试可缩短）。 */
+  modelWaitMs?: number;
   errorLog?: ErrorLog;
 }
 
@@ -65,6 +70,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
     const limited = {
       chat: limitConcurrency(8, 'chat'), changes: limitConcurrency(4, 'changes'), prompts: limitConcurrency(4, 'prompts'),
       tool: limitConcurrency(4, 'tool'), image: limitConcurrency(4, 'image'), usage: limitConcurrency(4, 'usage'),
+      model: limitConcurrency(4, 'model'),
     };
     const usage = d.usage ?? new UsageService(d.config.usage.runner === 'systemd-user' ? queryUserTask : undefined);
     app.addHook('preHandler', requireSession(d));
@@ -87,6 +93,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
     const { write, dispatch, prepareSlashInput, switchCodexChat, flush } = agentWrites(d);
     const { checkDialog, choose, answer, submit } = dialogActions(d.herdr, dispatch, d.choiceWaitMs);
     const answerQuestion = questionActions(d, dispatch);
+    const models = modelActions(d, { dispatch, prepareSlashInput });
     app.addHook('onClose', async () => flush());
 
     app.get('/api/agents', async () => d.agents.list());
@@ -96,6 +103,12 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       if (!isLaunchKind(raw.agent)) throw new PolicyError('bad_request');
       return await usage.read(raw, req.query.refresh === '1');
     }));
+
+    app.get<PaneParams>('/api/agents/:paneId/model', (req) =>
+      limited.model(() => models.info(req.params.paneId, req.headers['x-herdr-agent'])));
+
+    app.post<PaneParams & { Body: { model?: unknown; effort?: unknown } }>('/api/agents/:paneId/model', (req) =>
+      write(req, 'model', (markTouched) => models.change(req.params.paneId, req.headers['x-herdr-agent'], req.body, markTouched)));
 
     app.get<PaneParams & { Querystring: { before?: string; from?: string; transcriptId?: string } }>('/api/agents/:paneId/chat', (req) => limited.chat(async () => {
       const rawBefore = req.query.before;
@@ -215,6 +228,8 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         textParam(full, 8000 + MAX_ATTACHMENTS * 400, { multiline: true });
         if (!lines.length && !(await prepareSlashInput(raw, expected, text, markTouched))) return 'skipped';
         const startedAt = Date.now();
+        // 用户没有处理切换模型的确认就继续对话：不再接着设 effort
+        models.forget(raw.pane_id);
         await dispatch(markTouched, 'agent.prompt', { target: raw.pane_id, text: full });
         if (d.pending && raw.agent_status === 'working' && (raw.agent === 'claude' || raw.agent === 'codex' || raw.agent === 'agy') && !slashCommand(full)) {
           const scope = d.agents.scopeOf(raw);
@@ -268,6 +283,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         if (now) {
           if (keys.length !== 1 || !now.dialog.options.some((o) => o.key === key)) throw new PolicyError('bad_request');
           await choose(markTouched, raw.pane_id, key!, now);
+          await models.afterChoice(raw.pane_id, now.dialog, key!, markTouched);
           return;
         }
         await dispatch(markTouched, 'agent.send_keys', { target: raw.pane_id, keys });
@@ -318,6 +334,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       const expected = req.headers['x-herdr-agent'];
       const raw = await assertAgentTarget(d.agents, req.params.paneId, expected);
       await checkDialog(raw, req.body?.dialog);
+      models.forget(raw.pane_id);
       await dispatch(markTouched, 'agent.send_keys', { target: raw.pane_id, keys: ['esc'] });
       try {
         await d.herdr.request(

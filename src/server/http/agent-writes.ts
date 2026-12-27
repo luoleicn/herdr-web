@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { FastifyRequest } from 'fastify';
 import { slashCommand } from '../../shared/slash-command.js';
-import { isLaunchKind } from '../../shared/types.js';
+import { isLaunchKind, type ModelSwitched } from '../../shared/types.js';
 import type { AuditEntry } from '../audit.js';
 import { codexScreen, codexSwitchAction } from '../agents/codex-screen.js';
 import { codexTitleThreadId } from '../transcripts/codex-threads.js';
@@ -29,7 +29,7 @@ export function agentWrites(d: Pick<ApiDeps, 'config' | 'agents' | 'herdr' | 'au
   }
 
   function write(
-    req: FastifyRequest<{ Params: { paneId: string } }>, action: string, run: (markTouched: () => void) => Promise<void | 'skipped'>,
+    req: FastifyRequest<{ Params: { paneId: string } }>, action: string, run: (markTouched: () => void) => Promise<void | 'skipped' | { state: ModelSwitched['state'] }>,
     extra: Pick<AuditEntry, 'attachments'> = {},
   ) {
     const id = req.headers['x-herdr-operation'];
@@ -40,7 +40,7 @@ export function agentWrites(d: Pick<ApiDeps, 'config' | 'agents' | 'herdr' | 'au
     return receipts.run(paneId, key, fingerprint, async () => {
       let touched = false;
       const markTouched = () => { touched = true; };
-      let result: void | 'skipped';
+      let result: Awaited<ReturnType<typeof run>>;
       try {
         result = await run(markTouched);
       } catch (rawErr) {
@@ -55,8 +55,9 @@ export function agentWrites(d: Pick<ApiDeps, 'config' | 'agents' | 'herdr' | 'au
         throw err;
       }
       // 实际没有发给 agent 的请求（例如模型菜单已经打开）记为 skipped，不记 done
-      d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, ...extra, outcome: result === 'skipped' ? 'skipped' : 'done' });
-      return { ok: true };
+      const state = typeof result === 'object' ? result.state : undefined;
+      d.audit.write({ deviceId: req.deviceId ?? null, action, paneId, ...extra, outcome: result === 'skipped' ? 'skipped' : state === 'sent' ? 'unknown' : 'done' });
+      return { ok: true, ...(state ? { state } : {}) };
     });
   }
 
