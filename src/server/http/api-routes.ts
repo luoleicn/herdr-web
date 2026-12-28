@@ -5,6 +5,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { DIALOG_KEYS, isLaunchKind, type PendingAttachment } from '../../shared/types.js';
 import type { ModelCatalog } from '../models/catalog.js';
 import { UsageService } from '../usage/service.js';
+import { usageStore } from '../usage/last.js';
 import { queryUserTask } from '../usage/user-task.js';
 import { slashCommand } from '../../shared/slash-command.js';
 import type { Config } from '../config.js';
@@ -73,7 +74,9 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       tool: limitConcurrency(4, 'tool'), image: limitConcurrency(4, 'image'), usage: limitConcurrency(4, 'usage'),
       model: limitConcurrency(4, 'model'),
     };
-    const usage = d.usage ?? new UsageService(d.config.usage.runner === 'systemd-user' ? queryUserTask : undefined);
+    const usage = d.usage ?? new UsageService(
+      d.config.usage.runner === 'systemd-user' ? queryUserTask : undefined, undefined, undefined, usageStore(),
+    );
     app.addHook('preHandler', requireSession(d));
     app.addHook('preHandler', requireSameOrigin(d.config));
     app.addHook('preHandler', machineProxy(d));

@@ -18,10 +18,15 @@ function consumed(used: unknown, reset: unknown) {
   return typeof used === 'number' ? quota(100 - used, reset) : undefined;
 }
 
+function named(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+}
+
 function groups(group: QuotaGroup): QuotaGroup[] {
   return group.fiveHour || group.weekly ? [group] : [];
 }
 
+/** Claude Code 状态栏输入里的额度：只有 5 小时和每周两项。 */
 export function claudeGroups(limits: unknown): QuotaGroup[] {
   const five = record(record(limits).five_hour);
   const week = record(record(limits).seven_day);
@@ -30,6 +35,30 @@ export function claudeGroups(limits: unknown): QuotaGroup[] {
     fiveHour: consumed(five.used_percentage, five.resets_at),
     weekly: consumed(week.used_percentage, week.resets_at),
   });
+}
+
+/**
+ * Claude Code 自己查到的账号额度（get_usage）。单独计算每周额度的模型（如 Fable）各成一组，
+ * 名称用它返回的。Pro 套餐不含 Fable，要另购用量，所以没有数值可列，标明不含。
+ * https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan
+ */
+export function claudeAccountGroups(result: unknown): QuotaGroup[] {
+  const limits = record(record(result).rate_limits);
+  function used(value: unknown) {
+    const { utilization, resets_at } = record(value);
+    // 用超了也是「剩余 0%」，不能让这一行在用完时消失
+    return consumed(typeof utilization === 'number' ? Math.min(utilization, 100) : undefined, resets_at);
+  }
+  const account = groups({ label: '', fiveHour: used(limits.five_hour), weekly: used(limits.seven_day) });
+  const scoped = Array.isArray(limits.model_scoped) ? limits.model_scoped.slice(0, 10) : [];
+  const models = scoped.flatMap((value) => {
+    const label = named(record(value).display_name);
+    return label ? groups({ label, weekly: used(value) }) : [];
+  });
+  if (account.length && record(result).subscription_type === 'pro' && !models.some((m) => m.label.startsWith('Fable'))) {
+    models.push({ label: 'Fable', notIncluded: true });
+  }
+  return [...account, ...models];
 }
 
 /** 优先取明确标为 Codex 的桶，按实际周期分配窗口，不猜 primary/secondary 的时长。 */
@@ -54,7 +83,7 @@ export function agyGroups(result: unknown): QuotaGroup[] {
   return models.slice(0, 12).flatMap((value) => {
     const { name, buckets } = record(value);
     if (!Array.isArray(buckets)) return [];
-    const group: QuotaGroup = { label: typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, 80) : '' };
+    const group: QuotaGroup = { label: named(name) };
     for (const bucket of buckets.slice(0, 12)) {
       const { window, remaining_fraction, reset_time } = record(bucket);
       if (typeof remaining_fraction !== 'number') continue;

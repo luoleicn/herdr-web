@@ -21,11 +21,17 @@ export interface QuotaGroup {
   label: string;
   fiveHour?: QuotaWindow;
   weekly?: QuotaWindow;
+  /** 这个账号的套餐不含该模型的额度 */
+  notIncluded?: true;
 }
 
 export interface UsageSnapshot {
   groups: QuotaGroup[];
   updatedAt: number | null;
+  /** 不是当场查的，而是这个 Claude 会话的状态栏上次存下的 */
+  source?: 'statusline';
+  /** updating：先给上次的数，新的正在查；failed：这次没查到，仍是上次的数 */
+  state?: 'updating' | 'failed';
 }
 
 /** 可以切换到的模型。efforts 为空表示不能调。 */

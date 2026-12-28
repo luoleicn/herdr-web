@@ -268,7 +268,7 @@ describe('mobile chat actions', () => {
     fireEvent.click(page.getByRole('button', { name: '使用额度' }));
     const label = '在当前窗格打开 ' + command;
     await page.findByText(label);
-    if (kind !== 'claude') expect(page.getByText(/工作站未能获取/)).toBeTruthy();
+    expect(page.getByText(/工作站未能获取/)).toBeTruthy();
     expect(prompt).not.toHaveBeenCalled();
     page.rerender(<AgentDetail paneId={paneId} live={live} agent={{ ...agent, status: 'working' }} />);
     expect((page.getByText('任务结束后可在当前窗格查看') as HTMLButtonElement).disabled).toBe(true);
@@ -276,6 +276,45 @@ describe('mobile chat actions', () => {
     fireEvent.click(page.getByText(label));
     await page.findByText('fixture limits');
     expect(prompt).toHaveBeenCalledExactlyOnceWith(paneId, command, 'agent');
+  });
+
+  it('shows only the weekly limit for a separately limited Claude model, and says when the numbers are a snapshot', async () => {
+    const { page, box, query } = await open('claude');
+    const account = { label: '', fiveHour: { remaining: 96, resetsAt: null }, weekly: { remaining: 54, resetsAt: null } };
+    query.mockResolvedValueOnce({ groups: [account, { label: 'Fable', weekly: { remaining: 12, resetsAt: null } }], updatedAt: 1_900_000_000_000 });
+    hold(box);
+    fireEvent.click(page.getByRole('button', { name: '使用额度' }));
+    const fable = (await page.findByRole('heading', { name: 'Fable' })).closest('section')!;
+    expect(fable.textContent).toContain('剩余 12%');
+    expect(fable.textContent).not.toContain('5 小时额度');
+    expect(page.getAllByText('5 小时额度')).toHaveLength(1);
+    expect(page.getByText('工作站默认账号')).toBeTruthy();
+    query.mockResolvedValueOnce({ groups: [account], updatedAt: 1_900_000_000_000, source: 'statusline' });
+    fireEvent.click(page.getByRole('button', { name: '刷新' }));
+    await page.findByText('当前会话的状态栏快照');
+  });
+
+  it('shows the last numbers at once and swaps in new ones by itself', async () => {
+    const { page, box, query } = await open('claude');
+    const snapshot = (remaining: number, state?: 'updating' | 'failed'): UsageSnapshot => (
+      { groups: [{ label: '', weekly: { remaining, resetsAt: null } }, { label: 'Fable', notIncluded: true }], updatedAt: 1_900_000_000_000, state });
+    let finish = (_: UsageSnapshot) => {};
+    query.mockResolvedValueOnce(snapshot(60, 'updating'));
+    query.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    hold(box);
+    fireEvent.click(page.getByRole('button', { name: '使用额度' }));
+    await page.findByText('剩余 60%');
+    expect(page.getByText('套餐不含，需另购用量')).toBeTruthy();
+    expect((page.getByRole('button', { name: '正在刷新…' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(query).toHaveBeenLastCalledWith(paneId, 'agent', true);
+    await act(async () => { finish(snapshot(55)); });
+    await page.findByText('剩余 55%');
+    expect(page.queryByText('剩余 60%')).toBeNull();
+    expect(query).toHaveBeenCalledTimes(2);
+    query.mockResolvedValueOnce(snapshot(55, 'failed'));
+    fireEvent.click(page.getByRole('button', { name: '刷新' }));
+    expect((await page.findByRole('alert')).textContent).toContain('额度请求失败');
+    expect(page.getByText('剩余 55%')).toBeTruthy();
   });
 
   it('distinguishes a connection failure and retries without sending a prompt', async () => {

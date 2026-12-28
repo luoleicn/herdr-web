@@ -30,7 +30,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 ## Features
 
 - **Chat view with a terminal fallback.** Agent transcripts appear as chat bubbles. When a conversation can't be confirmed, the phone shows the terminal, where you can still type.
-- **Chat actions.** Hold a blank area between or beside messages for half a second to start a new chat, switch the model and effort, or check remaining five-hour and weekly limits. Hold message text to select it as usual.
+- **Chat actions.** Hold a blank area between or beside messages for half a second to start a new chat, switch the model and effort, or check remaining five-hour and weekly limits. Claude also lists models with their own limit, such as Fable. Hold message text to select it as usual.
 - **Progress notes and command descriptions.** The short notes Claude Code writes while it works appear in small, muted text between tool rows. When it describes a command, the folded row shows the description. Open the row for the full command. Codex rows show the command. Antigravity CLI rows show the command's description, the file name or the search terms.
 - **Tool details on demand.** Chat shows the tool summary, status, images and edit counts first. Expand a row to fetch longer inputs, outputs or patches. Each chat view caches up to 16 responses totaling at most 256 KiB. Reload the chat if the transcript was replaced.
 - **Long messages on demand.** For a message over 4,000 characters, usually a pasted log, and for context summaries, the phone first gets only the beginning. Tap Show all to read the rest.
@@ -186,7 +186,9 @@ The gateway reads each agent's own transcript to show the chat. Run these steps 
 
 Run `herdr integration install claude`. Herdr reports Claude Code sessions, and the gateway reads the matching transcript under `~/.claude/projects`. A new Claude Code session writes its transcript only after the first message. Until then, the chat view shows "No conversation yet. It appears after the first message.", and you can send the first message from there.
 
-To show Claude limits on the phone, merge the following `statusLine` into `~/.claude/settings.json` on the workstation. Replace the example path with the path to the built script. To keep an existing status line, prefix its command with `node /path/to/herdr-web/dist/server/usage/statusline.js --pipe | ` to forward its original input.
+Claude limits need no setup. When you open the usage panel, the gateway has Claude Code look up the current account. This sends no message and uses none of your limit.
+
+The `statusLine` below is an optional fallback. If Claude Code is too old to answer, or a pane is signed in to a different account from the login shell's default, the gateway uses the five-hour and weekly limits saved by that session's status line, without per-model limits. Merge it into `~/.claude/settings.json` on the workstation. Replace the example path with the path to the built script. To keep an existing status line, prefix its command with `node /path/to/herdr-web/dist/server/usage/statusline.js --pipe | ` to forward its original input.
 
 ```json
 {
@@ -197,7 +199,7 @@ To show Claude limits on the phone, merge the following `statusLine` into `~/.cl
 }
 ```
 
-The [Claude Code status line](https://code.claude.com/docs/en/statusline) normally reports limits after the first model response for supported subscriptions. The helper keeps only a session digest and numeric limits in the workstation user's runtime directory, up to 256 files of at most 1 KiB each. The gateway reads the current session's snapshot for up to 24 hours and discards expired windows. Refresh reads the latest snapshot. Without the helper, open `/usage` from the panel when idle.
+The [Claude Code status line](https://code.claude.com/docs/en/statusline) normally reports limits after the first model response for supported subscriptions. The helper keeps only a session digest and numeric limits in the workstation user's runtime directory, up to 256 files of at most 1 KiB each. The gateway reads the current session's snapshot for up to 24 hours and discards expired windows. If neither source has limits, open `/usage` from the panel when idle.
 
 ### Codex
 
@@ -275,7 +277,7 @@ About Node:
 - The Node that `machine-setup` provides supports Linux and macOS on x64 and arm64. On other platforms, including musl-based systems such as Alpine, install Node on the machine yourself and set `node = "/path/to/node"` in the configuration.
 - To make the helper always use the Node it was given and leave the machine's own Node alone, set `node = "bundled"`.
 - If the workstation can't reach nodejs.org, set the `HERDR_WEB_NODE_MIRROR` environment variable to a mirror laid out like `https://nodejs.org/dist`. A download is used only if it matches the SHA-256 pinned in the repository.
-- To see Claude's limits for that machine on the phone, set the `statusLine` command in its `~/.claude/settings.json` to `~/.local/share/herdr-web-satellite/run --statusline`. If you already have a status line, put `~/.local/share/herdr-web-satellite/run --statusline --pipe | ` in front of your command and it looks the same as before. You don't need to change it when the helper is updated.
+- Claude's limits for that machine are looked up the same way, with no setup. To add the status line snapshot as a fallback, set the `statusLine` command in its `~/.claude/settings.json` to `~/.local/share/herdr-web-satellite/run --statusline`. If you already have a status line, put `~/.local/share/herdr-web-satellite/run --statusline --pipe | ` in front of your command and it looks the same as before. You don't need to change it when the helper is updated.
 - If the files on the remote machine are damaged, or you want to send them again, run `machine-setup --force`.
 - To stop using a machine, delete `~/.local/share/herdr-web-satellite`, `~/.config/herdr-web-satellite`, and `~/.local/state/herdr-web-satellite` on it.
 
@@ -299,7 +301,9 @@ The gateway uses `/side` to open a side chat and prefers `Ctrl+/` to switch focu
 
 Model and effort shows what the last reply used. You can switch while the agent is idle or done, and the change applies from the next message. The gateway types the agent's own commands into the pane and confirms the result on screen. Codex gets `/model <model> --reasoning=<level>`, which affects only the current session. Claude Code gets `/model` and `/effort` and AGY gets `/model`; both also save the choice as the default for new sessions. Claude sometimes asks again because a new model must re-read the whole conversation. Answer on the approval card as usual. The model list comes from the local Codex cache and `agy models`. Claude uses its official aliases, which follow the latest version of each family.
 
-Usage limits loads on open or refresh. Codex uses the [App Server](https://developers.openai.com/codex/app-server/). AGY uses [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) and shows limits by model group. Both use the default account in the workstation login shell, which can differ from an account configured for an individual pane. The gateway caches results for 30 seconds and allows manual refresh every five seconds. Missing windows appear as unavailable.
+Usage limits loads on open or refresh. Codex uses the [App Server](https://developers.openai.com/codex/app-server/). AGY uses [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) and shows limits by model group. Claude uses Claude Code's own `get_usage` request and adds a row for each model with a separate weekly limit, such as Fable. [Pro plans don't include Fable](https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan), and its row says so. All three use the default account in the workstation login shell, which can differ from an account configured for an individual pane. If Claude's weekly reset time doesn't match that session's status line snapshot, the snapshot is shown instead.
+
+A lookup takes a few seconds, so the panel first shows the last numbers with the time they were updated, then swaps in the new ones. The gateway doesn't look up again within 30 seconds and allows manual refresh every five seconds. If a lookup fails, the last numbers stay with a notice, and windows past their reset time are hidden. The last result for each tool is kept in a small file in the user's runtime directory with only percentages, reset times, and model names. Missing windows appear as unavailable.
 
 The gateway runs the CLI directly by default. If a proxy launcher needs to switch user groups and limits load only in a terminal, add the following to the workstation configuration and restart the gateway.
 
@@ -308,7 +312,7 @@ The gateway runs the CLI directly by default. If a proxy launcher needs to switc
 runner = "systemd-user"
 ```
 
-This option requires `/usr/bin/systemd-run` and the workstation's systemd user manager. The gateway keeps `NoNewPrivileges=yes`. On demand, the user manager runs a separate task as the workstation user with the login shell's proxy launcher. The task only queries Codex or AGY limits, accepts no phone-supplied commands, and runs for at most 16 seconds. It returns the result through a pipe without storing it on disk or keeping a process running.
+This option requires `/usr/bin/systemd-run` and the workstation's systemd user manager. The gateway keeps `NoNewPrivileges=yes`. On demand, the user manager runs a separate task as the workstation user with the login shell's proxy launcher. The task only queries Codex, AGY, or Claude limits, accepts no phone-supplied commands, and runs for at most 16 seconds. It returns the result through a pipe and keeps no process running.
 
 If the account returns no limits, open `/status` (Codex) or `/usage` (AGY and Claude) when idle. Opening the usage panel alone sends no input to the pane.
 

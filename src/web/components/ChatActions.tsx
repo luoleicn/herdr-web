@@ -54,9 +54,14 @@ function Usage(props: Props) {
   const native = kind === 'codex' ? '/status' : '/usage';
   useEffect(() => {
     let active = true;
-    void api.usage(paneId, agentId, attempt > 0).then((value) => {
-      if (active) setData(value);
-    }, (err) => {
+    async function load(refresh: boolean) {
+      const value = await api.usage(paneId, agentId, refresh);
+      if (!active) return;
+      setData(value);
+      if (value.state === 'updating' && !refresh) await load(true);
+      else if (value.state === 'failed') setError('usageFailed');
+    }
+    void load(attempt > 0).catch((err) => {
       if (active) setError(isStaleAgentError(err) ? 'changed' : err instanceof OfflineError ? 'offlineLater' : 'usageFailed');
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -68,7 +73,7 @@ function Usage(props: Props) {
     <div class="usage-body">
       <header tabIndex={-1}>
         <AgentIcon kind={kind} />
-        <div><h2>{title}</h2><small>{t(kind === 'claude' ? 'usageClaude' : 'usageAccount')}</small></div>
+        <div><h2>{title}</h2><small>{t(data?.source === 'statusline' ? 'usageClaude' : 'usageAccount')}</small></div>
         <button type="button" aria-label={t('close')} onClick={props.onClose}>×</button>
       </header>
       <div aria-live="polite" aria-busy={loading}>
@@ -77,11 +82,14 @@ function Usage(props: Props) {
         ) : data?.groups.length ? data.groups.map((group, i) => (
           <section key={i}>
             {group.label && <h3>{group.label}</h3>}
-            <Limit label={t('usageFive')} value={group.fiveHour} />
-            <Limit label={t('usageWeek')} value={group.weekly} />
+            {/* Claude 单独计算的模型额度只有每周一项 */}
+            {!(kind === 'claude' && group.label) && <Limit label={t('usageFive')} value={group.fiveHour} />}
+            {group.notIncluded
+              ? <div class="limit limit-row"><span>{t('usageWeek')}</span><span class="muted">{t('usageNotIncluded')}</span></div>
+              : <Limit label={t('usageWeek')} value={group.weekly} />}
           </section>
         )) : (
-          <p>{t(loading ? 'loading' : error ?? (kind === 'claude' ? 'usageClaudeMissing' : 'usageEmpty'), { name })}</p>
+          <p>{t(loading ? 'loading' : error ?? 'usageEmpty', { name })}</p>
         )}
         {error && error !== 'changed' && !!data?.groups.length && <p role="alert">{t(error)}</p>}
       </div>

@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RawAgent } from '../../src/server/herdr/types.js';
-import { agyGroups, claudeGroups, codexGroups } from '../../src/server/usage/parse.js';
+import { agyGroups, claudeAccountGroups, claudeGroups, codexGroups } from '../../src/server/usage/parse.js';
 import { readClaudeUsage, runtimeDir, saveClaudeUsage } from '../../src/server/usage/claude.js';
+import { usageStore } from '../../src/server/usage/last.js';
 import { UsageService } from '../../src/server/usage/service.js';
 import { queryCli } from '../../src/server/usage/cli.js';
 import { readTaskResult, usageTaskArgs } from '../../src/server/usage/user-task.js';
@@ -20,7 +21,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 
 describe('account limits', () => {
   it('runs only a fixed, time-limited user task with no pane data or custom arguments', () => {
-    for (const kind of ['codex', 'agy'] as const) {
+    for (const kind of ['codex', 'agy', 'claude'] as const) {
       const args = usageTaskArgs(kind);
       expect(args).toEqual(expect.arrayContaining([
         '--user', '--wait', '--collect', '--pipe', '--quiet', '--property=RuntimeMaxSec=16s',
@@ -35,6 +36,8 @@ describe('account limits', () => {
     const group = { label: 'Model A', weekly: { remaining: 0, resetsAt: null, note: 'private' }, extra: 'private' };
     const data = JSON.stringify({ kind: 'agy', groups: [group], debug: 'private' });
     expect(readTaskResult(data, 'agy')).toEqual([{ label: 'Model A', weekly: { remaining: 0, resetsAt: null } }]);
+    expect(readTaskResult(JSON.stringify({ kind: 'claude', groups: [{ label: 'Model B', notIncluded: true, note: 'private' }] }), 'claude'))
+      .toEqual([{ label: 'Model B', notIncluded: true }]);
     expect(() => readTaskResult(data, 'codex')).toThrow();
     expect(() => readTaskResult(JSON.stringify({ kind: 'agy', groups: Array(13).fill(group) }), 'agy')).toThrow();
     expect(() => readTaskResult('malformed', 'agy')).toThrow();
@@ -65,9 +68,35 @@ describe('account limits', () => {
     ]);
   });
 
+  it('lists each separately limited Claude model with its own weekly limit, and nothing when the account has none', () => {
+    const at = '2031-01-01T04:00:00+00:00';
+    const base = { five_hour: { utilization: 0, resets_at: null }, seven_day: { utilization: 46, resets_at: at } };
+    const account = { label: '', fiveHour: { remaining: 100, resetsAt: null }, weekly: { remaining: 54, resetsAt: Date.parse(at) } };
+    expect(claudeAccountGroups({ rate_limits: { ...base, model_scoped: [
+      { display_name: 'Fable', utilization: 88, resets_at: at },
+      { display_name: 'Used up', utilization: 101, resets_at: at },
+      { display_name: ' ', utilization: 5 }, { utilization: 5 }, { display_name: 'No number' }, null,
+    ] } })).toEqual([
+      account,
+      { label: 'Fable', weekly: { remaining: 12, resetsAt: Date.parse(at) } },
+      { label: 'Used up', weekly: { remaining: 0, resetsAt: Date.parse(at) } },
+    ]);
+    for (const model_scoped of [[], null, undefined]) {
+      expect(claudeAccountGroups({ subscription_type: 'team', rate_limits: { ...base, model_scoped } })).toEqual([account]);
+      // Pro 不含 Fable，说明原因，不留空也不编数值
+      expect(claudeAccountGroups({ subscription_type: 'pro', rate_limits: { ...base, model_scoped } }))
+        .toEqual([account, { label: 'Fable', notIncluded: true }]);
+    }
+    expect(claudeAccountGroups({ subscription_type: 'pro', rate_limits: { ...base, model_scoped: [{ display_name: 'Fable', utilization: 5 }] } }))
+      .toEqual([account, { label: 'Fable', weekly: { remaining: 95, resetsAt: null } }]);
+    expect(claudeAccountGroups({ subscription_type: 'pro', rate_limits: null })).toEqual([]);
+  });
+
   it('does not guess missing, malformed or out of range limits', () => {
     for (const value of [null, 'x', [], 3, { five_hour: { used_percentage: '50' }, seven_day: { used_percentage: 101 } }]) {
       expect(claudeGroups(value)).toEqual([]);
+      expect(claudeAccountGroups(value)).toEqual([]);
+      expect(claudeAccountGroups({ rate_limits: value })).toEqual([]);
       expect(agyGroups(value)).toEqual([]);
       expect(codexGroups(value)).toEqual([]);
     }
@@ -114,21 +143,109 @@ describe('account limits', () => {
     await service.read(agent('agy'), false);
     expect(query).toHaveBeenCalledTimes(3);
     now += 30_000;
+    // 查不到时留着上次的数并说明，不当成新的
     query.mockRejectedValueOnce(new Error('private error'));
-    expect(await read()).toEqual({ groups: [], updatedAt: null });
+    expect(await read(true)).toEqual({ groups: [{ label: '', weekly: { remaining: 52, resetsAt: null } }], updatedAt: 6000, state: 'failed' });
     await read(true);
     expect(query).toHaveBeenCalledTimes(4);
   });
 
-  it('reads only a fresh Claude snapshot for the requested agent and filters expired windows', async () => {
+  it('answers at once with the last numbers while it looks up new ones, without starting a second lookup', async () => {
+    let now = 1000;
+    let finish = (_: { label: string; weekly: { remaining: number; resetsAt: null } }[]) => {};
+    const query = vi.fn(() => new Promise<Parameters<typeof finish>[0]>((resolve) => { finish = resolve; }));
+    const group = (remaining: number) => [{ label: '', weekly: { remaining, resetsAt: null } }];
+    const service = new UsageService(query, () => now);
+    const first = service.read(agent('codex'), false);
+    await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(1));
+    finish(group(80));
+    expect(await first).toEqual({ groups: group(80), updatedAt: 1000 });
+    expect(await service.read(agent('codex'), false)).toEqual({ groups: group(80), updatedAt: 1000 });
+    now += 60_000;
+    expect(await service.read(agent('codex'), false)).toEqual({ groups: group(80), updatedAt: 1000, state: 'updating' });
+    const next = service.read(agent('codex'), true);
+    await Promise.resolve();
+    finish(group(70));
+    expect(await next).toEqual({ groups: group(70), updatedAt: 61_000 });
+    expect(query).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the last numbers across restarts in a private file and ignores anything else in its place', async () => {
+    const dir = temp();
+    const groups = [{ label: '', weekly: { remaining: 54, resetsAt: 9_000_000_000 } }, { label: 'Fable', notIncluded: true as const }];
+    const service = () => new UsageService(vi.fn(async () => groups), () => 2000, async () => null, usageStore(dir));
+    expect(await service().read(agent('claude'), false)).toEqual({ groups, updatedAt: 2000 });
+    const file = join(dir, 'herdr-web-usage-last-claude');
+    await vi.waitFor(() => expect(readdirSync(dir)).toEqual(['herdr-web-usage-last-claude']));
+    expect(await service().read(agent('claude'), false)).toEqual({ groups, updatedAt: 2000, state: 'updating' });
+    await vi.waitFor(() => expect(readdirSync(dir)).toEqual(['herdr-web-usage-last-claude']));
+
+    const store = usageStore(dir);
+    const good = readFileSync(file, 'utf8');
+    for (const bad of ['', 'x'.repeat(9000), good.replace('claude', 'codex'), good.replace('2000', '"now"'), good.replace('54', '540')]) {
+      writeFileSync(file, bad);
+      expect(await store.load('claude')).toBeNull();
+    }
+    writeFileSync(file, good);
+    expect(await store.load('claude')).toEqual({ groups, updatedAt: 2000 });
+    chmodSync(file, 0o644);
+    expect(await store.load('claude')).toBeNull();
+    chmodSync(file, 0o600);
+    symlinkSync(file, join(dir, 'herdr-web-usage-last-codex'));
+    expect(await store.load('codex')).toBeNull();
+  });
+
+  it('drops old numbers once their period is over, even when no reset time was given', async () => {
+    let now = 1000;
+    const query = vi.fn(async () => [{ label: '', fiveHour: { remaining: 100, resetsAt: null }, weekly: { remaining: 9, resetsAt: null } }]);
+    const service = new UsageService(query, () => now);
+    await service.read(agent('codex'), false);
+    query.mockResolvedValue([]);
+    now += 6 * 3600_000;
+    expect(await service.read(agent('codex'), true)).toMatchObject({ groups: [{ fiveHour: undefined, weekly: { remaining: 9 } }], state: 'failed' });
+    now += 7 * 24 * 3600_000;
+    expect(await service.read(agent('codex'), true)).toEqual({ groups: [], updatedAt: null });
+  });
+
+  it('falls back to a fresh Claude snapshot for the requested agent and filters expired windows', async () => {
     const reader = vi.fn(async () => ({ groups: [{ label: '', weekly: { remaining: 90, resetsAt: 1100 } }], updatedAt: 1000 }));
-    const query = vi.fn();
+    const query = vi.fn(async () => []);
     let now = 1001;
     const service = new UsageService(query, () => now, reader);
-    expect((await service.read(agent('claude'), false)).groups).toHaveLength(1);
+    expect(await service.read(agent('claude'), false)).toMatchObject({ groups: [{ weekly: { remaining: 90 } }], source: 'statusline' });
     now = 1100;
     expect((await service.read(agent('claude'), true)).groups).toHaveLength(0);
-    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('shows the Claude account limits unless the pane is signed in to another account', async () => {
+    const day = 24 * 3600_000;
+    const live = [
+      { label: '', weekly: { remaining: 54, resetsAt: 5 * day } },
+      { label: 'Fable', weekly: { remaining: 12, resetsAt: 5 * day } },
+    ];
+    let resetsAt: number | null = 5 * day + 900;
+    let updatedAt = 1000;
+    const reader = vi.fn(async () => ({ groups: [{ label: '', weekly: { remaining: 60, resetsAt } }], updatedAt }));
+    const query = vi.fn(async () => live);
+    let now = 2000;
+    const service = new UsageService(query, () => now, reader);
+    const read = (refresh = false) => service.read(agent('claude'), refresh);
+    // 第一次还没查过：先给状态栏快照
+    expect(await read()).toMatchObject({ groups: [{ weekly: { remaining: 60 } }], source: 'statusline', state: 'updating' });
+    expect(await read(true)).toEqual({ groups: live, updatedAt: 2000 });
+    resetsAt = 3 * day;
+    expect(await read()).toEqual({ groups: [{ label: '', weekly: { remaining: 60, resetsAt } }], updatedAt: 1000, source: 'statusline' });
+    resetsAt = null;
+    expect((await read()).groups).toEqual(live);
+    reader.mockRejectedValueOnce(new Error('no snapshot'));
+    expect((await read()).groups).toEqual(live);
+    expect(query).toHaveBeenCalledExactlyOnceWith('claude');
+    // 查不到时，状态栏的数更新就用状态栏的
+    query.mockResolvedValue([]);
+    now = 20_000;
+    expect(await read(true)).toEqual({ groups: live, updatedAt: 2000, state: 'failed' });
+    updatedAt = 19_000;
+    expect(await read()).toMatchObject({ groups: [{ weekly: { remaining: 60 } }], updatedAt: 19_000, source: 'statusline' });
   });
 
   it('initializes the Codex client before requesting limits and ignores notifications', async () => {
@@ -146,6 +263,31 @@ echo '{"method":"notification"}'
 echo '{"id":2,"result":{"rateLimits":{"primary":{"windowDurationMins":300,"usedPercent":7}}}}'
 `, { mode: 0o700 });
     expect(await queryCli('codex', shell)).toEqual([{ label: '', fiveHour: { remaining: 93, resetsAt: null } }]);
+  });
+
+  it('asks Claude Code for limits only, ignores other output and lets it exit by itself', async () => {
+    const dir = temp();
+    const shell = join(dir, 'mock-shell');
+    const script = (reply: string) => writeFileSync(shell, `#!/bin/sh
+case "$2" in 'exec claude -p --safe-mode '*'--no-session-persistence '*) ;; *) exit 1 ;; esac
+read -r query
+echo "$query" | grep -q '"subtype":"get_usage"' || exit 2
+echo 'login shell noise'
+echo '{"type":"system","subtype":"init"}'
+echo '${reply}'
+while read -r more; do echo "$more" >> '${dir}/extra'; done
+echo done > '${dir}/exited'
+`, { mode: 0o700 });
+    script('{"type":"control_response","response":{"subtype":"success","request_id":"usage","response":{"rate_limits":{"seven_day":{"utilization":46},"model_scoped":[{"display_name":"Fable","utilization":88}]}}}}');
+    expect(await queryCli('claude', shell)).toEqual([
+      { label: '', weekly: { remaining: 54, resetsAt: null } }, { label: 'Fable', weekly: { remaining: 12, resetsAt: null } },
+    ]);
+    await vi.waitFor(() => expect(readdirSync(dir)).toContain('exited'), 3000);
+    expect(readdirSync(dir)).not.toContain('extra');
+    script('{"type":"control_response","response":{"subtype":"error","request_id":"usage","error":"unsupported"}}');
+    expect(await queryCli('claude', shell)).toEqual([]);
+    writeFileSync(shell, '#!/bin/sh\nexit 1\n');
+    expect(await queryCli('claude', shell)).toEqual([]);
   });
 
   it('uses only the fixed AGY command, bounds output and stops a stalled helper', async () => {

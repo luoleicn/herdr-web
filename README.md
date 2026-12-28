@@ -30,7 +30,7 @@
 ## 功能
 
 - **聊天视图为主，终端视图兜底**：读取 agent 自己的对话记录渲染成聊天气泡；确认不了对话时显示终端，仍可输入。
-- **对话快捷操作**。长按消息之间或两侧的空白处半秒，可以在当前窗格新建对话、切换模型和 effort、查看 5 小时和每周剩余额度。长按文字仍可复制。
+- **对话快捷操作**。长按消息之间或两侧的空白处半秒，可以在当前窗格新建对话、切换模型和 effort、查看 5 小时和每周剩余额度，Claude 还会列出 Fable 这类单独计算的模型额度。长按文字仍可复制。
 - **进度小结和命令说明**。Claude Code 干活途中写的一两句小结以浅色小字显示在工具行之间。它给命令附了说明时，折叠行显示说明，点开能看到完整命令。Codex 的折叠行显示命令，Antigravity CLI 的显示命令说明、文件名或搜索词。
 - **工具详情按需加载**。对话先显示工具名称、状态、摘要、图片和增删行数。点开工具行再获取较长的输入、输出或补丁。当前对话视图最多缓存 16 份详情，合计不超过 256 KiB。记录被替换后，请重新加载对话。
 - **长消息按需加载**。超过 4000 字的提问（多半是贴的日志）和上下文压缩的摘要先只传开头，点「展开全文」再读其余部分。
@@ -185,7 +185,9 @@ node dist/server/cli.js enroll
 
 执行 `herdr integration install claude`。Herdr 会上报 Claude Code 的会话，网关据此读取 `~/.claude/projects` 下对应的对话记录。新开的 Claude Code 要等第一条消息发出后才写对话记录，在那之前对话页显示「还没有对话，发出第一条消息后显示」，可以直接在对话页发第一条消息。
 
-想在手机上直接查看 Claude 额度，可将下面的 `statusLine` 合并到工作站的 `~/.claude/settings.json`，并将示例路径换成构建后的实际路径。已有状态栏的用户可以在原命令前加上 `node /path/to/herdr-web/dist/server/usage/statusline.js --pipe | `，把输入继续交给原命令。
+Claude 额度不用配置：打开额度面板时，网关让 Claude Code 自己查一次当前账号，不发消息，也不消耗额度。
+
+下面的 `statusLine` 是可选的后备。Claude Code 版本较旧查不到，或某个窗格登录的账号和登录 shell 的默认账号不同时，网关改用该会话状态栏存下的 5 小时和每周额度（没有分模型的额度）。把它合并到工作站的 `~/.claude/settings.json`，并将示例路径换成构建后的实际路径。已有状态栏的用户可以在原命令前加上 `node /path/to/herdr-web/dist/server/usage/statusline.js --pipe | `，把输入继续交给原命令。
 
 ```json
 {
@@ -196,7 +198,7 @@ node dist/server/cli.js enroll
 }
 ```
 
-[Claude Code 状态栏](https://code.claude.com/docs/en/statusline)在支持的订阅上通常从首次模型回复开始提供额度。辅助脚本只把会话摘要标识和额度数值写到工作站用户的临时运行目录，最多 256 个小文件，每个不超过 1 KiB。网关只用当前会话最近 24 小时内的快照，已到重置时间的窗口不显示。手机刷新只会重新读取快照。没有配置时，仍可在空闲时从额度面板打开 `/usage`。
+[Claude Code 状态栏](https://code.claude.com/docs/en/statusline)在支持的订阅上通常从首次模型回复开始提供额度。辅助脚本只把会话摘要标识和额度数值写到工作站用户的临时运行目录，最多 256 个小文件，每个不超过 1 KiB。网关只用当前会话最近 24 小时内的快照，已到重置时间的窗口不显示。都没有时，仍可在空闲时从额度面板打开 `/usage`。
 
 ### Codex
 
@@ -274,7 +276,7 @@ herdr 可以用 `herdr machine add` 接入别的机器。那些机器各自运�
 - 自动配的 Node 支持 Linux 和 macOS 的 x64、arm64。其他平台（包括 Alpine 这类用 musl 的系统）先在那台机器上装好 Node，再在配置里写 `node = "/路径/node"`。
 - 想让助手程序总是用配过去的那份、不碰那台机器上原有的 Node，写 `node = "bundled"`。
 - 工作站连不上 nodejs.org 时，把环境变量 `HERDR_WEB_NODE_MIRROR` 设成镜像地址（目录结构同 `https://nodejs.org/dist`）。下载到的文件要和仓库里固定的 SHA-256 一致才会使用。
-- 想在手机上看那台机器上 Claude 的额度，在它的 `~/.claude/settings.json` 里把 `statusLine` 的命令设成 `~/.local/share/herdr-web-satellite/run --statusline`。已有自己的状态栏时，在原命令前加上 `~/.local/share/herdr-web-satellite/run --statusline --pipe | `，显示不变。更新助手程序后不用改。
+- 那台机器上 Claude 的额度同样当场查询，不用配置。想加上状态栏快照作后备，在它的 `~/.claude/settings.json` 里把 `statusLine` 的命令设成 `~/.local/share/herdr-web-satellite/run --statusline`。已有自己的状态栏时，在原命令前加上 `~/.local/share/herdr-web-satellite/run --statusline --pipe | `，显示不变。更新助手程序后不用改。
 - 远程机器上的那份文件坏了，或者想重传一遍时，运行 `machine-setup --force`。
 - 不再使用某台机器时，在那台机器上删掉 `~/.local/share/herdr-web-satellite`、`~/.config/herdr-web-satellite` 和 `~/.local/state/herdr-web-satellite`。
 
@@ -298,7 +300,9 @@ Codex 主对话发过首条消息后，长按空白处选「侧边对话」，�
 
 「模型与 effort」显示最近一次回复用的模型，空闲或已完成时可以切换，下一条消息生效。网关向窗格发送 agent 自己的指令，并从画面确认结果：Codex 发送 `/model <模型> --reasoning=<级别>`，只影响当前会话；Claude Code 发送 `/model` 和 `/effort`，AGY 发送 `/model`，两者都会同时存为新会话的默认。Claude 有时会再确认一次，因为换模型要重新读取整个对话，这时照常在确认卡片上选择。模型列表来自 Codex 的本机缓存和 `agy models`，Claude 用官方别名，指向各系列的最新版本。
 
-「使用额度」只在打开或刷新时读取。Codex 通过 [App Server](https://developers.openai.com/codex/app-server/) 查询，AGY 通过 [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) 按模型组展示。两者使用工作站登录 shell 的默认账号，可能与单个窗格单独配置的账号不同。结果缓存 30 秒，手动刷新最短间隔 5 秒。缺少某个周期时显示「暂不可用」。
+「使用额度」只在打开或刷新时读取。Codex 通过 [App Server](https://developers.openai.com/codex/app-server/) 查询，AGY 通过 [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) 按模型组展示。Claude 由 Claude Code 自己的 `get_usage` 查询，账号有单独计算每周额度的模型（如 Fable）时各列一行；Pro 套餐[不含 Fable](https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan)，这一行会标明「套餐不含」。三者使用工作站登录 shell 的默认账号，可能与单个窗格单独配置的账号不同；Claude 的每周重置时间和该会话的状态栏快照对不上时，改用快照。
+
+查一次要几秒，所以面板先显示上次的数和更新时间，查到新的自动换上。30 秒内不重复查询，手动刷新最短间隔 5 秒。没查到时保留上次的数并提示，已到重置时间的不显示。上次的结果在用户的运行目录里各存一个小文件，只含百分比、重置时间和模型名称。缺少某个周期时显示「暂不可用」。
 
 默认由网关直接调用 CLI。如果工作站的代理启动器需要切换用户组，终端能查询但网关无法查询，可在工作站配置文件里加入以下设置并重启网关。
 
@@ -307,7 +311,7 @@ Codex 主对话发过首条消息后，长按空白处选「侧边对话」，�
 runner = "systemd-user"
 ```
 
-该选项需要工作站的 `/usr/bin/systemd-run` 和 systemd 用户服务。网关保留 `NoNewPrivileges=yes`，由用户服务管理器按需启动独立的普通用户任务，使用登录环境里的代理启动器。该任务只执行固定的 Codex 或 AGY 额度查询，不接受手机传入的命令，最长运行 16 秒。结果通过管道返回，不保存到磁盘，不增加常驻进程。
+该选项需要工作站的 `/usr/bin/systemd-run` 和 systemd 用户服务。网关保留 `NoNewPrivileges=yes`，由用户服务管理器按需启动独立的普通用户任务，使用登录环境里的代理启动器。该任务只执行固定的 Codex、AGY 或 Claude 额度查询，不接受手机传入的命令，最长运行 16 秒。结果通过管道返回，不增加常驻进程。
 
 如果账号没有返回额度，可以在任务空闲时打开原生 `/status`（Codex）或 `/usage`（AGY、Claude）。打开额度面板本身不会向窗格发送按键。
 

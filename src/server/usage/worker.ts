@@ -2,7 +2,7 @@
 import { queryCli } from './cli.js';
 
 const kind = process.argv[2];
-if (process.argv.length !== 3 || (kind !== 'codex' && kind !== 'agy')) {
+if (process.argv.length !== 3 || (kind !== 'codex' && kind !== 'agy' && kind !== 'claude')) {
   process.exitCode = 2;
 } else {
   try {
