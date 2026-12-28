@@ -57,6 +57,9 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .chip em { font-style: normal; opacity: 0.65; margin-left: 4px; }
 .ws { font-size: 11.5px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; padding: 6px 22px 8px; display: flex; justify-content: space-between; }
 .ws-empty { padding: 0 22px 12px; font-size: 12px; color: var(--muted); }
+/* 远程机器的名字：保持原样大小写，和工作区名区分开 */
+.ws-machine { margin-left: 7px; padding: 1px 7px; border-radius: 7px; background: var(--card2); text-transform: none; letter-spacing: 0; font-weight: 600; }
+.ws-machine:first-child { margin-left: 0; }
 .list { padding: 0 14px 12px; display: flex; flex-direction: column; gap: 9px; }
 .item { background: var(--card); border-radius: 18px; padding: 12px 13px; display: flex; gap: 11px; box-shadow: var(--shadow); cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .item:active { transform: scale(0.99); }

@@ -24,6 +24,30 @@ it('round-trips changes, moves, removals and renames, preserving unaffected rows
   expect(JSON.parse(feed.update({ ...next, herdr: 'unavailable', groups: [] })!).type).toBe('agents');
 });
 
+it('keeps the machine of remote workspaces through changes and resends everything when a machine changes state', () => {
+  const feed = new AgentFeed();
+  let current = snapshot();
+  current.machines = [{ name: 'build-box', state: 'ok' }];
+  current.groups.push({
+    workspaceId: 'build-box~w1', label: 'render', machine: 'build-box',
+    agents: [summary({ workspaceId: 'build-box~w1', paneId: 'build-box~w1:p1' })],
+  });
+  feed.update(current);
+  const next = structuredClone(current);
+  next.groups[2]!.agents.push(summary({ workspaceId: 'build-box~w1', paneId: 'build-box~w1:p2' }));
+  const delta = JSON.parse(feed.update(next)!);
+  expect(delta.type).toBe('agents_delta');
+  current = mergeAgents(current, delta);
+  expect(current).toEqual(next);
+  expect(current.groups[2]!.machine).toBe('build-box');
+  expect(current.groups[0]).not.toHaveProperty('machine');
+
+  const down = { ...next, groups: next.groups.slice(0, 2), machines: [{ name: 'build-box', state: 'unreachable' as const }] };
+  expect(JSON.parse(feed.update(down)!)).toEqual({ type: 'agents', snapshot: down });
+  // 列表没变，只是机器恢复了：手机也要知道
+  expect(JSON.parse(feed.update({ ...down, machines: [{ name: 'build-box', state: 'connecting' }] })!).type).toBe('agents');
+});
+
 it('rejects an entire inconsistent delta without discarding the last good snapshot', () => {
   const current = snapshot();
   const a = current.groups[0]!.agents[0]!;

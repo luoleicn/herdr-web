@@ -42,15 +42,25 @@ describe('DirPicker', () => {
     );
     fireEvent.click(getByText('浏览其他目录 ›'));
     expect(await findByText(/这是家目录/)).toBeTruthy();
-    expect(dirs).toHaveBeenNthCalledWith(1, undefined);
+    expect(dirs).toHaveBeenNthCalledWith(1, undefined, undefined);
     fireEvent.click(getByText('code'));
     expect(await findByText('git')).toBeTruthy();
     expect(getByText(/不在 git 项目里/)).toBeTruthy();
     expect(getByText('目录较多，仅显示部分结果（最多 200 个）')).toBeTruthy();
-    expect(dirs).toHaveBeenNthCalledWith(2, `${HOME}/code`);
+    expect(dirs).toHaveBeenNthCalledWith(2, `${HOME}/code`, undefined);
     fireEvent.click(getByText('选择 ~/code'));
     expect(onPick).toHaveBeenCalledWith({ path: `${HOME}/code`, name: 'code', isGitRepo: false, warning: 'not_project' });
     expect(queryByText('目录较多，仅显示部分结果（最多 200 个）')).toBeTruthy();
+  });
+
+  it('browses the remote machine when the workspace lives there', async () => {
+    const dirs = vi.spyOn(api, 'dirs').mockResolvedValue(listing(HOME, { entries: [{ name: 'code', path: `${HOME}/code`, isGitRepo: false }] }));
+    const { getByText, findByText } = render(
+      <DirPicker title="更换目录" home={HOME} recentDirs={[]} value={null} machine="build-box" onPick={vi.fn()} onClose={vi.fn()} />,
+    );
+    fireEvent.click(getByText('浏览其他目录 ›'));
+    fireEvent.click(await findByText('code'));
+    expect(dirs.mock.calls).toEqual([[undefined, 'build-box'], [`${HOME}/code`, 'build-box']]);
   });
 
   it('sends a taken directory to its workspace', () => {

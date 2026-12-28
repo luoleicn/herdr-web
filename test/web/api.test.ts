@@ -181,6 +181,39 @@ describe('api client', () => {
     ]);
   });
 
+  it('names the remote machine in a header where the path has no pane or workspace', async () => {
+    const calls: Array<{ url: string; machine: string | null }> = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      calls.push({ url, machine: new Headers(init.headers).get('x-herdr-machine') });
+      return Response.json({});
+    });
+    await api.launchOptions('build-box');
+    await api.dirs('/repo/p', 'build-box');
+    await api.sessionDetail('a'.repeat(64), 'build-box');
+    await api.createWorkspace('/repo/p', 'p', 'build-box');
+    await api.launchOptions();
+    await api.dirs('/repo/p', null);
+    // 路径里有窗格或工作区 ID 的请求靠 ID 里的机器名，不带请求头
+    await api.chat('build-box~w1:p1');
+    await api.workspaceLaunch('build-box~w1');
+    expect(calls).toEqual([
+      { url: '/herdr/api/launch/options', machine: 'build-box' },
+      { url: '/herdr/api/launch/dirs?path=%2Frepo%2Fp', machine: 'build-box' },
+      { url: `/herdr/api/launch/sessions/${'a'.repeat(64)}`, machine: 'build-box' },
+      { url: '/herdr/api/launch/workspaces', machine: 'build-box' },
+      { url: '/herdr/api/launch/options', machine: null },
+      { url: '/herdr/api/launch/dirs?path=%2Frepo%2Fp', machine: null },
+      { url: '/herdr/api/agents/build-box~w1%3Ap1/chat', machine: null },
+      { url: '/herdr/api/launch/workspaces/build-box~w1', machine: null },
+    ]);
+  });
+
+  it('says so when the remote machine is out of reach', () => {
+    expect(agentTargetError(new ApiError(503, 'machine_unavailable'))).toBe('远程机器暂时连不上，请稍后再试');
+    expect(launchErrorText(new ApiError(503, 'machine_unavailable'))).toBe('远程机器暂时连不上，请稍后再试');
+    expect(launchErrorText(new ApiError(404, 'machine_unknown'))).toBe('远程机器暂时连不上，请稍后再试');
+  });
+
   it('keeps the error detail from the gateway', async () => {
     vi.stubGlobal('fetch', respond(502, '{"error":"launch_failed","detail":"timeout"}'));
     await expect(api.createWorkspace('/repo/p', 'p')).rejects.toMatchObject({ status: 502, code: 'launch_failed', detail: 'timeout' });

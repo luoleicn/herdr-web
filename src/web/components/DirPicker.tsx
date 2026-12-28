@@ -68,6 +68,8 @@ export function DirPicker(props: {
   taken?: Taken;
   value: string | null;
   initialView?: 'list' | 'browse';
+  /** 浏览远程机器上的目录；本机省略。 */
+  machine?: string | null;
   onPick(dir: DirInfo): void;
   onTaken?(workspaceId: string): void;
   onClose(): void;
@@ -86,7 +88,7 @@ export function DirPicker(props: {
     setError('');
     setLoading(true);
     try {
-      const next = await api.dirs(path);
+      const next = await api.dirs(path, props.machine);
       if (!mounted.current || req !== requestRef.current) return;
       setListing(next);
     } catch (err) {

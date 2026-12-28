@@ -24,6 +24,9 @@ import type {
 
 const BASE = '/herdr/api';
 const compactHeaders = { 'x-herdr-compact': '1' };
+/** 没有窗格或工作区 ID 的请求（选目录、上传、新建工作区）用这个请求头指明远程机器；本机不带。 */
+const MACHINE_HEADER = 'x-herdr-machine';
+const at = (machine?: string | null): Record<string, string> => (machine ? { [MACHINE_HEADER]: machine } : {});
 
 /** 任何接口返回 401（会话过期或设备被吊销）时派发，应用据此回到登录页。 */
 export const UNAUTHORIZED_EVENT = 'herdr-web:unauthorized';
@@ -64,6 +67,7 @@ export function agentTargetError(e: unknown): string | null {
   if (e instanceof ApiError && e.code === 'agent_reject_followup_unknown') return t('rejectUnknown');
   if (e instanceof ApiError && e.code === 'operation_busy') return t('operationBusy');
   if (e instanceof ApiError && e.code === 'operation_capacity') return t('operationCapacity');
+  if (e instanceof ApiError && (e.code === 'machine_unavailable' || e.code === 'machine_unknown')) return t('machineUnavailable');
   if (e instanceof ApiError && e.code === 'agent_changed') return t('agentChanged');
   if (e instanceof ApiError && e.code === 'agent_unverified') return t('agentUnverified');
   if (e instanceof ApiError && e.code === 'agent_command_needs_input') return t('codexExit');
@@ -106,6 +110,8 @@ export interface UploadOptions {
   kind: 'image' | 'file';
   onProgress(fraction: number): void;
   signal: AbortSignal;
+  /** 附件要发给远程机器上的 agent 时，存到那台机器上。 */
+  machine?: string | null;
 }
 
 export interface Uploaded {
@@ -132,6 +138,7 @@ export function uploadAttachment(blob: Blob, opts: UploadOptions): Promise<Uploa
     xhr.setRequestHeader('content-type', 'application/octet-stream');
     // 文件名放在请求头里：服务器的 nginx 日志只记请求行
     xhr.setRequestHeader('x-herdr-upload-name', safeUploadHeaderName(opts.name, opts.kind));
+    if (opts.machine) xhr.setRequestHeader(MACHINE_HEADER, opts.machine);
     xhr.timeout = 10 * 60_000;
     const abort = () => xhr.abort();
     opts.signal.addEventListener('abort', abort, { once: true });
@@ -177,8 +184,8 @@ const post = async <T>(path: string, body: unknown = {}, agentId?: string): Prom
 };
 
 /** 新建类写操作：总是带操作 ID；启动 agent 可能要几十秒，超时放宽到 70 秒；断网时用同一个 ID 重试一次。 */
-const launchPost = async <T>(path: string, body: unknown): Promise<T> => {
-  const request = { method: 'POST', body: JSON.stringify(body), headers: { 'x-herdr-operation': crypto.randomUUID() } };
+const launchPost = async <T>(path: string, body: unknown, machine?: string | null): Promise<T> => {
+  const request = { method: 'POST', body: JSON.stringify(body), headers: { 'x-herdr-operation': crypto.randomUUID(), ...at(machine) } };
   const send = () => apiFetch<T>(path, { ...request, signal: AbortSignal.timeout(70_000) });
   try {
     return await send();
@@ -203,6 +210,8 @@ const LAUNCH_ERRORS: Record<string, MessageKey> = {
   operation_busy: 'workspaceBusy',
   operation_capacity: 'operationCapacity',
   herdr_unavailable: 'herdrNoResponse',
+  machine_unavailable: 'machineUnavailable',
+  machine_unknown: 'machineUnavailable',
   bad_request: 'badRequest',
 };
 
@@ -287,13 +296,16 @@ export const api = {
   loginOptions: () => post<{ challengeId: string; options: unknown }>('/auth/login/options'),
   loginVerify: (challengeId: string, response: unknown) => post<Ok>('/auth/login/verify', { challengeId, response }),
   logout: () => post<Ok>('/auth/logout'),
-  launchOptions: () => apiFetch<LaunchOptions>(`${launch}/options`),
-  dirs: (path?: string) => apiFetch<DirListing>(`${launch}/dirs${path === undefined ? '' : `?path=${encodeURIComponent(path)}`}`),
+  launchOptions: (machine?: string | null) => apiFetch<LaunchOptions>(`${launch}/options`, { headers: at(machine) }),
+  dirs: (path?: string, machine?: string | null) =>
+    apiFetch<DirListing>(`${launch}/dirs${path === undefined ? '' : `?path=${encodeURIComponent(path)}`}`, { headers: at(machine) }),
   workspaceLaunch: (workspaceId: string) => apiFetch<WorkspaceLaunchInfo>(`${launch}/workspaces/${encodeURIComponent(workspaceId)}`),
   sessions: (workspaceId: string, q?: string) =>
     apiFetch<SessionList>(`${launch}/workspaces/${encodeURIComponent(workspaceId)}/sessions${q ? `?q=${encodeURIComponent(q)}` : ''}`),
-  sessionDetail: (token: string) => apiFetch<{ lastMessage: string }>(`${launch}/sessions/${encodeURIComponent(token)}`),
-  createWorkspace: (cwd: string, label: string) => launchPost<CreatedWorkspace>(`${launch}/workspaces`, { cwd, label }),
+  sessionDetail: (token: string, machine?: string | null) =>
+    apiFetch<{ lastMessage: string }>(`${launch}/sessions/${encodeURIComponent(token)}`, { headers: at(machine) }),
+  createWorkspace: (cwd: string, label: string, machine?: string | null) =>
+    launchPost<CreatedWorkspace>(`${launch}/workspaces`, { cwd, label }, machine),
   startAgent: (workspaceId: string, body: { kind: LaunchKind; cwd?: string; session?: string; firstMessage?: string; rootPaneId?: string }) =>
     launchPost<StartResponse>(`${launch}/workspaces/${encodeURIComponent(workspaceId)}/agents`, body),
 };

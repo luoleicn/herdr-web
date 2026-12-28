@@ -55,6 +55,17 @@ describe('NewAgent', () => {
     expect(lastKind()).toBe('codex');
   });
 
+  it('asks the remote machine for its agents, folders and sessions when the workspace lives there', async () => {
+    const load = vi.spyOn(api, 'launchOptions').mockResolvedValue(options);
+    const start = vi.spyOn(api, 'startAgent').mockResolvedValue({ paneId: 'build-box~w1:p9', state: 'ready', firstMessage: 'none' });
+    const { findByText } = render(<NewAgent workspaceId="build-box~w1" rootPaneId={null} />);
+    expect(await findByText('demo 工作区 · build-box')).toBeTruthy();
+    expect(load).toHaveBeenCalledWith('build-box');
+    fireEvent.click(await findByText('启动 Claude'));
+    await waitFor(() => expect(location.hash).toBe('#/agent/build-box~w1%3Ap9'));
+    expect(start).toHaveBeenCalledWith('build-box~w1', { kind: 'claude', cwd: demo.path });
+  });
+
   it('passes the new workspace shell along', async () => {
     const start = vi.spyOn(api, 'startAgent').mockResolvedValue({ paneId: 'w3:p1', state: 'ready', firstMessage: 'none' });
     const { findByText } = render(<NewAgent workspaceId="w3" rootPaneId="w3:p1" />);

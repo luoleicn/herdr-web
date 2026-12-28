@@ -11,6 +11,8 @@ export function ResumeSheet(props: {
   item: SessionItem;
   workspaceLabel: string;
   home: string;
+  /** 会话在远程机器上；本机省略。 */
+  machine?: string | null;
   busy?: boolean;
   onConfirm(): Promise<void>;
   onOpenPane(paneId: string): void;
@@ -28,7 +30,7 @@ export function ResumeSheet(props: {
   useEffect(() => {
     let active = true;
     setLast(null);
-    api.sessionDetail(item.token).then(
+    api.sessionDetail(item.token, props.machine).then(
       (r) => { if (active) setLast(r.lastMessage); },
       () => { if (active) setLast(''); },
     );

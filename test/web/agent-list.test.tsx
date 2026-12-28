@@ -99,6 +99,32 @@ describe('agent list ui', () => {
     expect(container.querySelectorAll('.item')).toHaveLength(1);
   });
 
+  it('names the machine of remote workspaces and says why a machine shows no agents', () => {
+    const data = snapshot();
+    data.groups.push({
+      workspaceId: 'build-box~w1', label: 'render', machine: 'build-box',
+      agents: [summary({ workspaceId: 'build-box~w1', paneId: 'build-box~w1:p1', title: '渲染任务' })],
+    });
+    data.machines = [{ name: 'build-box', state: 'ok' }, { name: 'gpu-box', state: 'unreachable' }, { name: 'old-box', state: 'outdated' }];
+    const { container, getByText, getByRole } = render(
+      <AgentList snapshot={data} live="open" displayName="my-workstation" onResume={() => {}} onLogout={() => {}} />,
+    );
+    const headers = [...container.querySelectorAll('.ws')].map((el) => el.textContent);
+    expect(headers[2]).toContain('renderbuild-box');
+    expect(headers.slice(0, 2).join('')).not.toContain('build-box');
+    expect(getByText('连不上这台机器')).toBeTruthy();
+    expect(getByText('这台机器上的助手程序需要更新：在电脑上运行 herdr-web machine-setup old-box')).toBeTruthy();
+
+    fireEvent.click(getByText('渲染任务'));
+    expect(location.hash).toBe('#/agent/build-box~w1%3Ap1');
+    fireEvent.click(getByRole('button', { name: '在 render 新建 agent' }));
+    expect(location.hash).toBe('#/workspace/build-box~w1/new');
+
+    // 筛选时也要看得到：agent 少了可能只是因为机器连不上
+    fireEvent.click(within(container.querySelector('.chips') as HTMLElement).getByText('进行中'));
+    expect(getByText('连不上这台机器')).toBeTruthy();
+  });
+
   it('follows the system until a theme is chosen and restores the saved choice', () => {
     const system = Object.assign(new EventTarget(), { matches: true });
     vi.stubGlobal('matchMedia', () => system);

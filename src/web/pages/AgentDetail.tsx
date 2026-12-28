@@ -24,6 +24,7 @@ import { CodexQuestions } from '../components/CodexQuestions';
 import { TerminalView } from '../components/TerminalView';
 import { WorkingBubble } from '../components/WorkingBubble';
 import { takeHandoff } from '../launch-handoff';
+import { machineOf } from '../../shared/machines';
 
 /** 运行中固定在标题栏下面：第几步 · 最新动作 · 用时。翻看历史时也在。 */
 function TurnLine({ agent }: { agent: AgentSummary }) {
@@ -215,7 +216,7 @@ export function AgentDetail(props: AgentContext) {
           <div class="t">{agent?.title ?? paneId}</div>
           <div class={thread ? 'p thread-subtitle' : 'p'}>
             {thread && <CodexThreadLabel mode={thread} />}
-            <span>{agent ? `${name} · ${agent.cwdName}` : t('agentGone')}</span>
+            <span>{agent ? [name, agent.cwdName, machineOf(paneId)].filter(Boolean).join(' · ') : t('agentGone')}</span>
           </div>
         </div>
         {agent && (
@@ -393,7 +394,7 @@ export function AgentDetail(props: AgentContext) {
                 working={working}
                 disabled={loadState === 'loading' || sendingAction || !!switching || !!question?.current}
                 onSend={async (text, attachments) => { await sendInput(text, false, attachments); reset(); }}
-                onUpload={api.upload}
+                onUpload={(blob, opts) => api.upload(blob, { ...opts, machine: machineOf(paneId) })}
                 onAttachmentsChange={setHasAttachments}
                 onInterrupt={async () => sendKey('Esc')}
                 onReconfirm={reconfirm}

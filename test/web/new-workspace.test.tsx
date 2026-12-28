@@ -3,6 +3,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, fireEvent, cleanup, waitFor } from '@testing-library/preact';
 import { api, ApiError } from '../../src/web/api.js';
 import { NewWorkspace } from '../../src/web/pages/NewWorkspace.js';
+import { snapshot } from '../../src/web/state.js';
 import type { LaunchOptions } from '../../src/shared/types.js';
 
 const HOME = '/home/demo';
@@ -19,6 +20,7 @@ const options: LaunchOptions = {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  snapshot.value = null;
   location.hash = '';
 });
 
@@ -32,7 +34,7 @@ describe('NewWorkspace', () => {
     expect(getByDisplayValue('notes-app')).toBeTruthy();
     fireEvent.click(getByText('创建，并在里面新建 agent'));
     await waitFor(() => expect(location.hash).toBe('#/workspace/w3/new?root=w3%3Ap1'));
-    expect(create).toHaveBeenCalledWith(`${HOME}/code/notes-app`, 'notes-app');
+    expect(create).toHaveBeenCalledWith(`${HOME}/code/notes-app`, 'notes-app', null);
   });
 
   it('keeps an edited name and returns home after creating only the workspace', async () => {
@@ -47,7 +49,33 @@ describe('NewWorkspace', () => {
     expect(getByDisplayValue('笔记')).toBeTruthy();
     fireEvent.click(getByText('只创建工作区'));
     await waitFor(() => expect(location.hash).toBe('#/'));
-    expect(create).toHaveBeenCalledWith(`${HOME}/code/notes-app`, '笔记');
+    expect(create).toHaveBeenCalledWith(`${HOME}/code/notes-app`, '笔记', null);
+  });
+
+  it('offers the configured machines and creates the workspace on the chosen one', async () => {
+    snapshot.value = {
+      herdr: 'ok', displayName: 'my-workstation', groups: [],
+      machines: [{ name: 'build-box', state: 'ok' }, { name: 'gpu-box', state: 'unreachable' }],
+    };
+    const remote: LaunchOptions = {
+      ...options, home: '/home/builder', workspaces: [],
+      recentDirs: [{ path: '/home/builder/code/render', name: 'render', isGitRepo: true, warning: null, lastUsedAt: 3 }],
+    };
+    const load = vi.spyOn(api, 'launchOptions').mockImplementation(async (machine) => (machine ? remote : options));
+    const create = vi.spyOn(api, 'createWorkspace').mockResolvedValue({ workspaceId: 'build-box~w2', rootPaneId: 'build-box~w2:p1' });
+    const { findByText, getByText, queryByText } = render(<NewWorkspace />);
+    fireEvent.click(await findByText('notes-app'));
+    expect((getByText('本机') as HTMLButtonElement).getAttribute('aria-pressed')).toBe('true');
+    expect((getByText('gpu-box') as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(getByText('build-box'));
+    // 两台机器上的目录不通用：换机器后重新选
+    fireEvent.click(await findByText('render'));
+    expect(queryByText('notes-app')).toBeNull();
+    expect(load.mock.calls.map((c) => c[0])).toEqual([null, 'build-box']);
+    fireEvent.click(getByText('创建，并在里面新建 agent'));
+    await waitFor(() => expect(location.hash).toBe('#/workspace/build-box~w2/new?root=build-box~w2%3Ap1'));
+    expect(create).toHaveBeenCalledWith('/home/builder/code/render', 'render', 'build-box');
   });
 
   it('shows the reason when creation fails and keeps the form', async () => {

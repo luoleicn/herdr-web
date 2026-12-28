@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { AgentsSnapshot } from '../../shared/types';
+import type { MachineState } from '../../shared/machines';
 import { applyFilter, counts, type Filter } from '../agents-view';
 import type { LiveState } from '../live';
 import { AgentCard } from '../components/AgentCard';
@@ -12,6 +13,14 @@ import { usePullToRefresh } from '../use-pull-to-refresh';
 
 const reloadPage = () => window.location.reload();
 const refreshLabels = { pulling: 'pullRefresh', armed: 'releaseRefresh', refreshing: 'refreshing' } as const satisfies Record<string, MessageKey>;
+/** 远程机器上没有 agent 可显示时的原因。 */
+const machineProblems = {
+  connecting: 'machineConnecting',
+  unreachable: 'machineUnreachable',
+  outdated: 'machineOutdated',
+  herdr_unavailable: 'machineHerdrDown',
+  herdr_incompatible: 'machineHerdrIncompatible',
+} as const satisfies Record<Exclude<MachineState, 'ok'>, MessageKey>;
 
 export function AgentList(props: {
   snapshot: AgentsSnapshot | null;
@@ -32,6 +41,7 @@ export function AgentList(props: {
 
   const groups = props.snapshot?.groups ?? [];
   const shown = applyFilter(groups, filter);
+  const machines = props.snapshot?.machines ?? [];
 
   return (
     <div class="page agent-home" ref={refresh.ref}>
@@ -60,7 +70,7 @@ export function AgentList(props: {
       {shown.map((g) => (
         <section key={g.workspaceId}>
           <div class="ws">
-            <span>{g.label}</span>
+            <span>{g.label}{g.machine && <span class="ws-machine">{g.machine}</span>}</span>
             <span class="ws-count">
               {g.agents.length}
               <button class="ws-add" aria-label={t('newAgentIn', { workspace: g.label })} onClick={() => navigate(newAgentHash(g.workspaceId))}>+</button>
@@ -75,6 +85,12 @@ export function AgentList(props: {
               ))}
             </div>
           )}
+        </section>
+      ))}
+      {machines.map((m) => m.state !== 'ok' && (
+        <section key={`machine:${m.name}`}>
+          <div class="ws"><span><span class="ws-machine">{m.name}</span></span></div>
+          <div class="ws-empty" role="status">{t(machineProblems[m.state], { name: m.name })}</div>
         </section>
       ))}
     </div>

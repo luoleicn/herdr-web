@@ -9,6 +9,7 @@ import { ResumeSheet } from '../components/ResumeSheet';
 import { setHandoff } from '../launch-handoff';
 import { lastKind, lastTab, saveLastKind, saveLastTab } from '../launch-prefs';
 import { agentHash, navigate } from '../router';
+import { machineOf } from '../../shared/machines';
 
 type StartBody = Parameters<typeof api.startAgent>[1];
 
@@ -34,12 +35,14 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
   const loadedQuery = useRef<string | null>(null);
   const sessionRequest = useRef(0);
   const mounted = useRef(true);
+  // 工作区在远程机器上时，目录、可用的 agent 和以前的会话都是那台机器上的
+  const machine = machineOf(props.workspaceId);
 
   useEffect(() => () => { mounted.current = false; }, []);
 
   useEffect(() => {
     let active = true;
-    Promise.all([api.workspaceLaunch(props.workspaceId), api.launchOptions()]).then(([i, o]) => {
+    Promise.all([api.workspaceLaunch(props.workspaceId), api.launchOptions(machine)]).then(([i, o]) => {
       if (!active) return;
       setInfo(i);
       setOptions(o);
@@ -162,7 +165,7 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
         </button>
         <div class="mid">
           <div class="t">{t('newAgent')}</div>
-          {info && <div class="p">{t('workspaceLabel', { workspace: label })}</div>}
+          {info && <div class="p">{[t('workspaceLabel', { workspace: label }), machine].filter(Boolean).join(' · ')}</div>}
         </div>
       </div>
       <div class="seg">
@@ -267,6 +270,7 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
           usedDirs={info.usedDirs}
           recentDirs={options.recentDirs.filter((d) => !usedPaths.has(d.path))}
           value={dir?.path ?? null}
+          machine={machine}
           onPick={(d) => {
             setDir(d);
             setPicker(false);
@@ -280,6 +284,7 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
           item={resuming}
           workspaceLabel={label}
           home={home}
+          machine={machine}
           busy={busy}
           onConfirm={() => resume(resuming)}
           onOpenPane={(paneId) => navigate(agentHash(paneId))}

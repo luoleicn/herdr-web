@@ -31,7 +31,7 @@ export function mergeAgents(base: AgentsSnapshot, delta: AgentsDelta): AgentsSna
     }
     const groups: AgentsSnapshot['groups'] = [];
     const workspaces = new Set<string>();
-    for (const { workspaceId, label, panes } of delta.layout) {
+    for (const { workspaceId, label, machine, panes } of delta.layout) {
       if (workspaces.has(workspaceId)) return base;
       workspaces.add(workspaceId);
       const agents = [];
@@ -42,7 +42,7 @@ export function mergeAgents(base: AgentsSnapshot, delta: AgentsDelta): AgentsSna
         available.delete(id);
         updates.delete(id);
       }
-      groups.push({ workspaceId, label, agents });
+      groups.push({ workspaceId, label, ...(machine ? { machine } : {}), agents });
     }
     return updates.size ? base : { ...base, groups };
   }
