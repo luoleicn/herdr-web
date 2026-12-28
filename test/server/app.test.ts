@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { gzipSync, gunzipSync } from 'node:zlib';
+import { brotliDecompressSync, gzipSync, gunzipSync } from 'node:zlib';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -102,7 +102,7 @@ describe('gateway app', () => {
     expect((await app.inject({ url: '/herdr/', headers })).headers['cache-control']).toBe('no-cache');
   });
 
-  it('compresses large API JSON only for clients that accept gzip', async () => {
+  it('compresses large API JSON with brotli when the client accepts it, otherwise with gzip', async () => {
     const body = { items: Array.from({ length: 200 }, (_, i) => ({ id: `m${i}`, text: '合成消息' })) };
     app = await buildApp({
       config: testConfig(), staticDir: staticDir(),
@@ -112,13 +112,25 @@ describe('gateway app', () => {
     const get = (encoding?: string) => app!.inject({
       url, headers: { host: 'example.com', ...(encoding ? { 'accept-encoding': encoding } : {}) },
     });
-    const zipped = await get('gzip, deflate, br');
-    expect(zipped.headers['content-encoding']).toBe('gzip');
-    expect(zipped.headers['content-type']).toContain('application/json');
-    expect(zipped.headers['cache-control']).toBe('no-store');
-    expect(Number(zipped.headers['content-length'])).toBe(zipped.rawPayload.length);
-    expect(JSON.parse(gunzipSync(zipped.rawPayload).toString())).toEqual(body);
-    for (const encoding of [undefined, 'br', 'gzip;q=0']) {
+    const plainSize = Buffer.byteLength(JSON.stringify(body));
+    // 手机浏览器在 HTTPS 下发的就是这一串
+    for (const encoding of ['gzip, deflate, br', 'br', 'gzip;q=0, br', 'BR;q=0.5']) {
+      const small = await get(encoding);
+      expect(small.headers['content-encoding']).toBe('br');
+      expect(small.headers['content-type']).toContain('application/json');
+      expect(small.headers['cache-control']).toBe('no-store');
+      expect(small.headers.vary).toMatch(/accept-encoding/i);
+      expect(Number(small.headers['content-length'])).toBe(small.rawPayload.length);
+      expect(small.rawPayload.length).toBeLessThan(plainSize / 4);
+      expect(JSON.parse(brotliDecompressSync(small.rawPayload).toString())).toEqual(body);
+    }
+    for (const encoding of ['gzip', 'gzip, deflate', 'br;q=0, gzip', 'br;q=0.0, gzip;q=1']) {
+      const zipped = await get(encoding);
+      expect(zipped.headers['content-encoding']).toBe('gzip');
+      expect(Number(zipped.headers['content-length'])).toBe(zipped.rawPayload.length);
+      expect(JSON.parse(gunzipSync(zipped.rawPayload).toString())).toEqual(body);
+    }
+    for (const encoding of [undefined, 'identity', 'deflate', 'gzip;q=0', 'br;q=0, gzip;q=0']) {
       const plain = await get(encoding);
       expect(plain.headers['content-encoding']).toBeUndefined();
       expect(plain.headers.vary).toMatch(/accept-encoding/i);
@@ -135,7 +147,7 @@ describe('gateway app', () => {
         a.get('/api/image', async (_req, reply) => reply.type('image/png').send(image));
       }],
     });
-    const headers = { host: 'example.com', 'accept-encoding': 'gzip' };
+    const headers = { host: 'example.com', 'accept-encoding': 'br, gzip' };
     const small = await app.inject({ url: '/herdr/api/small', headers });
     expect(small.headers['content-encoding']).toBeUndefined();
     expect(small.json()).toEqual({ ok: true });
