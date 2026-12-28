@@ -1,27 +1,26 @@
 // 实时推送：有手机连着时才轮询 herdr；只推变化。
 import { AgentFeed } from './feed.js';
-import { WatchPoll, type Client, type Watch } from './watch.js';
+import { WatchPoll, type Client, type LiveSocket, type RemoteWatch, type Watch } from './watch.js';
 import type { FastifyPluginAsync } from 'fastify';
-import type WebSocket from 'ws';
-import { TRANSCRIPT_REASONS, type ServerMsg, type ShownPage } from '../../shared/types.js';
+import { TRANSCRIPT_REASONS, type AgentsSnapshot, type ServerMsg, type ShownPage } from '../../shared/types.js';
+import { localId, machineOf, withMachine } from '../../shared/machines.js';
 import type { Config } from '../config.js';
 import type { AgentService } from '../agents/service.js';
 import type { PendingInputTracker, PendingInputsMsg } from '../pending/tracker.js';
 import { ClaudeQueueReader } from '../pending/claude-log.js';
-import type { DeviceStore } from '../auth/devices.js';
-import type { SessionStore } from '../auth/sessions.js';
 import type { HerdrClient } from '../herdr/client.js';
 import { isIdentity } from '../identity.js';
-import { cookieFromHeader, deviceForToken } from '../http/guard.js';
+import { cookieFromHeader, deviceForToken, type SessionDeps } from '../http/guard.js';
+import type { MachineFleet } from '../machines/fleet.js';
 import { errorLog, type ErrorLog } from '../errlog.js';
 
-export interface LiveDeps {
+export interface LiveDeps extends SessionDeps {
   agents: AgentService;
   pending?: PendingInputTracker;
   herdr: HerdrClient;
   config: Config;
-  sessions: SessionStore;
-  devices: DeviceStore;
+  /** 远程机器；没有配置时省略。 */
+  machines?: MachineFleet;
   intervals?: { agentsMs: number; watchMs: number; heartbeatMs?: number };
   errorLog?: ErrorLog;
 }
@@ -64,7 +63,7 @@ export class LiveHub {
       : null;
   }
 
-  add(socket: WebSocket, token: string | null): void {
+  add(socket: LiveSocket, token: string | null, opts: { feed?: boolean } = {}): void {
     if (this.clients.size >= CLIENT_LIMIT) {
       socket.close(1013, 'client limit');
       return;
@@ -72,7 +71,9 @@ export class LiveHub {
     const client: Client = {
       socket,
       token,
+      feed: opts.feed ?? true,
       watch: null,
+      remote: null,
       alive: true,
       messages: 0,
       messageWindow: Date.now(),
@@ -99,11 +100,12 @@ export class LiveHub {
     socket.on('error', () => this.remove(client));
     this.start();
     const initial = this.feed.initial();
-    if (initial) this.send(client, initial);
-    else void this.tickAgents();
+    if (!initial) void this.tickAgents();
+    else if (client.feed) this.send(client, initial);
   }
 
   private remove(client: Client): void {
+    this.dropRemote(client);
     client.watch = null;
     this.clients.delete(client);
     if (this.clients.size === 0) this.stop();
@@ -160,7 +162,10 @@ export class LiveHub {
 
   close(): void {
     this.unsubscribePending?.();
-    for (const c of this.clients) c.socket.terminate();
+    for (const c of this.clients) {
+      this.dropRemote(c);
+      c.socket.terminate();
+    }
     this.clients.clear();
     this.stop();
   }
@@ -203,8 +208,15 @@ export class LiveHub {
     if (m.type !== 'watch' || (m.paneId !== null && (typeof m.paneId !== 'string' || m.paneId.length > 128))) return;
     if (m.paneId === null) {
       client.watch = null;
+      this.dropRemote(client);
       return;
     }
+    const machine = machineOf(m.paneId);
+    if (machine && this.d.machines?.has(machine)) {
+      this.watchRemote(client, machine, m as { paneId: string });
+      return;
+    }
+    this.dropRemote(client);
     const transcriptId = isIdentity(m.transcriptId) ? m.transcriptId : null;
     const after = typeof m.after === 'number' && Number.isSafeInteger(m.after) && m.after >= 0 ? m.after : null;
     const watch: Watch = {
@@ -232,12 +244,81 @@ export class LiveHub {
     }
   }
 
+  private dropRemote(client: Client): void {
+    client.remote?.relay?.close();
+    client.remote = null;
+  }
+
+  private watchRemote(client: Client, machine: string, msg: { paneId: string }): void {
+    client.watch = null;
+    if (client.remote && client.remote.machine !== machine) this.dropRemote(client);
+    const message = JSON.stringify({ ...msg, paneId: localId(msg.paneId) });
+    const remote = client.remote ??= { machine, paneId: msg.paneId, message, relay: null, delivered: false };
+    remote.paneId = msg.paneId;
+    remote.message = message;
+    remote.delivered = false;
+    this.deliver(client, remote);
+  }
+
+  /** 把订阅送到远程机器。还没连上时先留着，tickWatch 里再试。 */
+  private deliver(client: Client, remote: RemoteWatch): void {
+    if (!remote.relay) {
+      const device = deviceForToken(client.token, this.d);
+      if (!device) return;
+      const relay = this.d.machines!.live(remote.machine, device, (line) => this.fromMachine(client, remote, line), () => {
+        if (remote.relay === relay) remote.relay = null;
+      });
+      if (!relay) return;
+      remote.relay = relay;
+    }
+    remote.relay.send(remote.message);
+    remote.delivered = true;
+  }
+
+  /** 远程机器推来的内容：窗格 ID 换回带机器名的再发给手机。列表由网关自己合并，不从这里转。 */
+  private fromMachine(client: Client, remote: RemoteWatch, line: string): void {
+    if (client.remote !== remote) return;
+    let msg: { type?: unknown; paneId?: unknown; snapshot?: { paneId?: unknown } | null };
+    try {
+      msg = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (typeof msg !== 'object' || msg === null) return;
+    if (msg.type === 'chat_upsert' || msg.type === 'chat_reset' || msg.type === 'activity' || msg.type === 'pending_inputs') {
+      if (typeof msg.paneId !== 'string') return;
+      msg.paneId = withMachine(remote.machine, msg.paneId);
+    } else if (msg.type === 'screen') {
+      if (typeof msg.snapshot?.paneId !== 'string') return;
+      msg.snapshot.paneId = withMachine(remote.machine, msg.snapshot.paneId);
+    } else return;
+    this.send(client, JSON.stringify(msg));
+  }
+
+  /** 和远程机器的连接断过又恢复后，把没送到的订阅补上。 */
+  private resumeRemotes(): void {
+    for (const c of this.clients) {
+      const remote = c.remote;
+      if (!remote || remote.relay || !this.d.machines?.ready(remote.machine)) continue;
+      if (remote.delivered) {
+        // 断线期间手机的读取位置可能已经过时：让它重新加载，随后它会重新订阅
+        c.remote = null;
+        this.send(c, { type: 'chat_reset', paneId: remote.paneId });
+      } else this.deliver(c, remote);
+    }
+  }
+
+  private async snapshot(): Promise<AgentsSnapshot> {
+    const local = this.d.agents.list();
+    return this.d.machines ? this.d.machines.merge(local) : local;
+  }
+
   private async tickAgents(): Promise<void> {
     if (this.agentsBusy) return;
     this.agentsBusy = true;
     try {
       if (this.clients.size === 0) return;
-      const snapshot = await this.d.agents.list();
+      const snapshot = await this.snapshot();
       if (this.clients.size === 0) return;
       const update = this.feed.update(snapshot);
       if (this.d.pending && snapshot.herdr === 'ok') {
@@ -256,7 +337,7 @@ export class LiveHub {
         }
       }
       if (!update) return;
-      for (const c of this.clients) this.send(c, update);
+      for (const c of this.clients) if (c.feed) this.send(c, update);
     } catch (err) {
       // 下一轮再试；herdr 不可用不会走到这里（list 自己会报 unavailable），到这里的是意外
       (this.d.errorLog ?? errorLog).report('live agents', err);
@@ -267,6 +348,7 @@ export class LiveHub {
 
   private async tickWatch(): Promise<void> {
     this.dropUnauthorized();
+    this.resumeRemotes();
     if (this.watchBusy) return;
     this.watchBusy = true;
     try {

@@ -1,4 +1,5 @@
 // 前后端共享类型与 WebSocket 消息。
+import type { MachineStatus } from './machines.js';
 
 export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
 
@@ -131,6 +132,8 @@ export interface AgentSummary {
 export interface WorkspaceGroup {
   workspaceId: string;
   label: string;
+  /** 工作区所在的远程机器；本机的工作区没有这一项。 */
+  machine?: string;
   agents: AgentSummary[];
 }
 
@@ -138,6 +141,8 @@ export interface AgentsSnapshot {
   herdr: 'ok' | 'unavailable' | 'incompatible';
   displayName: string;
   groups: WorkspaceGroup[];
+  /** 配置了远程机器时才有：每台机器当前的情况。 */
+  machines?: MachineStatus[];
 }
 
 export interface ChatImage {
@@ -387,7 +392,7 @@ export interface AgentsDelta {
   type: 'agents_delta';
   changed: AgentSummary[];
   /** 新增、删除、换组、重排或改名时附带列表结构。 */
-  layout?: Array<{ workspaceId: string; label: string; panes: string[] }>;
+  layout?: Array<{ workspaceId: string; label: string; machine?: string; panes: string[] }>;
 }
 
 export type ServerMsg =

@@ -5,7 +5,12 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { defaultConfigPath, loadConfig, type Config } from './config.js';
+import { defaultConfigPath, loadConfig, type Config, type MachineConfig } from './config.js';
+import type { MachineState } from '../shared/machines.js';
+import { buildIdsOf } from './machines/build.js';
+import { NODE_RUNTIME } from './machines/node-runtime.js';
+import { MachineFleet } from './machines/fleet.js';
+import { SetupError, setupMachine, sshRun, type RemoteRun, type SetupOptions } from './machines/setup.js';
 import { renderNginxLocations, renderServerSetup, renderUnits, readOfflineHtml } from './deploy/render.js';
 import { proxyDiagnostics } from './deploy/diagnose.js';
 import { buildRelease, deployRelease, rollbackRelease, type ReleaseHost } from './deploy/release.js';
@@ -33,6 +38,10 @@ export interface StatusProbes {
 
 export interface CliDeps {
   probes: StatusProbes;
+  /** 在远程机器上执行命令的方式；测试里换成本机的 shell。 */
+  remote(machine: MachineConfig): RemoteRun;
+  /** 取官方 Node 压缩包的方式；测试里换掉，不联网。 */
+  runtime: NonNullable<SetupOptions['runtime']>;
 }
 
 const root = resolve(import.meta.dirname, '../..');
@@ -49,6 +58,10 @@ const USAGE = `用法: herdr-web <命令>
   codex-title-status  检查 Codex 窗格的标题里是否带线程 ID
   capture-dialog <窗格> [--out <目录>]
                               把窗格当前的确认框存下来做契约测试（默认存到 private/dialog-captures）
+  machines                    检查配置的远程机器：能否连上、助手程序装好没有、那边的 herdr 是否在运行
+  machine-setup [--force] [名称...]
+                              把助手程序装到远程机器上（不写名称就是全部），那边没有 Node 时一并配好；
+                              deploy 上线后会自动更新它们。--force 把依赖和程序重传一遍
   enroll                      生成手机绑定码（10 分钟有效）
   devices                     列出已绑定的设备
   revoke <名称或id>           吊销设备并让它的所有会话失效
@@ -61,6 +74,12 @@ const unitPath = () => join(homedir(), '.config/systemd/user/herdr-web.service')
 function gatewayCli(): string {
   const current = join(releaseBase(), 'current');
   return join(existsSync(current) ? current : root, 'dist/server/cli.js');
+}
+
+/** 网关实际运行的那份程序：部署过就是 current 指向的版本，否则是当前目录的构建产物。 */
+function gatewayRoot(): string {
+  const current = join(releaseBase(), 'current');
+  return existsSync(current) ? realpathSync(current) : root;
 }
 
 function keyPaths(c: Config) {
@@ -237,7 +256,7 @@ function releaseHost(c: Config, installed: boolean): ReleaseHost {
   };
 }
 
-async function cmdDeploy(args: string[], io: CliIO): Promise<number> {
+async function cmdDeploy(args: string[], io: CliIO, deps: Partial<CliDeps>): Promise<number> {
   const rollback = args[0] === '--rollback';
   if (args.length > (rollback ? 1 : 0)) {
     io.stderr(USAGE);
@@ -257,6 +276,115 @@ async function cmdDeploy(args: string[], io: CliIO): Promise<number> {
   io.stdout(`正在构建 ${commit} …\n`);
   await deployRelease(releaseBase(), id, host);
   io.stdout(installed ? `已上线版本 ${id}\n` : `已准备好版本 ${id}，请运行 install-services 安装服务\n`);
+  // 远程机器上的助手程序要和网关是同一版；更新不了只提醒，不算部署失败
+  if (c.machines.length) await setupMachines(c.machines, io, deps);
+  return 0;
+}
+
+const SETUP_ERRORS: Record<SetupError['code'], (m: MachineConfig) => string> = {
+  unreachable: (m) => `连不上，请确认 ssh ${m.ssh} 不用输密码就能登录`,
+  no_node: (m) => `配置里指定的 Node（${m.node}）不存在，或者版本低于 22.13`,
+  unsupported_platform: () => '那台机器上没有 Node 22.13 或更新的版本，这个平台也没有可以自动配的官方构建。请在那边装好 Node，再在配置里用 node = "/路径/node" 指明位置',
+  download_failed: () => `没能下载 Node ${NODE_RUNTIME.version}。nodejs.org 不通时，可以把环境变量 HERDR_WEB_NODE_MIRROR 设成镜像地址再试`,
+  checksum_mismatch: () => '下载到的 Node 和官方摘要对不上，已经丢弃。换一个下载地址再试',
+  transfer_failed: () => '没能传过去',
+  not_built: () => '还没有构建，请先运行 npm run build',
+  broken: () => '装好了但助手程序启动不了',
+};
+
+const SETUP_STEPS = {
+  download: `正在下载 Node ${NODE_RUNTIME.version}（约 60 MB，只在第一次）…`,
+  runtime: '正在把 Node 传过去…',
+  deps: '正在传依赖…',
+  release: '正在传程序…',
+};
+
+/** 把网关正在用的这一版程序装到各台远程机器上。返回是否全部成功。 */
+async function setupMachines(machines: MachineConfig[], io: CliIO, deps: Partial<CliDeps>, force = false): Promise<boolean> {
+  const from = gatewayRoot();
+  let allOk = true;
+  for (const m of machines) {
+    try {
+      const r = await setupMachine(from, (deps.remote ?? sshRun)(m), {
+        node: m.node, force, runtime: deps.runtime, onStep: (step) => io.stdout(`${m.name}: ${SETUP_STEPS[step]}\n`),
+      });
+      const node = `${r.bundledNode ? '自带的 ' : ''}Node ${r.nodeVersion}`;
+      io.stdout(`${m.name}: ok（${r.sent.length ? '已更新' : '已是这一版'}，${node}）\n`);
+    } catch (err) {
+      if (!(err instanceof SetupError)) throw err;
+      allOk = false;
+      io.stdout(`${m.name}: ${SETUP_ERRORS[err.code](m)}${err.message ? `（${err.message}）` : ''}\n`);
+    }
+  }
+  return allOk;
+}
+
+async function cmdMachineSetup(args: string[], io: CliIO, deps: Partial<CliDeps>): Promise<number> {
+  const c = loadConfig();
+  if (!c.machines.length) {
+    io.stderr('配置里还没有远程机器。在 config.toml 里加上 [[machines]]，写法见 config.example.toml\n');
+    return 1;
+  }
+  const force = args.includes('--force');
+  const names = args.filter((a) => a !== '--force');
+  const unknown = names.filter((name) => !c.machines.some((m) => m.name === name));
+  if (unknown.length) {
+    io.stderr(`配置里没有这台机器：${unknown.join('、')}\n`);
+    return 1;
+  }
+  const chosen = names.length ? c.machines.filter((m) => names.includes(m.name)) : c.machines;
+  return await setupMachines(chosen, io, deps, force) ? 0 : 1;
+}
+
+const MACHINE_WAIT_MS = 20_000;
+const MACHINE_PROBLEMS: Record<Exclude<MachineState, 'ok'>, string> = {
+  connecting: '连接超时',
+  unreachable: '连不上',
+  outdated: '助手程序没有装，或者不是网关这一版',
+  herdr_unavailable: '那台机器上的 herdr 没有运行',
+  herdr_incompatible: '那台机器上的 herdr 版本不兼容',
+};
+
+async function cmdMachines(io: CliIO): Promise<number> {
+  const c = loadConfig();
+  if (!c.machines.length) {
+    io.stdout('没有配置远程机器\n');
+    return 0;
+  }
+  const from = gatewayRoot();
+  const fleet = new MachineFleet({ machines: c.machines, build: buildIdsOf(from).build });
+  try {
+    const list = () => fleet.merge(Promise.resolve({ herdr: 'ok' as const, displayName: '', groups: [] }));
+    let snapshot = await list();
+    for (const deadline = Date.now() + MACHINE_WAIT_MS; Date.now() < deadline && snapshot.machines!.some((m) => m.state === 'connecting');) {
+      await delay(300);
+      snapshot = await list();
+    }
+    let allOk = true;
+    for (const m of snapshot.machines!) {
+      if (m.state === 'ok') {
+        const count = snapshot.groups.filter((g) => g.machine === m.name).reduce((n, g) => n + g.agents.length, 0);
+        io.stdout(`${m.name}: ok (${count} agents)\n`);
+        continue;
+      }
+      allOk = false;
+      const hint = m.state === 'outdated' ? `，请运行 herdr-web machine-setup ${m.name}` : '';
+      const detail = m.state === 'unreachable' ? fleet.diagnostics(m.name).trim().split('\n').at(-1) : '';
+      io.stdout(`${m.name}: ${MACHINE_PROBLEMS[m.state]}${hint}${detail ? `（${detail}）` : ''}\n`);
+    }
+    return allOk ? 0 : 1;
+  } finally {
+    fleet.close();
+  }
+}
+
+/** 远程机器上的助手进程。由网关经 ssh 启动：标准输入输出是和网关之间的连接，断开就退出。 */
+async function cmdSatellite(): Promise<number> {
+  process.on('unhandledRejection', (e) => errorLog.report('unhandledRejection', e));
+  const [{ startSatellite }, { loadSatelliteConfig }] = await Promise.all([import('./machines/satellite.js'), import('./config.js')]);
+  const satellite = await startSatellite(loadSatelliteConfig(), { input: process.stdin, output: process.stdout });
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, () => void satellite.close());
+  await satellite.closed;
   return 0;
 }
 
@@ -421,7 +549,17 @@ export async function runCli(argv: string[], io: CliIO, deps: Partial<CliDeps> =
       case 'install-services':
         return cmdInstallServices(io);
       case 'deploy':
-        return await cmdDeploy(args, io);
+        return await cmdDeploy(args, io, deps);
+      case 'machines':
+        if (args.length) {
+          io.stderr(USAGE);
+          return 2;
+        }
+        return await cmdMachines(io);
+      case 'machine-setup':
+        return await cmdMachineSetup(args, io, deps);
+      case 'satellite':
+        return await cmdSatellite();
       case 'status':
         if (args.length && (args.length !== 1 || args[0] !== '--proxy')) {
           io.stderr(USAGE);
@@ -467,6 +605,7 @@ if (isMain()) {
     env: process.env,
   };
   runCli(process.argv.slice(2), io).then((code) => {
-    if (code !== 0) process.exit(code);
+    // 助手进程在连接断开后立即退出，不等残留的定时器
+    if (code !== 0 || process.argv[2] === 'satellite') process.exit(code);
   });
 }

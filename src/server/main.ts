@@ -22,6 +22,7 @@ import { Launcher } from './launch/launcher.js';
 import { SessionCatalog } from './launch/sessions.js';
 import { uploadRoutes } from './http/upload-routes.js';
 import { UploadStore } from './uploads/store.js';
+import { MachineFleet } from './machines/fleet.js';
 
 const root = resolve(import.meta.dirname, '../..');
 
@@ -31,23 +32,17 @@ export function resolveStaticDir(): string {
   return web;
 }
 
-export function buildDeps(config: Config) {
-  const data = config.paths.dataDir;
+/** 和这台机器上的 herdr、agent 打交道的部分。网关用它，远程机器上的助手进程也用它。 */
+export function workstationDeps(config: Config) {
   // agent、对话记录和操作回执的标识都用它：持久化后网关重启不会让手机上的页面失效
-  setIdentityKey(loadIdentityKey(join(data, 'identity.key')));
+  setIdentityKey(loadIdentityKey(join(config.paths.dataDir, 'identity.key')));
   const herdr = new HerdrClient({ socketPath: config.herdr.socket });
   return {
     config,
     herdr,
     agents: new AgentService({ herdr, config }),
     pending: new PendingInputTracker(),
-    devices: new DeviceStore(join(data, 'devices.json')),
-    sessions: new SessionStore(join(data, 'sessions.json')),
-    enroll: new EnrollCodes(join(data, 'enroll.json')),
-    limiter: new TokenBucket({ capacity: 10, refillPerMs: 10 / 60_000 }),
-    loginLimiter: new TokenBucket({ capacity: 60, refillPerMs: 60 / 60_000 }),
     audit: new AuditLog(join(config.paths.stateDir, 'audit.log')),
-    verifier: simpleWebAuthnVerifier(),
     uploads: new UploadStore({ root: config.paths.uploadDir }),
     launch: {
       detector: new AgentDetector({ override: config.launch.agents }),
@@ -57,12 +52,28 @@ export function buildDeps(config: Config) {
   };
 }
 
+export function buildDeps(config: Config) {
+  const data = config.paths.dataDir;
+  return {
+    ...workstationDeps(config),
+    devices: new DeviceStore(join(data, 'devices.json')),
+    sessions: new SessionStore(join(data, 'sessions.json')),
+    enroll: new EnrollCodes(join(data, 'enroll.json')),
+    limiter: new TokenBucket({ capacity: 10, refillPerMs: 10 / 60_000 }),
+    loginLimiter: new TokenBucket({ capacity: 60, refillPerMs: 60 / 60_000 }),
+    verifier: simpleWebAuthnVerifier(),
+    // 没有配置远程机器时不创建，各处按只有本机处理
+    machines: config.machines.length ? new MachineFleet({ machines: config.machines }) : undefined,
+  };
+}
+
 export async function startServer(config: Config): Promise<FastifyInstance> {
   const deps = buildDeps(config);
   const app = await buildApp({
     config, staticDir: resolveStaticDir(), readiness: () => deps.agents.readiness(),
     plugins: [authRoutes(deps), apiRoutes(deps), uploadRoutes(deps), launchRoutes(deps), liveRoutes(deps)],
   });
+  app.addHook('onClose', async () => deps.machines?.close());
   await app.listen({ host: config.gateway.host, port: config.gateway.port });
   // 后台检测本机装了哪些 agent，第一次打开新建页时不用等登录 shell
   deps.launch.detector.warm();

@@ -11,9 +11,10 @@ declare module 'fastify' {
   }
 }
 
+/** 只用到校验令牌和确认设备还在：远程机器上的助手进程没有登录，换成信任网关转来的设备标识。 */
 export interface SessionDeps {
-  sessions: SessionStore;
-  devices: DeviceStore;
+  sessions: Pick<SessionStore, 'verify'>;
+  devices: { get(id: string): unknown };
   now?: () => number;
 }
 

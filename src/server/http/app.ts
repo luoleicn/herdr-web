@@ -9,7 +9,8 @@ import { errorLog, type ErrorLog } from '../errlog.js';
 
 export interface BuildAppOptions {
   config: Config;
-  staticDir: string;
+  /** 网页文件所在目录；远程机器上的助手进程只处理接口请求，不需要。 */
+  staticDir?: string;
   plugins?: FastifyPluginAsync[];
   readiness?: () => Promise<boolean>;
   errorLog?: ErrorLog;
@@ -44,7 +45,7 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
     await app.register(plugin, { prefix: base });
   }
 
-  await app.register(fastifyStatic, {
+  if (opts.staticDir !== undefined) await app.register(fastifyStatic, {
     root: opts.staticDir, prefix: base + '/', index: ['index.html'], preCompressed: true,
     setHeaders(reply, path) {
       if (/\/assets\/[^/]+-[\w-]{8,}\.(?:js|css|svg|png)(?:\.gz)?$/.test(path)) {

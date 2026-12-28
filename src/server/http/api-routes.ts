@@ -11,8 +11,6 @@ import type { Config } from '../config.js';
 import type { AuditLog } from '../audit.js';
 import type { AgentService } from '../agents/service.js';
 import type { PendingInputTracker } from '../pending/tracker.js';
-import type { DeviceStore } from '../auth/devices.js';
-import type { SessionStore } from '../auth/sessions.js';
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
 import { PolicyError, assertAgentPane, assertAgentTarget, textParam, toHerdrKeys } from '../policy.js';
 import { dialogActions } from './dialog-actions.js';
@@ -27,12 +25,14 @@ import { imageMime } from '../transcripts/images.js';
 import { readToolDetails } from '../transcripts/tool-details.js';
 import { readChanges } from '../transcripts/changes.js';
 import { isIdentity } from '../identity.js';
-import { requireSameOrigin, requireSession } from './guard.js';
+import { requireSameOrigin, requireSession, type SessionDeps } from './guard.js';
 import { knownError, limitConcurrency } from './errors.js';
 import { OperationError } from './operations.js';
 import { errorLog, type ErrorLog } from '../errlog.js';
+import { listAgents, type MachineFleet } from '../machines/fleet.js';
+import { machineProxy } from '../machines/proxy.js';
 
-export interface ApiDeps {
+export interface ApiDeps extends SessionDeps {
   agents: AgentService;
   pending?: PendingInputTracker;
   usage?: Pick<UsageService, 'read'>;
@@ -41,8 +41,8 @@ export interface ApiDeps {
   herdr: HerdrClient;
   audit: AuditLog;
   config: Config;
-  sessions: SessionStore;
-  devices: DeviceStore;
+  /** 远程机器；没有配置时省略。 */
+  machines?: MachineFleet;
   /** 选择后等画面确认的最长时间（测试可缩短）。 */
   choiceWaitMs?: number;
   /** 切换模型后等画面给出结果的最长时间（测试可缩短）。 */
@@ -75,6 +75,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
     const usage = d.usage ?? new UsageService(d.config.usage.runner === 'systemd-user' ? queryUserTask : undefined);
     app.addHook('preHandler', requireSession(d));
     app.addHook('preHandler', requireSameOrigin(d.config));
+    app.addHook('preHandler', machineProxy(d));
 
     const log = d.errorLog ?? errorLog;
     app.setErrorHandler((err, req, reply) => {
@@ -96,7 +97,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
     const models = modelActions(d, { dispatch, prepareSlashInput });
     app.addHook('onClose', async () => flush());
 
-    app.get('/api/agents', async () => d.agents.list());
+    app.get('/api/agents', async () => listAgents(d));
 
     app.get<PaneParams & { Querystring: { refresh?: string } }>('/api/agents/:paneId/usage', (req) => limited.usage(async () => {
       const raw = await assertAgentTarget(d.agents, req.params.paneId, req.headers['x-herdr-agent']);

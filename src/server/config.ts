@@ -4,6 +4,15 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import { LAUNCH_KINDS, type LaunchKind } from '../shared/types.js';
+import { MACHINE_NAME } from '../shared/machines.js';
+
+/** 一台远程机器：name 是手机上显示的名称，也是 ID 前缀；ssh 是连接它用的 ssh 目标。 */
+export interface MachineConfig {
+  name: string;
+  ssh: string;
+  /** 那台机器上 Node 的位置；"bundled" 表示不用那边原有的，用安装时配过去的；省略时先找、找不到再配。 */
+  node?: string;
+}
 
 export interface Config {
   publicOrigin: string;
@@ -28,6 +37,8 @@ export interface Config {
   /** agents：写死可以新建的 agent，写了就不再用登录 shell 检测；null 表示自动检测。 */
   launch: { agents: LaunchKind[] | null };
   usage: { runner: 'direct' | 'systemd-user' };
+  /** 远程机器：它们的 herdr 里的 agent 也显示在手机上。 */
+  machines: MachineConfig[];
 }
 
 export function expandHome(p: string): string {
@@ -110,9 +121,9 @@ function imageRoots(t: Table): string[] {
 }
 
 /** 手机上传文件的目录；默认在系统临时目录下、按用户区分。服务管理器给每个进程单独 /tmp 时可以改到别处。 */
-function uploadDir(t: Table): string {
+function uploadDir(t: Table, app: string): string {
   const v = t.upload_dir;
-  if (v === undefined) return join(tmpdir(), `herdr-web-${process.getuid?.() ?? 'user'}`, 'uploads');
+  if (v === undefined) return join(tmpdir(), `${app}-${process.getuid?.() ?? 'user'}`, 'uploads');
   if (typeof v !== 'string' || !/^(?:\/|~\/).+/.test(v)) throw new Error('config: paths.upload_dir must be an absolute directory');
   const expanded = expandHome(v);
   return expanded.length > 1 ? expanded.replace(/\/+$/, '') || '/' : expanded;
@@ -125,18 +136,90 @@ function launchAgents(t: Table): LaunchKind[] | null {
   throw new Error('config: launch.agents may only contain "claude", "codex", "agy"');
 }
 
-export function loadConfig(path: string = defaultConfigPath()): Config {
-  const root = parse(readFileSync(path, 'utf8')) as Table;
-  const { origin, rpId } = parseOrigin(str(root, 'public_origin', 'public_origin'));
-  const gateway = table(root, 'gateway');
+const MAX_MACHINES = 8;
+// 不能以 - 开头，免得被 ssh 当成选项；端口、用户和密钥写在 ~/.ssh/config 里
+const SSH_TARGET_RE = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,252}$/;
+// 会原样拼进远程执行的命令：只允许普通的绝对路径
+const NODE_PATH_RE = /^\/[A-Za-z0-9_./+-]{1,255}$/;
+
+function machines(root: Table): MachineConfig[] {
+  const v = root.machines ?? [];
+  if (!Array.isArray(v) || v.length > MAX_MACHINES) throw new Error(`config: machines must be a list of up to ${MAX_MACHINES} tables`);
+  const seen = new Set<string>();
+  return v.map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('config: invalid machines entry');
+    const t = entry as Table;
+    const name = checkedStr(t, 'name', 'machines.name', MACHINE_NAME);
+    const ssh = t.ssh === undefined ? name : checkedStr(t, 'ssh', 'machines.ssh', SSH_TARGET_RE);
+    if (seen.has(name)) throw new Error(`config: duplicate machines.name "${name}"`);
+    seen.add(name);
+    if (t.node === 'bundled') return { name, ssh, node: 'bundled' };
+    if (t.node !== undefined) return { name, ssh, node: checkedStr(t, 'node', 'machines.node', NODE_PATH_RE) };
+    return { name, ssh };
+  });
+}
+
+/** 和这台机器上的 herdr、agent 打交道要用到的部分：网关和远程机器上的助手进程都需要。app 决定默认目录名。 */
+function workstation(root: Table, app: string): Pick<Config, 'herdr' | 'paths' | 'launch' | 'usage'> {
   const herdr = table(root, 'herdr');
-  const server = table(root, 'server');
   const paths = table(root, 'paths');
-  const launch = table(root, 'launch');
   const runner = table(root, 'usage').runner ?? 'direct';
   if (runner !== 'direct' && runner !== 'systemd-user') {
     throw new Error('config: usage.runner must be "direct" or "systemd-user"');
   }
+  return {
+    herdr: { socket: expandHome(str(herdr, 'socket', 'herdr.socket', '~/.config/herdr/herdr.sock')) },
+    paths: {
+      dataDir: expandHome(str(paths, 'data_dir', 'paths.data_dir', `~/.config/${app}`)),
+      stateDir: expandHome(str(paths, 'state_dir', 'paths.state_dir', `~/.local/state/${app}`)),
+      claudeProjects: expandHome(str(paths, 'claude_projects', 'paths.claude_projects', '~/.claude/projects')),
+      codexSessions: expandHome(str(paths, 'codex_sessions', 'paths.codex_sessions', '~/.codex/sessions')),
+      agyBrain: expandHome(str(paths, 'agy_brain', 'paths.agy_brain', '~/.gemini/antigravity-cli/brain')),
+      imageRoots: imageRoots(paths),
+      uploadDir: uploadDir(paths, app),
+    },
+    launch: { agents: launchAgents(table(root, 'launch')) },
+    usage: { runner },
+  };
+}
+
+export const SATELLITE_APP = 'herdr-web-satellite';
+/** 助手进程不对外提供网页：网关转来的请求带这个来源，沿用同一套来源和 Host 检查。 */
+export const SATELLITE_ORIGIN = 'https://satellite.invalid';
+
+export function satelliteConfigPath(): string {
+  return process.env.HERDR_WEB_SATELLITE_CONFIG || join(homedir(), `.config/${SATELLITE_APP}/config.toml`);
+}
+
+/**
+ * 远程机器上的助手进程用的配置。它没有公网入口、登录和隧道，只需要知道 herdr 和各目录的位置；
+ * 默认值够用时可以没有配置文件。数据和状态放在自己的目录里，和同一台机器上可能有的网关互不影响。
+ */
+export function loadSatelliteConfig(path: string = satelliteConfigPath()): Config {
+  let text = '';
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+  const { origin, rpId } = parseOrigin(SATELLITE_ORIGIN);
+  return {
+    publicOrigin: origin,
+    rpId,
+    basePath: '/herdr',
+    displayName: '',
+    gateway: { host: '127.0.0.1', port: 0 },
+    server: { host: '', sshPort: 22, adminUser: '', tunnelUser: '', remotePort: 0, nginxConf: '', siteMode: 'shared', tlsListen: '443' },
+    ...workstation(parse(text) as Table, SATELLITE_APP),
+    machines: [],
+  };
+}
+
+export function loadConfig(path: string = defaultConfigPath()): Config {
+  const root = parse(readFileSync(path, 'utf8')) as Table;
+  const { origin, rpId } = parseOrigin(str(root, 'public_origin', 'public_origin'));
+  const gateway = table(root, 'gateway');
+  const server = table(root, 'server');
 
   return {
     publicOrigin: origin,
@@ -144,7 +227,6 @@ export function loadConfig(path: string = defaultConfigPath()): Config {
     basePath: '/herdr',
     displayName: str(root, 'display_name', 'display_name'),
     gateway: { host: '127.0.0.1', port: port(gateway, 'port', 'gateway.port') },
-    herdr: { socket: expandHome(str(herdr, 'socket', 'herdr.socket', '~/.config/herdr/herdr.sock')) },
     server: {
       host: checkedStr(server, 'host', 'server.host', HOST_RE),
       sshPort: port(server, 'ssh_port', 'server.ssh_port'),
@@ -155,16 +237,7 @@ export function loadConfig(path: string = defaultConfigPath()): Config {
       siteMode: siteMode(server),
       tlsListen: tlsListen(server, origin),
     },
-    paths: {
-      dataDir: expandHome(str(paths, 'data_dir', 'paths.data_dir', '~/.config/herdr-web')),
-      stateDir: expandHome(str(paths, 'state_dir', 'paths.state_dir', '~/.local/state/herdr-web')),
-      claudeProjects: expandHome(str(paths, 'claude_projects', 'paths.claude_projects', '~/.claude/projects')),
-      codexSessions: expandHome(str(paths, 'codex_sessions', 'paths.codex_sessions', '~/.codex/sessions')),
-      agyBrain: expandHome(str(paths, 'agy_brain', 'paths.agy_brain', '~/.gemini/antigravity-cli/brain')),
-      imageRoots: imageRoots(paths),
-      uploadDir: uploadDir(paths),
-    },
-    launch: { agents: launchAgents(launch) },
-    usage: { runner },
+    ...workstation(root, 'herdr-web'),
+    machines: machines(root),
   };
 }

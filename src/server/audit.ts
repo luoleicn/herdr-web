@@ -7,6 +7,8 @@ export interface AuditEntry {
   action: string;
   paneId?: string;
   workspaceId?: string;
+  /** 转给远程机器处理的操作：机器名。那台机器自己的审计日志里另有一条。 */
+  machine?: string;
   kind?: string;
   resume?: boolean;
   /** 上传的字节数；不记录文件名和内容。 */
@@ -29,7 +31,7 @@ export class AuditLog {
       chmodSync(dir, 0o700);
       const line = JSON.stringify({
         ts: new Date().toISOString(), deviceId: e.deviceId, action: e.action, paneId: e.paneId,
-        workspaceId: e.workspaceId, kind: e.kind, resume: e.resume, size: e.size, attachments: e.attachments, outcome: e.outcome,
+        workspaceId: e.workspaceId, machine: e.machine, kind: e.kind, resume: e.resume, size: e.size, attachments: e.attachments, outcome: e.outcome,
       }) + '\n';
       withFileLock(this.file, () => {
         const st = statSync(this.file, { throwIfNoEntry: false });

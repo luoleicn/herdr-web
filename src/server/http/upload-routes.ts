@@ -5,6 +5,8 @@ import type { AuditLog } from '../audit.js';
 import type { Config } from '../config.js';
 import { UPLOAD_LIMITS, UploadError, type UploadKind, type UploadStore } from '../uploads/store.js';
 import { requireSameOrigin, requireSession, type SessionDeps } from './guard.js';
+import type { MachineFleet } from '../machines/fleet.js';
+import { machineProxy } from '../machines/proxy.js';
 
 const MAX_ACTIVE = 2;
 const NAME_MAX = 400;
@@ -26,6 +28,8 @@ export interface UploadDeps extends SessionDeps {
   config: Config;
   audit: AuditLog;
   uploads: UploadStore;
+  /** 远程机器；没有配置时省略。 */
+  machines?: MachineFleet;
 }
 
 type UploadRequest = FastifyRequest<{ Querystring: { kind?: string; name?: string } }>;
@@ -68,6 +72,9 @@ export function uploadRoutes(d: UploadDeps): FastifyPluginAsync {
       holding.add(req);
       reply.removeHeader('connection');
     }
+
+    // 发给远程机器上 agent 的附件要存在那台机器上：登录和大小检查通过后转过去
+    app.addHook('preHandler', machineProxy(d));
 
     app.post<{ Querystring: { kind?: string; name?: string } }>('/api/uploads', {
       onRequest: guard,

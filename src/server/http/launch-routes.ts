@@ -20,6 +20,7 @@ import type { ApiDeps } from './api-routes.js';
 import { requireSameOrigin, requireSession } from './guard.js';
 import { OperationError, OperationReceipts } from './operations.js';
 import { errorLog } from '../errlog.js';
+import { machineProxy } from '../machines/proxy.js';
 
 const LABEL_MAX = 40;
 const SESSIONS_PER_GROUP = 50;
@@ -59,6 +60,7 @@ export function launchRoutes(d: ApiDeps & { launch: LaunchDeps }): FastifyPlugin
     app.addHook('onClose', async () => receipts.flush());
     app.addHook('preHandler', requireSession(d));
     app.addHook('preHandler', requireSameOrigin(d.config));
+    app.addHook('preHandler', machineProxy(d));
 
     const log = d.errorLog ?? errorLog;
     app.setErrorHandler((err, req, reply) => {

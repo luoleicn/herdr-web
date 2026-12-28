@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import type WebSocket from 'ws';
 import type { ScreenSnapshot, ServerMsg, ShownPage } from '../../shared/types.js';
 import type { AgentService } from '../agents/service.js';
 import type { TranscriptRef } from '../agents/locate.js';
@@ -18,10 +17,38 @@ import { errorLog } from '../errlog.js';
 
 const WATCH_CONCURRENCY = 4;
 
+/** 实时连接用到的那部分 WebSocket 接口。远程机器上的助手进程没有 WebSocket，用网关连过来的流代替。 */
+export interface LiveSocket {
+  readonly OPEN: number;
+  readonly readyState: number;
+  readonly bufferedAmount: number;
+  on(event: 'pong' | 'close' | 'error', listener: () => void): unknown;
+  on(event: 'message', listener: (data: unknown) => void): unknown;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  terminate(): void;
+  ping(): void;
+}
+
+/** 在看远程机器上的窗格：订阅转给那台机器的助手进程，由它推送内容。 */
+export interface RemoteWatch {
+  machine: string;
+  /** 手机发来的窗格 ID，带机器名。 */
+  paneId: string;
+  /** 转给助手进程的订阅消息，窗格 ID 已去掉机器名。 */
+  message: string;
+  relay: { send(line: string): void; close(): void } | null;
+  /** 订阅已经送到过。之后断线时手机的读取位置可能已经前进，恢复后要让它重新加载。 */
+  delivered: boolean;
+}
+
 export interface Client {
-  socket: WebSocket;
+  socket: LiveSocket;
   token: string | null;
+  /** 是否接收 agent 列表。网关替手机订阅远程窗格时不需要：列表由网关自己取来合并。 */
+  feed: boolean;
   watch: Watch | null;
+  remote: RemoteWatch | null;
   alive: boolean;
   messages: number;
   messageWindow: number;

@@ -3,7 +3,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join, isAbsolute } from 'node:path';
-import { loadConfig, defaultConfigPath, expandHome } from '../../src/server/config.js';
+import { loadConfig, loadSatelliteConfig, defaultConfigPath, expandHome } from '../../src/server/config.js';
 
 const example = readFileSync(new URL('../../config.example.toml', import.meta.url), 'utf8');
 
@@ -105,6 +105,48 @@ describe('config', () => {
     const c = testConfig((t) => t.replace('https://example.com', 'https://example.com:8443'));
     expect(c.rpId).toBe('example.com');
     expect(c.server.tlsListen).toBe('8443');
+  });
+
+  it('reads remote machines, defaulting the ssh target to the name', () => {
+    expect(loadConfig(writeTmp(example)).machines).toEqual([]);
+    const c = loadConfig(writeTmp(`${example}
+[[machines]]
+name = "build-box"
+[[machines]]
+name = "gpu-box"
+ssh = "me@gpu.example.com"
+node = "/opt/node/bin/node"
+[[machines]]
+name = "bare-box"
+node = "bundled"
+`));
+    expect(c.machines).toEqual([
+      { name: 'build-box', ssh: 'build-box' },
+      { name: 'gpu-box', ssh: 'me@gpu.example.com', node: '/opt/node/bin/node' },
+      { name: 'bare-box', ssh: 'bare-box', node: 'bundled' },
+    ]);
+  });
+
+  it.each([
+    ['name = "bad~name"', 'machines.name'],
+    ['name = "build-box"\nssh = "-oProxyCommand=touch /tmp/x"', 'machines.ssh'],
+    ['name = "build-box"\nssh = "host; rm -rf ~"', 'machines.ssh'],
+    ['name = "build-box"\nnode = "node; rm -rf ~"', 'machines.node'],
+    ['name = "build-box"\n[[machines]]\nname = "build-box"', 'duplicate'],
+  ])('rejects an unsafe or repeated machine entry (%s)', (entry, message) => {
+    expect(() => loadConfig(writeTmp(`${example}\n[[machines]]\n${entry}\n`))).toThrow(message);
+  });
+
+  it('runs the remote helper without a config file, in directories of its own', () => {
+    const c = loadSatelliteConfig(join(mkdtempSync(join(tmpdir(), 'hw-sat-')), 'missing.toml'));
+    expect(c.herdr.socket).toBe(join(homedir(), '.config/herdr/herdr.sock'));
+    expect(c.paths.dataDir).toBe(join(homedir(), '.config/herdr-web-satellite'));
+    expect(c.paths.stateDir).toBe(join(homedir(), '.local/state/herdr-web-satellite'));
+    expect(c.paths.uploadDir).toContain('herdr-web-satellite-');
+    expect(c.machines).toEqual([]);
+    const moved = loadSatelliteConfig(writeTmp('[herdr]\nsocket = "/run/herdr.sock"\n[paths]\nclaude_projects = "/data/claude"\n'));
+    expect(moved.herdr.socket).toBe('/run/herdr.sock');
+    expect(moved.paths.claudeProjects).toBe('/data/claude');
   });
 
   it('reads launch.agents and rejects unknown kinds', () => {

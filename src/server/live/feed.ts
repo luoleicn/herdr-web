@@ -5,6 +5,7 @@ export class AgentFeed {
   private snapshot: AgentsSnapshot | null = null;
   private full: string | null = null;
   private layoutKey = '';
+  private machinesKey = 'null';
   private fingerprints = new Map<string, string>();
   agents = new Map<string, AgentSummary>();
 
@@ -16,12 +17,14 @@ export class AgentFeed {
   }
 
   update(next: AgentsSnapshot): string | null {
-    const fresh = this.snapshot?.herdr !== next.herdr || this.snapshot.displayName !== next.displayName;
+    const machinesKey = JSON.stringify(next.machines ?? null);
+    const fresh = this.snapshot?.herdr !== next.herdr || this.snapshot.displayName !== next.displayName ||
+      machinesKey !== this.machinesKey;
     const changed: AgentSummary[] = [];
     const agents = new Map<string, AgentSummary>();
     const fingerprints = new Map<string, string>();
-    const layout = next.groups.map(({ workspaceId, label, agents: rows }) => ({
-      workspaceId, label, panes: rows.map((a) => {
+    const layout = next.groups.map(({ workspaceId, label, machine, agents: rows }) => ({
+      workspaceId, label, ...(machine ? { machine } : {}), panes: rows.map((a) => {
         const key = JSON.stringify(a);
         agents.set(a.paneId, a);
         fingerprints.set(a.paneId, key);
@@ -36,6 +39,7 @@ export class AgentFeed {
     this.snapshot = next;
     this.full = null;
     this.layoutKey = layoutKey;
+    this.machinesKey = machinesKey;
     this.fingerprints = fingerprints;
     this.agents = agents;
     if (fresh || changed.length === agents.size) return this.initial();

@@ -47,3 +47,12 @@ agy_brain = "~/.gemini/antigravity-cli/brain"
 # 可改为按需启动的 systemd 用户任务，网关仍保留 NoNewPrivileges。
 # [usage]
 # runner = "systemd-user"
+
+# 远程机器：这些机器上 herdr 里的 agent 也显示在手机上，和本机的一样可以看对话、发消息。
+# 网关通过 ssh 连过去，不需要在远程机器上开端口，也不用在那边手动装东西。加好后运行 herdr-web machine-setup <name>。
+# [[machines]]
+# name = "build-box"                    # 手机上显示的名称（字母、数字、. _ -）
+# ssh = "build-box"                     # ssh 目标，省略时同 name；端口、用户和密钥写在 ~/.ssh/config 里
+# 默认先用那台机器上已有的 Node（22.13 或更新），没有就由安装命令配一份放在助手程序自己的目录里。
+# node = "/usr/local/bin/node"         # 指定用哪个 Node
+# node = "bundled"                      # 或者不用那边原有的，总是用配过去的
