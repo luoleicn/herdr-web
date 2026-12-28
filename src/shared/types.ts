@@ -223,6 +223,8 @@ export type ChatItem = (
   /** textToken：很长的消息只带开头，全文点开时用它读取。 */
   | { kind: 'user'; id: string; ts: number | null; text: string; excerpt?: true; midTurn?: true; textToken?: string }
   | { kind: 'assistant'; id: string; ts: number | null; markdown: string; excerpt?: true; followUp?: true }
+  /** agent 干活途中的进度小结，不是正式回复：不算这一轮的回答，也不进首页预览。 */
+  | { kind: 'note'; id: string; ts: number | null; text: string }
   /** 上下文压缩后写进记录的摘要：不是用户发的，默认收起。 */
   | { kind: 'compact'; id: string; ts: number | null; text: string; excerpt?: true; textToken?: string }
   | {

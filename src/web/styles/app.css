@@ -438,6 +438,10 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .diff-cut { font-size: 11px; color: var(--muted); padding: 0 4px; }
 
 /* 压缩上下文留下的摘要：一行分隔线，点开看 */
+/* 干活途中的进度小结：比正式回复小一号、颜色浅，夹在工具行之间也分得清 */
+.progress-note { font-size: 13px; line-height: 1.55; color: var(--muted); }
+.progress-note .ai.folded { max-height: 6.2em; overflow: hidden; }
+.progress-note button { padding: 2px 0; font-size: 12.5px; color: var(--accent); }
 .compact { display: flex; flex-direction: column; }
 .compact > .div { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 0; }
 .compact > .div::before, .compact > .div::after { content: ''; flex: 1; border-top: 1px solid var(--line); }

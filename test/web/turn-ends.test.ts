@@ -18,6 +18,13 @@ describe('turnEnds', () => {
     });
   });
 
+  it('keeps progress notes inside the turn', () => {
+    const note = (id: string, ts: number): ChatItem => ({ kind: 'note', id, ts, text: '合成小结' });
+    expect(ends([user('u1', 100), note('n1', 105), tool('t1', 110), note('n2', 120), reply('a1', 130)])).toEqual({
+      a1: { startedAt: 100, at: 130, startOnly: false },
+    });
+  });
+
   it('leaves the last turn open until it has settled', () => {
     expect(ends([user('u1', 100), reply('a1', 110), user('u2', 200), reply('a2', 210)], false)).toEqual({
       a1: { startedAt: 100, at: 110, startOnly: false },

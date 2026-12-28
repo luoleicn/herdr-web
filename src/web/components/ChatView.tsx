@@ -102,6 +102,20 @@ const UserMessage = memo(({ id, text: head, userPrompt, flash, paneId = '', toke
   );
 });
 
+/** 进度小结一般一两句话，直接显示；超过这么多字的先折叠。 */
+const NOTE_FOLD_CHARS = 400;
+
+const ProgressNote = memo(({ id, text }: { id: string; text: string }) => {
+  const [open, setOpen] = useState(false);
+  const long = text.length > NOTE_FOLD_CHARS;
+  return (
+    <div class="progress-note" data-item-id={id}>
+      <div class={long && !open ? 'ai folded' : 'ai'} dangerouslySetInnerHTML={{ __html: renderMarkdown(text) }} />
+      {long && <button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t('showLess') : t('showAll')}</button>}
+    </div>
+  );
+});
+
 /** 压缩上下文留下的摘要很长：只占一行，点开才显示。 */
 function CompactNote({ id, text, paneId = '', token, onReload }: { id: string; text: string } & FullTextProps) {
   const [open, setOpen] = useState(false);
@@ -419,6 +433,7 @@ export function ChatView(props: {
                 <ChatImages images={it.images} paneId={props.paneId} />
               </div> : <AssistantMessage id={it.id} markdown={messageExcerpt(it.markdown, it.excerpt)} />
             )}
+            {it.kind === 'note' && <ProgressNote id={it.id} text={it.text} />}
             {it.kind === 'compact' && (
               <CompactNote id={it.id} text={messageExcerpt(it.text, it.excerpt)} paneId={props.paneId} token={it.textToken} onReload={reload} />
             )}

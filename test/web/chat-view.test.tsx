@@ -240,6 +240,31 @@ describe('ChatView long user message', () => {
   });
 });
 
+describe('ChatView progress notes', () => {
+  const show = (text: string) => render(<ChatView paneId="fixture" before={null} onLoadOlder={async () => {}} items={[
+    { kind: 'user', id: 'u1', ts: null, text: '合成提问' }, { kind: 'note', id: 'n1', ts: null, text },
+    { kind: 'assistant', id: 'a1', ts: null, markdown: '合成回复' },
+  ]} />);
+
+  it('shows a note between tool rows, apart from replies', () => {
+    const view = show('测试通过，接着看 `main` <img src=x onerror=alert(1)>');
+    const note = view.container.querySelector('.progress-note')!;
+    expect(note.textContent).toContain('测试通过，接着看 main');
+    expect(note.querySelector('code')!.textContent).toBe('main');
+    expect(note.querySelector('[onerror]')).toBeNull();
+    expect(note.querySelector('button')).toBeNull();
+    expect(view.container.querySelectorAll('.msgs > .ai')).toHaveLength(1);
+  });
+
+  it('folds an unusually long note', () => {
+    const view = show('长'.repeat(500));
+    expect(view.container.querySelector('.progress-note .ai.folded')).not.toBeNull();
+    fireEvent.click(view.getByRole('button', { name: '展开全文' }));
+    expect(view.container.querySelector('.progress-note .ai.folded')).toBeNull();
+    expect(view.getByRole('button', { name: '收起' })).toBeTruthy();
+  });
+});
+
 describe('ChatView message sent only in part', () => {
   afterEach(() => vi.restoreAllMocks());
   const head = Array.from({ length: 20 }, (_, i) => `合成第 ${i + 1} 行`).join('\n');

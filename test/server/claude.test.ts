@@ -17,15 +17,18 @@ const records = readFileSync(resolve(import.meta.dirname, '../fixtures/claude/se
 describe('claude transcript', () => {
   it('parses basic session', () => {
     const items = parseClaudeRecords(records);
-    expect(items.map((i) => i.kind)).toEqual(['user', 'assistant', 'tool', 'tool', 'tool']);
+    expect(items.map((i) => i.kind)).toEqual(['user', 'note', 'assistant', 'tool', 'tool', 'tool']);
     expect(items[0]).toMatchObject({ kind: 'user', text: '把旧的构建产物清掉，重新跑一遍端到端测试' });
-    expect(items[1]).toMatchObject({ kind: 'assistant', markdown: '好的。先清理 `dist/`。' });
+    expect(items[1]).toMatchObject({ kind: 'note', text: "plan" });
+    expect(items[2]).toMatchObject({ kind: 'assistant', markdown: '好的。先清理 `dist/`。' });
     expect(items[0]!.ts).toBe(Date.parse('2026-12-05T05:52:01.000Z'));
   });
 
   it('tool summaries and status', () => {
     const tools = parseClaudeRecords(records).filter((i) => i.kind === 'tool');
-    expect(tools[0]).toMatchObject({ id: 'tu1', summary: 'Bash · rm -rf dist', status: 'ok', output: 'done' });
+    expect(tools[0]).toMatchObject({ id: 'tu1', summary: 'Bash · clean', status: 'ok', output: 'done' });
+    // 折叠行显示说明，命令仍在点开后的输入里
+    expect((tools[0] as { input: string }).input).toContain('rm -rf dist');
     expect(tools[1]).toMatchObject({ id: 'tu2', summary: 'Read · config.ts', status: 'error', output: 'x' });
     expect(tools[2]).toMatchObject({ id: 'tu3', summary: 'Grep · TODO', status: 'pending', output: null });
   });
@@ -41,7 +44,34 @@ describe('claude transcript', () => {
     const b = parseClaudeRecords(records).map((i) => i.id);
     expect(a).toEqual(b);
     expect(a[0]).toBe('u-1');
-    expect(a[1]).toBe('a-3#0');
+    expect(a[1]).toBe('a-2#0');
+    expect(a[2]).toBe('a-3#0');
+  });
+
+  it('prefers what the agent says a command does over the command itself', () => {
+    expect(toolSummary('Bash', { command: 'ssh host bash -s', description: '更新配置并重启\n第二行' })).toBe('Bash · 更新配置并重启');
+    expect(toolSummary('Bash', { command: 'npm test', description: '  ' })).toBe('Bash · npm test');
+    expect(toolSummary('Bash', { command: 'npm test', description: 7 })).toBe('Bash · npm test');
+    expect(toolSummary('Bash', { command: 'x', description: '长'.repeat(120) })).toBe(`Bash · ${'长'.repeat(100)}…`);
+    expect(toolSummary('Agent', { description: '查找用法', prompt: '…' })).toBe('Agent · 查找用法');
+    // 其他工具的 description 可能是要写进去的正文，不当作说明
+    expect(toolSummary('mcp__tracker__create_issue', { description: '正文' })).toBe('mcp__tracker__create_issue');
+  });
+
+  it('shows progress notes, skips empty ones, and leaves them out of summaries', () => {
+    const block = (uuid: string, content: unknown[]) =>
+      ({ type: 'assistant', uuid, timestamp: '2026-12-05T08:00:00.000Z', isSidechain: false, message: { role: 'assistant', content } });
+    const recs = [
+      block('n1', [{ type: 'thinking', thinking: '', signature: 'x' }]),
+      block('n2', [{ type: 'thinking', thinking: ' 测试通过，接着提交。\n', signature: 'x' }]),
+      block('n3', [{ type: 'redacted_thinking', data: 'x' }]),
+      block('n4', [{ type: 'thinking', thinking: '长'.repeat(5000), signature: 'x' }]),
+    ];
+    const items = parseClaudeRecords(recs);
+    expect(items.map((i) => i.id)).toEqual(['n2#0', 'n4#0']);
+    expect(items[0]).toEqual({ kind: 'note', id: 'n2#0', ts: Date.parse('2026-12-05T08:00:00.000Z'), text: '测试通过，接着提交。' });
+    expect((items[1] as { text: string }).text).toBe(`${'长'.repeat(4000)}…`);
+    expect(parseClaudeRecords(recs, undefined, false, undefined, true)).toEqual([]);
   });
 
   it('prompt detection', () => {

@@ -14,6 +14,8 @@ const WRAPPER_PREFIXES = ['<command-', '<local-command-', '<system-reminder>', '
 const NAME_LIMIT = 120;
 const INPUT_LIMIT = 4000;
 const OUTPUT_LIMIT = 8000;
+/** 进度小结通常一两句话；这个上限只防意外写进来的长篇内容。 */
+const NOTE_LIMIT = 4000;
 
 function isObj(v: unknown): v is Obj {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -53,10 +55,15 @@ export function toolSummary(name: string, input: Record<string, unknown>): strin
     case 'Bash':
     case 'exec_command':
     case 'shell': {
+      // agent 附的说明比命令原文好懂；命令点开这一行能看到
       const cmd = pick('command') || pick('cmd');
-      detail = truncate(firstLine(cmd), 60);
+      detail = truncate(firstLine(pick('description')), 100) || truncate(firstLine(cmd), 60);
       break;
     }
+    case 'Agent':
+    case 'Task':
+      detail = truncate(firstLine(pick('description')), 100);
+      break;
     case 'Read':
     case 'Edit':
     case 'Write':
@@ -218,6 +225,10 @@ export function parseClaudeRecords(records: unknown[], offsets?: number[], inclu
         };
         tools.set(b.id, tool);
         items.push(tool);
+      } else if (b.type === 'thinking') {
+        // Claude Code 把干活途中给用户看的进度小结记成 thinking。没有文字的只是占位，跳过
+        const text = typeof b.thinking === 'string' ? b.thinking.trim() : '';
+        if (text && !summaryOnly) items.push({ kind: 'note', id: `${uuid}#${idx}`, ts: when, text: truncate(text, NOTE_LIMIT) });
       } else if (b.type === 'text' || b.type === 'image') {
         const markdown = typeof b.text === 'string' ? b.text : '';
         const images = readImages?.(rec, offsets?.[index], idx);
