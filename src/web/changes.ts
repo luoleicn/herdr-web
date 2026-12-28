@@ -1,6 +1,6 @@
 // 「改动」页和对话里 diff 显示用到的小工具。
-import { startsTurnText } from '../shared/turn';
 import { t } from './locale';
+import { startsTurn } from './turn-ends';
 import type { ChatItem, DiffHunk } from '../shared/types';
 
 /** agent 工作目录里的文件显示相对路径，其他的显示原路径。 */
@@ -24,7 +24,7 @@ export function editCounts(
   tailDropped = false,
 ): { files: number; added: number; removed: number } | null {
   if (tailDropped) return null;
-  const start = items.findLastIndex((i) => i.kind === 'user' && !i.midTurn && (startsTurnText(i.text) || !!i.images?.length || !!i.files?.length));
+  const start = items.findLastIndex(startsTurn);
   if (start < 0 && (before !== null || trimmed)) return null;
   const files = new Set<string>();
   let added = 0;

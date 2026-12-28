@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, cleanup, fireEvent } from '@testing-library/preact';
 import { useState } from 'preact/hooks';
 import { ChatView } from '../../src/web/components/ChatView.js';
+import { language } from '../../src/web/locale.js';
 import type { ChatItem } from '../../src/shared/types.js';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -235,5 +236,76 @@ describe('ChatView long user message', () => {
     const view = show(lines(12));
     expect(view.queryByRole('button', { name: '展开全文' })).toBeNull();
     expect(view.container.querySelector('.me.folded')).toBeNull();
+  });
+});
+
+describe('ChatView turn end time', () => {
+  const at = (day: number, hour: number, minute: number) => new Date(2030, 4, day, hour, minute).getTime();
+  const turn = (start: number, end: number): ChatItem[] => [
+    { kind: 'user', id: 'u1', ts: start, text: '合成提问' },
+    { kind: 'assistant', id: 'a1', ts: end, markdown: '合成回复' },
+  ];
+  const labels = (c: Element) => [...c.querySelectorAll('.turn-end')].map((n) => n.textContent);
+  const show = (items: ChatItem[], props: Partial<Parameters<typeof ChatView>[0]> = {}) =>
+    render(<ChatView paneId="fixture" items={items} before={null} settled onLoadOlder={async () => {}} {...props} />).container;
+
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: at(20, 18, 0) }); });
+  afterEach(() => { vi.useRealTimers(); language.value = 'zh'; });
+
+  it('shows the end time under the last reply', () => {
+    const c = show(turn(at(20, 14, 26), at(20, 14, 32)));
+    expect(labels(c)).toEqual(['14:32 结束']);
+    expect(c.querySelector('[data-item-id="a1"]')!.nextElementSibling!.className).toContain('turn-end');
+  });
+
+  it('adds the day only when the turn ended on a later day or its question is not loaded', () => {
+    expect(labels(show(turn(at(18, 9, 0), at(18, 9, 5))))).toEqual(['09:05 结束']);
+    cleanup();
+    expect(labels(show(turn(at(18, 23, 50), at(19, 0, 12))))).toEqual(['5月19日 00:12 结束']);
+    cleanup();
+    expect(labels(show(turn(at(19, 23, 50), at(20, 0, 12))))).toEqual(['今天 00:12 结束']);
+    cleanup();
+    expect(labels(show(turn(at(18, 9, 0), at(18, 9, 5)).slice(1)))).toEqual(['5月18日 09:05 结束']);
+  });
+
+  it('waits until the agent has finished', () => {
+    const items = turn(at(20, 14, 26), at(20, 14, 32));
+    expect(labels(show(items, { settled: false }))).toEqual([]);
+    cleanup();
+    expect(labels(show([...items, { kind: 'user', id: 'u2', ts: at(20, 15, 0), text: '下一个合成提问' }], { settled: false }))).toEqual(['14:32 结束']);
+  });
+
+  it('does not date the last turn while its newest messages are not loaded', () => {
+    const items = turn(at(20, 14, 26), at(20, 14, 32));
+    expect(labels(show(items, { tailDropped: true }))).toEqual([]);
+    cleanup();
+    expect(labels(show(items, { newer: true }))).toEqual([]);
+  });
+
+  it('says the time is approximate when only the start of the last step is recorded', () => {
+    const items = turn(at(20, 14, 26), at(20, 14, 32));
+    expect(labels(show(items, { startTimesOnly: true }))).toEqual(['约 14:32 结束']);
+    cleanup();
+    expect(labels(show([...items, { kind: 'tool', id: 't1', ts: at(20, 14, 40), name: 'Bash', summary: 'npm test', status: 'ok', input: '', output: null }])))
+      .toEqual(['约 14:40 结束']);
+    cleanup();
+    language.value = 'en';
+    expect(labels(show(items, { startTimesOnly: true }))).toEqual(['Ended around 14:32']);
+    cleanup();
+    expect(labels(show(items))).toEqual(['Ended 14:32']);
+  });
+
+  it('stays at the bottom when the end time appears', () => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get() { return 700; } });
+    try {
+      const items = turn(at(20, 14, 26), at(20, 14, 32));
+      const view = render(<ChatView paneId="fixture" items={items} before={null} settled={false} onLoadOlder={async () => {}} />);
+      const box = view.container.querySelector('.msgs') as HTMLElement;
+      box.scrollTop = 0;
+      view.rerender(<ChatView paneId="fixture" items={items} before={null} settled onLoadOlder={async () => {}} />);
+      expect(box.scrollTop).toBe(700);
+    } finally {
+      delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollHeight;
+    }
   });
 });

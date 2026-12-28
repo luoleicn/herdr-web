@@ -316,6 +316,8 @@ export function AgentDetail(props: AgentContext) {
             items={store.items.value}
             pinnedQuestion={terminal.preview?.id}
             before={store.before.value}
+            settled={ready}
+            startTimesOnly={kind === 'agy'}
             trimmed={store.trimmed.value}
             transcriptLimited={store.transcriptLimited.value}
             newer={store.newer.value}

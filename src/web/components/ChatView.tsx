@@ -5,6 +5,7 @@ import { memo } from 'preact/compat';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ChatItem } from '../../shared/types';
 import { renderMarkdown, renderMessageText } from '../markdown';
+import { turnEnds, type TurnEnd } from '../turn-ends';
 import { ToolDetailCache, ToolRow } from './ToolRow';
 import { ChatImages } from './ChatImages';
 
@@ -104,17 +105,30 @@ function captureAnchor(box: HTMLElement, before: number): ScrollAnchor {
 
 const monthName = new Intl.DateTimeFormat('en', { month: 'short' });
 
+function sameDay(a: number, b: number): boolean {
+  return new Date(a).toDateString() === new Date(b).toDateString();
+}
+
+function clock(ts: number): string {
+  const d = new Date(ts);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 function timeLabel(ts: number | null): string {
   if (ts === null) return '';
   const d = new Date(ts);
-  const p = (n: number) => String(n).padStart(2, '0');
-  const today = new Date();
-  const sameDay = d.toDateString() === today.toDateString();
-  const day = sameDay ? t('today') : t('monthDay', {
+  const day = sameDay(ts, Date.now()) ? t('today') : t('monthDay', {
     month: language.value === 'en' ? monthName.format(d) : d.getMonth() + 1,
     day: d.getDate(),
   });
-  return `${day} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return `${day} ${clock(ts)}`;
+}
+
+/** 提问上方已有日期，同一天结束的只写时刻。看不到提问时，不是今天的要带上日期。 */
+function endLabel(end: TurnEnd, startTimesOnly: boolean): string {
+  const time = sameDay(end.at, end.startedAt ?? Date.now()) ? clock(end.at) : timeLabel(end.at);
+  return t(startTimesOnly || end.startOnly ? 'turnEndedAround' : 'turnEnded', { time });
 }
 
 function messageExcerpt(text: string, excerpt: true | undefined): string {
@@ -129,6 +143,10 @@ export function ChatView(props: {
   pinnedQuestion?: string;
   before: number | null;
   footer?: ComponentChildren;
+  /** agent 已停下来：最后一轮也可以标出结束时间。 */
+  settled?: boolean;
+  /** 记录里只有每一步开始的时间（AGY），结束时间写成「约」。 */
+  startTimesOnly?: boolean;
   trimmed?: boolean;
   transcriptLimited?: boolean;
   /** 有新消息因窗口已满没能显示：停在底部时自动重新加载最新一页，否则给出按钮。 */
@@ -147,6 +165,9 @@ export function ChatView(props: {
   reloadRef.current = props.onReload;
   const reload = useCallback(() => reloadRef.current?.(), []);
   const detailCache = useMemo(() => new ToolDetailCache(), [props.paneId]);
+  // 窗口末尾还有没显示的消息时，看到的最后一条不是这一轮的结尾
+  const lastSettled = Boolean(props.settled && !props.newer && !props.tailDropped);
+  const ends = useMemo(() => turnEnds(props.items, lastSettled), [props.items, lastSettled]);
   const box = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -237,7 +258,7 @@ export function ChatView(props: {
       el.scrollTop = el.scrollHeight;
     }
     first.current = false;
-  }, [props.items, props.before, props.footer, props.pinnedQuestion, props.jumpTarget]);
+  }, [props.items, props.before, props.footer, props.pinnedQuestion, props.jumpTarget, lastSettled]);
 
   useEffect(() => {
     if (props.newer && stick.current) props.onReload?.();
@@ -302,6 +323,7 @@ export function ChatView(props: {
         if (divider) lastDivider = divider;
         const isUserPrompt = it.kind === 'user' && !it.midTurn;
         const isFlashing = flashId === it.id;
+        const end = ends.get(it.id);
         return (
           <Fragment key={it.id}>
             {divider && <div class="div">{divider}</div>}
@@ -330,6 +352,7 @@ export function ChatView(props: {
             )}
             {it.kind === 'compact' && <CompactNote id={it.id} text={messageExcerpt(it.text, it.excerpt)} />}
             {it.kind === 'tool' && <ToolRow item={it} paneId={props.paneId} cache={detailCache} onReload={reload} />}
+            {end && <div class="div turn-end">{endLabel(end, props.startTimesOnly === true)}</div>}
           </Fragment>
         );
       })}

@@ -102,6 +102,8 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .index-btn.on { background: var(--card); box-shadow: var(--shadow); color: var(--accent); }
 .msgs { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 8px 16px 12px; display: flex; flex-direction: column; gap: 10px; font-size: 14.5px; line-height: 1.6; overscroll-behavior: contain; }
 .div { text-align: center; font-size: 11px; color: var(--muted); padding: 4px 0; }
+/* 紧跟在这一轮最后一条内容下面，和回复左对齐 */
+.div.turn-end { text-align: left; margin-top: -6px; padding: 0; }
 .working-bubble { align-self: flex-start; display: flex; align-items: center; gap: 8px; padding: 7px 11px; border-radius: 14px;
   background: var(--card2); color: var(--code-fg); font-size: 12.5px; }
 .working-dots { display: flex; align-items: center; gap: 3px; flex-shrink: 0; color: var(--accent); }

@@ -253,6 +253,8 @@ export const messages = {
   jumpFailed: ['跳转失败，请重试', 'Couldn\'t jump to that prompt. Try again.'],
   today: ['今天', 'Today'],
   monthDay: ['{month}月{day}日', '{month} {day}'],
+  turnEnded: ['{time} 结束', 'Ended {time}'],
+  turnEndedAround: ['约 {time} 结束', 'Ended around {time}'],
   openFullImage: ['打开原图', 'Open full image'],
   openNamedImage: ['打开原图：{name}', 'Open full image: {name}'],
   imageUnavailable: ['图片暂不可用', 'Image unavailable'],

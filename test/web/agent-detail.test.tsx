@@ -121,6 +121,31 @@ describe('AgentDetail', () => {
     expect(page.queryByText('terminal output')).toBeNull();
   });
 
+  it('shows when the last turn ended only after the agent has finished', async () => {
+    const start = new Date(2030, 4, 20, 14, 26).getTime();
+    const items = [
+      { kind: 'user', id: 'u1', ts: start, text: '合成提问' },
+      { kind: 'assistant', id: 'a1', ts: start + 6 * 60_000, markdown: '合成回复' },
+    ];
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      mode: 'chat', items, before: null, end: 42, transcriptId: 'fixture', agentId: 'agent',
+    }), { headers: { 'content-type': 'application/json' } })));
+    const live = liveStub();
+    const show = (p: Partial<Parameters<typeof summary>[0]>) => <AgentDetail paneId="w1:p1" live={live} agent={summary({ paneId: 'w1:p1', ...p })} />;
+    const page = render(show({ status: 'working' }));
+    await page.findByText('合成回复');
+    const label = () => page.container.querySelector('.turn-end')?.textContent;
+    expect(label()).toBeUndefined();
+    page.rerender(show({ status: 'blocked' }));
+    expect(label()).toBeUndefined();
+    page.rerender(show({ status: 'done' }));
+    expect(label()).toBe('14:32 结束');
+    page.rerender(show({ status: 'idle', kind: 'codex' }));
+    expect(label()).toBe('14:32 结束');
+    page.rerender(show({ status: 'idle', kind: 'agy' }));
+    expect(label()).toBe('约 14:32 结束');
+  });
+
   it('shows pause state and resumes on tap', async () => {
     stubFetch();
     const live = liveStub();
