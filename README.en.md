@@ -20,6 +20,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 - [How it works and security](#how-it-works-and-security)
 - [Deployment](#deployment)
 - [Set up agents on the workstation](#set-up-agents-on-the-workstation)
+- [Agents on remote machines](#agents-on-remote-machines)
 - [Use it on your phone](#use-it-on-your-phone)
 - [Maintenance](#maintenance)
 - [Configuration reference](#configuration-reference)
@@ -37,6 +38,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 - **Messages and interrupts.** Continue a conversation or interrupt a running agent. Unsent text is saved on the phone for each agent, so it survives a confirmation prompt, switching pages or the browser unloading the page. Signing out clears it.
 - **Queued input preview.** While Claude Code, Codex, or Antigravity CLI is running, pending follow-up or steering inputs (from either phone or workstation) appear in a compact bar above the composer and update automatically as they are absorbed or dequeued.
 - **New workspaces and agents.** Start a new task, or continue a recent Claude or Codex session.
+- **Remote machines.** Agents on other machines connected to herdr appear on the home screen. Read their chats, send messages, and answer their prompts like local ones.
 - **Images.** View screenshots and generated images from agent replies and tool results.
 - **Images and files from your phone.** Send a screenshot, photo, or log to an agent.
 - **Chinese or English interface, with themes.**
@@ -53,13 +55,14 @@ Phone browser ─HTTPS─▶ public server: nginx /herdr/ ─▶ 127.0.0.1:<REMO
 - **Passkey sign-in.** Sign in with Face ID or a fingerprint.
 - **Limited actions.** The gateway allows reading agent status and conversations, sending messages, responding to confirmation prompts, and interrupting an agent.
 - **Lightweight public server.** The server reuses nginx and SSH. The application, conversation history, and application state stay on the workstation.
+- **No open ports on remote machines.** The gateway starts a helper process on each remote machine over ssh and talks to it through its standard input and output. Sign-in happens on the gateway only, transcripts stay on the machine they belong to, and the gateway connects only while a phone is in use.
 - **Live updates on demand.** Each connection starts with a snapshot. A single card change sends just that card, with the new ordering when needed. The connection closes in the background. Connections and retries pause after 10 minutes of inactivity.
 - **Approval cards.** Chat receives changed cards only. Opening the terminal loads its history. The gateway rechecks the current screen before acting on a selection.
 - **Static assets.** The workstation precompresses assets with gzip during the build. The home page, chat and math renderer load separately. Browsers cache fingerprinted files for a year, revalidate the entry HTML and never cache API responses. Once the list is showing, the chat code downloads in the background. The workstation compresses larger JSON responses before sending them.
 
 Before you deploy, check these security assumptions:
 
-- Sending a message to an agent from your phone lets it run commands on your workstation. Treat access to herdr-web like SSH access.
+- Sending a message to an agent from your phone lets it run commands on your workstation. Treat access to herdr-web like SSH access. The same applies to every remote machine you configure.
 - Keep untrusted pages, user uploads, and apps with XSS vulnerabilities off the same origin as herdr-web. Use a dedicated subdomain if you can't guarantee that separation.
 - nginx terminates TLS on the public server, so that server can see traffic in plaintext. Use a server you trust.
 
@@ -234,6 +237,49 @@ The chat view detects references to local images in Claude Code, Codex, and AGY 
 
 The gateway accepts explicit image references within the project and within confirmed Codex and AGY session output directories. To allow a different screenshot directory, list it under `image_roots` in `[paths]`. PNG, JPEG, and WebP are supported. Local images are capped at 8 MiB and inline images at 1 MiB, subject to the existing transcript read limits.
 
+## Agents on remote machines
+
+herdr can connect to other machines with `herdr machine add`. Each of them runs its own herdr, so the gateway doesn't see their agents by default. List a machine in the configuration and its agents appear on the phone with the same features as local ones.
+
+Prerequisites:
+
+- herdr is running on the remote machine.
+- The workstation can `ssh` to the remote machine without a password, and already trusts its host key (sign in once by hand). When the gateway runs as a systemd user service, it can't use a key that asks for a passphrase.
+- You don't install anything on the remote machine by hand. It needs no domain, tunnel, separate phone pairing, open port, or ssh forwarding.
+
+1. Add the machine to `~/.config/herdr-web/config.toml`. `ssh` defaults to `name`. Set the port, user, and key in `~/.ssh/config`:
+
+   ```toml
+   [[machines]]
+   name = "build-box"
+   ssh = "build-box"
+   ```
+
+2. Install the helper on the remote machine, then check it:
+
+   ```bash
+   node dist/server/cli.js machine-setup
+   node dist/server/cli.js machines
+   ```
+
+   `machine-setup` copies the version the gateway is running, with its dependencies, to `~/.local/share/herdr-web-satellite` on the machine (about 45 MB) and starts it once to confirm it works. If the machine has Node 22.13 or later, the helper uses it. If not, the workstation downloads an official Node build and sends it along (about 120 MB, kept in the same directory; the system is left alone and the remote machine needs no internet access). The first run downloads Node and takes about a minute. Later runs send only what changed.
+
+3. Restart the gateway (`systemctl --user restart herdr-web`) and refresh the phone page.
+
+The home screen lists local workspaces first, then those of each remote machine, with the machine name next to the workspace title. When a machine has no agents to show, the home screen says why: still connecting, out of reach, helper out of date, or herdr not running there. You can choose the machine when creating a workspace. Attachments sent to a remote agent are stored on its machine.
+
+About Node:
+
+- The Node that `machine-setup` provides supports Linux and macOS on x64 and arm64. On other platforms, including musl-based systems such as Alpine, install Node on the machine yourself and set `node = "/path/to/node"` in the configuration.
+- To make the helper always use the Node it was given and leave the machine's own Node alone, set `node = "bundled"`.
+- If the workstation can't reach nodejs.org, set the `HERDR_WEB_NODE_MIRROR` environment variable to a mirror laid out like `https://nodejs.org/dist`. A download is used only if it matches the SHA-256 pinned in the repository.
+- If the files on the remote machine are damaged, or you want to send them again, run `machine-setup --force`.
+- To stop using a machine, delete `~/.local/share/herdr-web-satellite`, `~/.config/herdr-web-satellite`, and `~/.local/state/herdr-web-satellite` on it.
+
+Agents on a remote machine need the same [transcript setup](#set-up-agents-on-the-workstation), done under the account on that machine. If transcripts aren't in the default locations, create `~/.config/herdr-web-satellite/config.toml` on that machine with `[herdr]` and `[paths]` sections, written like the gateway's.
+
+The gateway connects to a remote machine only while a phone is in use. After 3 minutes without use it disconnects, and the helper process exits. From then on, every `npm run deploy` updates the machines after the new version goes live. If one can't be updated, the command says so and the home screen shows that machine as needing an update. Run `machine-setup` again. See the [design notes](docs/superpowers/specs/2026-12-28-herdr-web-remote-machines-design.md) (in Chinese).
+
 ## Use it on your phone
 
 ### Settings
@@ -328,7 +374,8 @@ To update, run `npm run deploy` in the source checkout on the workstation and re
 The new nginx template disables access logging and discards error logs for the herdr-web proxy and offline locations to keep directory paths and search terms off the public disk. Use the workstation gateway logs for diagnostics. Existing VPS installations can review the changes with `node dist/server/cli.js server-setup --print` and apply them following the deployment steps. Check the logs of any additional upstream proxies separately.
 
 - **Devices.** `devices` lists paired devices. `revoke <NAME>` removes a device and immediately invalidates its sessions.
-- **Audit log.** `~/.local/state/herdr-web/audit.log` records the action, target, and outcome. It rotates at 1 MiB and retains one previous file.
+- **Audit log.** `~/.local/state/herdr-web/audit.log` records the action, target, and outcome. It rotates at 1 MiB and retains one previous file. For an action on a remote machine, the gateway records the device, machine, and action, and that machine keeps its own entry in `~/.local/state/herdr-web-satellite/audit.log`.
+- **Remote machines.** `machines` checks whether each machine can be reached, has the helper installed, and has herdr running.
 - **Health checks.** `/herdr/healthz` checks gateway liveness. `/herdr/readyz` checks whether the workstation can reach a compatible Herdr instance and returns HTTP 503 when unavailable. The gateway caches recent checks for 10 seconds.
 - **Error log.** For unexpected failures, the gateway writes one line to `journalctl --user -u herdr-web`. The line names the place, error type, and error code, never the message. The gateway writes each kind of failure at most once a minute.
 
@@ -361,10 +408,13 @@ Keep deployment details in a local, untracked configuration file. The default pa
 | `[paths]` | `image_roots` | Extra image directories the phone may read. |
 | `[paths]` | `upload_dir` | Where attachments from the phone are stored. Defaults to the system temporary directory. If the service manager gives the gateway a private `/tmp`, choose a directory the agents can also read. |
 | `[launch]` | `agents` | A fixed list of agents the phone can start, such as `["claude", "codex"]`. Setting it turns off detection. |
+| `[[machines]]` | `name`, `ssh`, `node` | One remote machine: the name shown on the phone, the ssh target (defaults to the name), and which Node to use. When omitted, the helper uses the machine's own Node, or one that `machine-setup` provides if there is none. `"bundled"` always uses the provided one. A path selects a specific Node. Up to 8 machines. |
 
 ## Development
 
 Run `npm test` and `npm run typecheck`. Run `bash scripts/install-hooks.sh` once to enable the Git hooks. The staged-content and commit-message checks also read the local patterns in `private/leak-patterns.txt`. Before a push, the hooks check outgoing Git objects against built-in rules. A match reports only the source type.
+
+The Node version that `machine-setup` provides to remote machines is pinned in `src/server/machines/node-runtime.ts`. To upgrade it, run `node scripts/update-node-runtime.mjs <VERSION> --keyring <pubring.kbx>`. The script fetches the official checksum list, verifies the releaser's signature against the keyring from [nodejs/release-keys](https://github.com/nodejs/release-keys), and rewrites the file. Review the change before you commit it.
 
 The approval cards come from parsing the terminal screen. After Claude Code or Codex updates, run `node dist/server/cli.js capture-dialog <PANE>` while a prompt is open. The command saves the screen and its parse to `private/dialog-captures/`. Those files contain real conversation text and stay out of the repository. Then run `npx vitest run test/server/dialog-captures.test.ts` to check them. See `docs/superpowers/specs/2026-12-07-herdr-web-dialog-contract.md` for the workflow and design.
 

@@ -20,6 +20,7 @@
 - [工作原理与安全](#工作原理与安全)
 - [部署](#部署)
 - [在工作站配置 agent](#在工作站配置-agent)
+- [远程机器上的 agent](#远程机器上的-agent)
 - [在手机上使用](#在手机上使用)
 - [日常维护](#日常维护)
 - [配置参考](#配置参考)
@@ -37,6 +38,7 @@
 - **发消息和中断**：直接在手机上继续对话，或中断正在运行的 agent。没发出去的文字按 agent 保存在手机上，弹出确认卡片、换页或浏览器回收页面后都还在，退出登录时清除。
 - **排队输入预览**：Claude Code、Codex 和 Antigravity CLI 运行中，在输入框上方实时显示待处理的排队/补充消息（同步电脑端与手机端排队内容），被吸收或开始执行后自动同步到对话流。
 - **新建工作区和 agent**：开新任务，或「接着做」电脑上最近的 Claude、Codex 会话。
+- **远程机器**：herdr 接入的其他机器上的 agent 也显示在首页，和本机的一样看对话、发消息、处理确认。
 - **查看图片**：显示 agent 回复和工具结果里的截图、生成图。
 - **发送图片和文件**：把手机上的截图、照片或日志交给 agent。
 - **中英文界面和主题切换**。
@@ -53,13 +55,14 @@
 - **Passkey 登录**：用 Face ID 或指纹登录。
 - **白名单操作**：网关只放行读状态、读对话、发消息、处理确认框和中断。
 - **不给公网服务器加负担**：服务器只复用 nginx 和 SSH，应用、对话记录和应用状态都留在工作站。
+- **远程机器不开端口**：网关通过 ssh 在远程机器上启动一个助手进程，经它的标准输入输出通信。登录只在网关上做，远程机器上的对话记录留在那台机器上，有手机在用时才连接。
 - **按需传输**。连接和重连时获取完整列表，之后单张卡片变化时只传该卡片，排序或分组有变化时附带新顺序。页面进后台立即断开，连续 10 分钟没有操作会暂停连接和重试。
 - **确认卡片**。聊天视图只传变化的卡片，切到终端时才读取终端历史。提交选项前，网关仍会核对当前画面。
 - **静态资源**。工作站构建时生成 gzip 文件。首页、对话页和公式渲染器分别加载。带内容哈希的资源在浏览器缓存一年，入口 HTML 每次验证，API 响应禁止缓存。列表显示后在后台预先下载对话页代码。较大的 JSON 响应由工作站压缩后再传输。
 
 使用前请确认以下安全前提：
 
-- herdr-web 能让手机给 agent 发消息，等同于能在你的电脑上执行命令，请按 SSH 登录的级别对待它。
+- herdr-web 能让手机给 agent 发消息，等同于能在你的电脑上执行命令，请按 SSH 登录的级别对待它。配置了远程机器后，对那些机器也是一样。
 - 它和所在域名的其他页面**同源**：这个域名上不能有任何不可信内容（第三方脚本、用户上传、有 XSS 的应用）。做不到的话，给它单独一个子域名。
 - 公网服务器会看到明文流量（TLS 在 nginx 终止），必须是你信任的机器。
 
@@ -233,6 +236,49 @@ node dist/server/cli.js enroll
 
 默认允许读取明确引用的项目内图片，以及可确认属于当前会话的 Codex 和 AGY 产物。截图工具把图存到其他位置时，在 `[paths]` 中通过 `image_roots` 额外授权具体目录。支持 PNG、JPEG 和 WebP，本地图片上限为 8 MiB，内联图片上限为 1 MiB，同时受现有会话记录读取上限约束。
 
+## 远程机器上的 agent
+
+herdr 可以用 `herdr machine add` 接入别的机器。那些机器各自运行自己的 herdr，网关默认看不到它们的 agent。把机器写进配置后，它们的 agent 也显示在手机上，功能和本机的一样。
+
+前提：
+
+- 远程机器上的 herdr 正在运行。
+- 工作站能免密码 `ssh` 到远程机器，主机密钥已经信任（先手动登录一次）。网关以 systemd 用户服务运行时用不了需要输口令的密钥。
+- 远程机器上不用手动装任何东西，也不需要域名、隧道、单独绑定手机、开端口或允许 ssh 转发。
+
+1. 在 `~/.config/herdr-web/config.toml` 里加上机器。`ssh` 省略时和 `name` 相同，端口、用户和密钥写在 `~/.ssh/config` 里：
+
+   ```toml
+   [[machines]]
+   name = "build-box"
+   ssh = "build-box"
+   ```
+
+2. 把助手程序装到远程机器上，再检查一遍：
+
+   ```bash
+   node dist/server/cli.js machine-setup
+   node dist/server/cli.js machines
+   ```
+
+   `machine-setup` 把网关正在用的这一版程序和依赖传到那台机器的 `~/.local/share/herdr-web-satellite`（约 45 MB），并启动一次确认能用。那台机器上有 Node 22.13 或更新的版本就直接用；没有的话，工作站下载一份官方的 Node 一起传过去（约 120 MB，放在同一个目录里，不改系统环境，远程机器不用联网）。第一次要下载，大约一分钟；之后只传有变化的部分。
+
+3. 重启网关（`systemctl --user restart herdr-web`），刷新手机页面。
+
+首页先列本机的工作区，再列各台远程机器的，远程工作区的标题旁标着机器名。机器没有 agent 可显示时，首页写明原因：正在连接、连不上、助手程序需要更新，或那台机器上的 herdr 没有运行。新建工作区时可以选机器；发给远程 agent 的附件存在那台机器上。
+
+关于 Node：
+
+- 自动配的 Node 支持 Linux 和 macOS 的 x64、arm64。其他平台（包括 Alpine 这类用 musl 的系统）先在那台机器上装好 Node，再在配置里写 `node = "/路径/node"`。
+- 想让助手程序总是用配过去的那份、不碰那台机器上原有的 Node，写 `node = "bundled"`。
+- 工作站连不上 nodejs.org 时，把环境变量 `HERDR_WEB_NODE_MIRROR` 设成镜像地址（目录结构同 `https://nodejs.org/dist`）。下载到的文件要和仓库里固定的 SHA-256 一致才会使用。
+- 远程机器上的那份文件坏了，或者想重传一遍时，运行 `machine-setup --force`。
+- 不再使用某台机器时，在那台机器上删掉 `~/.local/share/herdr-web-satellite`、`~/.config/herdr-web-satellite` 和 `~/.local/state/herdr-web-satellite`。
+
+远程机器上的 agent 同样需要[配置好对话记录](#在工作站配置-agent)，在那台机器的账号下做。对话记录不在默认位置时，在那台机器上建 `~/.config/herdr-web-satellite/config.toml`，写上 `[herdr]` 和 `[paths]` 两节，写法和网关的配置相同。
+
+网关有手机在用时才连接远程机器，连续 3 分钟没人用就断开，助手进程随之退出。之后每次 `npm run deploy` 上线新版本都会自动更新各台机器；更新不了时会提示，首页上那台机器显示「需要更新」，这时重新运行 `machine-setup`。设计见 [`docs/superpowers/specs/2026-12-28-herdr-web-remote-machines-design.md`](docs/superpowers/specs/2026-12-28-herdr-web-remote-machines-design.md)。
+
 ## 在手机上使用
 
 ### 界面设置
@@ -329,7 +375,8 @@ agent 运行中继续发消息（或在电脑端排队）时，输入框上方�
 新版 nginx 模板在 herdr-web 的转发和离线页面位置关闭访问日志，并丢弃这些位置的错误日志，避免把目录、搜索词等请求信息写入公网磁盘。排查时使用工作站的网关日志。已有 VPS 要启用这项变更，请先用 `node dist/server/cli.js server-setup --print` 检查脚本，再按部署流程应用。若另有前置代理，也需单独检查其日志设置。
 
 - **设备管理**：`devices` 列出已绑定设备，`revoke <名称>` 吊销设备并让它的会话立即失效。
-- **审计日志**：`~/.local/state/herdr-web/audit.log` 记录操作类型、目标和结果，按 1 MiB 轮换，保留当前文件和一份历史文件。
+- **审计日志**：`~/.local/state/herdr-web/audit.log` 记录操作类型、目标和结果，按 1 MiB 轮换，保留当前文件和一份历史文件。对远程机器的操作在网关上记设备、机器和动作，那台机器的 `~/.local/state/herdr-web-satellite/audit.log` 里另记一条。
+- **远程机器**：`machines` 检查每台机器能否连上、助手程序是否装好、那边的 herdr 是否在运行。
 - **健康检查**：`/herdr/healthz` 检查网关进程能否响应。`/herdr/readyz` 检查工作站的 Herdr 连接和协议兼容性，不可用时返回 HTTP 503。网关复用近期探测结果，缓存 10 秒。
 - **服务状态**：`node dist/server/cli.js status`。
 - **错误日志**：意外出错时网关在 `journalctl --user -u herdr-web` 里留一行，只有出错的位置、错误类型和错误码，不含消息内容；同一种错误一分钟只记一行。
@@ -363,10 +410,13 @@ agent 运行中继续发消息（或在电脑端排队）时，输入框上方�
 | `[paths]` | `image_roots` | 额外允许手机读取的图片目录 |
 | `[paths]` | `upload_dir` | 手机发来的附件目录，默认在系统临时目录下。服务管理器给网关单独的 `/tmp` 时改到 agent 也能访问的目录 |
 | `[launch]` | `agents` | 写死手机上可新建的 agent，例如 `["claude", "codex"]`；写了就不再检测 |
+| `[[machines]]` | `name`、`ssh`、`node` | 一台远程机器：手机上显示的名称、ssh 目标（省略时同名称）、用哪个 Node（省略时先用那台机器上的，没有就自动配；`"bundled"` 总是用配过去的；也可以写路径）。最多 8 台 |
 
 ## 开发
 
 开发可运行 `npm test` 和 `npm run typecheck`。运行一次 `bash scripts/install-hooks.sh` 启用 Git 钩子。暂存内容和提交信息检查也使用 `private/leak-patterns.txt` 中的本地敏感词。推送前会用内置规则检查即将上传的 Git 对象。命中时只报告来源类型。
+
+给远程机器自动配的 Node 版本固定在 `src/server/machines/node-runtime.ts`。升级时运行 `node scripts/update-node-runtime.mjs <版本> --keyring <pubring.kbx>`：它取官方的摘要表，用 [nodejs/release-keys](https://github.com/nodejs/release-keys) 里的公钥环校验发布者的签名，再重写这个文件。改动看过再提交。
 
 确认卡片靠解析终端画面。Claude Code 或 Codex 升级后，遇到确认框时运行 `node dist/server/cli.js capture-dialog <窗格编号>`，把画面和解析结果存到 `private/dialog-captures/`（含真实对话，不进仓库），再运行 `npx vitest run test/server/dialog-captures.test.ts` 核对。流程和设计见 `docs/superpowers/specs/2026-12-07-herdr-web-dialog-contract.md`。
 
