@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import type { ChatItem } from '../../shared/types.js';
 import type { ReadImages } from './images.js';
 
@@ -81,6 +82,34 @@ function toolInput(value: unknown): string {
   return truncate(JSON.stringify(decoded, null, 2), INPUT_LIMIT);
 }
 
+/** AGY 把参数再编码成一层 JSON，长的还会从中间截断。取出其中一项的第一行文字。 */
+function argText(args: Row | null, key: string): string {
+  const value = args?.[key];
+  if (typeof value !== 'string') return '';
+  let text = value;
+  if (value.startsWith('"')) {
+    text = value.slice(1);
+    for (const encoded of [value, `${value}"`]) {
+      try {
+        const decoded: unknown = JSON.parse(encoded);
+        if (typeof decoded === 'string') text = decoded;
+        break;
+      } catch { /* 截断在转义符中间时按原文显示 */ }
+    }
+  }
+  return (text.slice(0, 8192).split('\n').find((line) => line.trim()) ?? '').trim();
+}
+
+/** 折叠行上的一句话：命令自带的说明最好懂，其次是命令、搜索词、文件名和动作。 */
+export function agyToolSummary(name: string, value: unknown): string {
+  const args = asRow(value);
+  const detail = truncate(argText(args, 'toolSummary'), 100)
+    || truncate(argText(args, 'CommandLine') || argText(args, 'query'), 60)
+    || truncate(basename(argText(args, 'Path') || argText(args, 'path')), 60)
+    || truncate(argText(args, 'Action'), 60);
+  return detail ? `${name} · ${detail}` : name;
+}
+
 export function parseAgyRecords(records: unknown[], offsets?: number[], includeUnpairedResults = false, readImages?: ReadImages, summaryOnly = false): ChatItem[] {
   const items: ChatItem[] = [];
   const tools = new Map<string, ToolItem>();
@@ -103,7 +132,7 @@ export function parseAgyRecords(records: unknown[], offsets?: number[], includeU
       }
       for (const call of calls(row)) {
         const name = truncate(call.name, 120);
-        const tool: ToolItem = { kind: 'tool', id: call.id, ts, name, summary: name,
+        const tool: ToolItem = { kind: 'tool', id: call.id, ts, name, summary: agyToolSummary(name, call.args),
           status: 'pending', input: summaryOnly ? '' : toolInput(call.args), output: null };
         tools.set(tool.id, tool);
         items.push(tool);

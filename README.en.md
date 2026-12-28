@@ -31,7 +31,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 
 - **Chat view with a terminal fallback.** Agent transcripts appear as chat bubbles. When a conversation can't be confirmed, the phone shows the terminal, where you can still type.
 - **Chat actions.** Hold a blank area between or beside messages for half a second to start a new chat, switch the model and effort, or check remaining five-hour and weekly limits. Hold message text to select it as usual.
-- **Progress notes and command descriptions.** The short notes Claude Code writes while it works appear in small, muted text between tool rows. When it describes a command, the folded row shows the description. Open the row for the full command.
+- **Progress notes and command descriptions.** The short notes Claude Code writes while it works appear in small, muted text between tool rows. When it describes a command, the folded row shows the description. Open the row for the full command. Codex rows show the command. Antigravity CLI rows show the command's description, the file name or the search terms.
 - **Tool details on demand.** Chat shows the tool summary, status, images and edit counts first. Expand a row to fetch longer inputs, outputs or patches. Each chat view caches up to 16 responses totaling at most 256 KiB. Reload the chat if the transcript was replaced.
 - **Long messages on demand.** For a message over 4,000 characters, usually a pasted log, and for context summaries, the phone first gets only the beginning. Tap Show all to read the rest.
 - **Confirmation prompts and questions.** Agent prompts and questions appear as large buttons you can tap. The phone tells you when a choice did not take. To answer a question in your own words, type in the box under the card. For a question with several choices, tap options to tick them, add your own answer in the box if you like, and tap Submit once. You don't need to confirm again.
@@ -275,6 +275,7 @@ About Node:
 - The Node that `machine-setup` provides supports Linux and macOS on x64 and arm64. On other platforms, including musl-based systems such as Alpine, install Node on the machine yourself and set `node = "/path/to/node"` in the configuration.
 - To make the helper always use the Node it was given and leave the machine's own Node alone, set `node = "bundled"`.
 - If the workstation can't reach nodejs.org, set the `HERDR_WEB_NODE_MIRROR` environment variable to a mirror laid out like `https://nodejs.org/dist`. A download is used only if it matches the SHA-256 pinned in the repository.
+- To see Claude's limits for that machine on the phone, set the `statusLine` command in its `~/.claude/settings.json` to `~/.local/share/herdr-web-satellite/run --statusline`. If you already have a status line, put `~/.local/share/herdr-web-satellite/run --statusline --pipe | ` in front of your command and it looks the same as before. You don't need to change it when the helper is updated.
 - If the files on the remote machine are damaged, or you want to send them again, run `machine-setup --force`.
 - To stop using a machine, delete `~/.local/share/herdr-web-satellite`, `~/.config/herdr-web-satellite`, and `~/.local/state/herdr-web-satellite` on it.
 

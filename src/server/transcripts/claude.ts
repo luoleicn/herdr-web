@@ -53,6 +53,7 @@ export function toolSummary(name: string, input: Record<string, unknown>): strin
   let detail = '';
   switch (name) {
     case 'Bash':
+    case 'exec':
     case 'exec_command':
     case 'shell': {
       // agent 附的说明比命令原文好懂；命令点开这一行能看到

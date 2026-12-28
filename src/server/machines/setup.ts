@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { createReadStream, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
-import type { MachineConfig } from '../config.js';
+import { SATELLITE_APP, type MachineConfig } from '../config.js';
 import { BUILD_ID, SHIPPED_CODE, buildIdsOf, runtimeClosure, runtimeModules } from './build.js';
 import { READY_PREFIX, SATELLITE_DIR, satelliteCommand } from './link.js';
 import { NODE_RUNTIME, type RuntimePlatform } from './node-runtime.js';
@@ -57,6 +57,7 @@ const USABLE = `usable() {
  *   run --put-runtime <名称>               从标准输入接收官方的 Node 压缩包，只取其中的 bin/node
  *   run --put-deps <依赖标识>              接收依赖
  *   run --put-release <版本标识> <依赖标识>  接收程序，并清掉不再用的旧版本
+ *   run --statusline [--pipe]              Claude Code 的状态栏命令：把额度存下来给手机看，总用最近装的那一版
  *   run --use-node（路径从标准输入读）| --use-runtime <名称>   确认这个 Node 能用，以后用它
  * 写文件的几个子命令把权限收紧到只有本人可读；运行助手程序时不改，和那台机器上平时的行为一致。
  */
@@ -64,6 +65,9 @@ export const LAUNCHER = `#!/bin/sh
 # herdr-web 远程助手的启动脚本，由 herdr-web machine-setup 生成，再次运行时会被覆盖。
 set -eu
 base="$HOME/${SATELLITE_DIR}"
+# 状态栏命令在这里存额度，助手程序从这里读：两边的环境变量可能不同，所以固定一处
+HERDR_WEB_USAGE_DIR="$HOME/.local/state/${SATELLITE_APP}/usage"
+export HERDR_WEB_USAGE_DIR
 ${USABLE}
 hex() {
   case "$1" in ''|*[!a-f0-9]*) exit 2 ;; esac
@@ -136,6 +140,19 @@ case "\${1:-}" in
       if [ "$used" = no ]; then rm -rf "$layer"; fi
     done
     printf 'result=ok\\n'
+    ;;
+  --statusline)
+    shift
+    release=$(ls -1t "$base/releases" 2>/dev/null | head -n 1)
+    js="$base/releases/$release/dist/server/usage/statusline.js"
+    # 助手程序不完整时不能弄坏用户自己的状态栏：原样放行
+    if [ -z "$release" ] || [ ! -f "$js" ] || [ ! -f "$base/node" ]; then
+      if [ "\${1:-}" = --pipe ]; then exec cat; fi
+      exit 0
+    fi
+    umask 077
+    mkdir -p "$HERDR_WEB_USAGE_DIR" 2>/dev/null || true
+    exec "$(cat "$base/node")" "$js" "$@"
     ;;
   --use-node)
     # 路径从标准输入读，不经过命令行：里面有空格之类的字符也不会被拆开

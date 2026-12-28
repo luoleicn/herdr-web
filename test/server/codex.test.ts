@@ -91,6 +91,21 @@ describe('codex script summary', () => {
     expect(s('text(await tools.write_stdin({session_id:3,chars:"y"}))')).toBe('write_stdin');
   });
 
+  it('shows the command passed to a function Codex stored earlier', () => {
+    expect(s('await eval(load("sh"))("cd /repo && npm test\\nsecond")')).toBe('exec · cd /repo && npm test');
+    expect(s("store('sh', 'async (c) => tools.exec_command({cmd: c})')\nawait eval( load('sh') )(`git status`)")).toBe('exec · git status');
+    // 前半段另外存着：只显示这条记录里有的部分
+    expect(s('await eval(load("sh"))(load("prefix") + " && rg \\"x y\\" src")')).toBe('exec · … && rg "x y" src');
+    expect(s('await eval(load("sh"))("ls a"); await eval(load("sh"))("ls b")')).toBe('exec · ls a +1');
+  });
+
+  it('keeps the tool name when the stored call has no readable text', () => {
+    expect(s('await eval(load("sh"))(load("cmd"))')).toBe('exec');
+    expect(s('await eval(load("sh"))(cmd)')).toBe('exec');
+    expect(s('await eval(load("sh"))(" ")')).toBe('exec');
+    expect(s('text("eval(load(\\"sh\\"))(\\"rm -rf /\\")")')).toBe('exec');
+  });
+
   it('falls back to the tool name', () => {
     expect(s('const x = 1')).toBe('exec');
     expect(s('tools.exec_command({cmd:"' + 'a'.repeat(80) + '"})')).toBe(`exec_command · ${'a'.repeat(60)}…`);

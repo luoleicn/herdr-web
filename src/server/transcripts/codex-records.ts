@@ -137,8 +137,35 @@ function readJsStringEnd(src: string, start: number): number {
   return src.length;
 }
 
+const JS_STRING = String.raw`"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|` + '`(?:[^`\\\\]|\\\\[\\s\\S])*`';
+/** Codex 常把跑命令的代码存成函数，之后每次取出来调用：`eval(load("sh"))("npm test")`。 */
+const STORED_CALL_Y = new RegExp(String.raw`eval\(\s*load\(\s*(?:${JS_STRING})\s*\)\s*\)\s*\(`, 'y');
+/** 参数里用 + 接起来的一段：字符串，或另外存着的文字。 */
+const STORED_TERM_Y = new RegExp(String.raw`\s*(?:load\(\s*(?:${JS_STRING})\s*\)|(${JS_STRING}))\s*(\+?)`, 'y');
+
+/** 传给存着的函数的文字。另外存着的部分这一条记录里没有，写成「…」；认不出时为空。 */
+function storedArg(src: string, start: number): string {
+  let text = '';
+  let known = false;
+  for (let at = start; ;) {
+    STORED_TERM_Y.lastIndex = at;
+    const m = STORED_TERM_Y.exec(src);
+    if (!m) break;
+    if (m[1]) {
+      const part = unescapeJs(m[1].slice(1, -1));
+      known ||= part.trim().length > 0;
+      text += part;
+    } else text += '…';
+    if (!m[2]) break;
+    at = STORED_TERM_Y.lastIndex;
+  }
+  return known ? text : '';
+}
+
 interface ScriptCall {
   name: string;
+  /** 调用的是存着的函数，不是 tools.xxx。 */
+  stored?: true;
   index: number;
   argsStart: number;
 }
@@ -170,6 +197,14 @@ function scanScriptCalls(src: string): ScriptCall[] {
         i += m[0].length - 1;
       }
     }
+    if (ch === 'e' && (i === 0 || !/[A-Za-z0-9_$.]/.test(src[i - 1]!))) {
+      STORED_CALL_Y.lastIndex = i;
+      const m = STORED_CALL_Y.exec(src);
+      if (m) {
+        calls.push({ name: 'exec', stored: true, index: i, argsStart: i + m[0].length });
+        i += m[0].length - 1;
+      }
+    }
   }
   return calls;
 }
@@ -191,8 +226,11 @@ export function codexScriptSummary(name: string, input: string): string {
   if (!first) return name;
   const inner = first.name;
   const body = input.slice(first.argsStart, calls[1]?.index ?? input.length);
-  let summary = inner;
-  if (inner === 'exec_command') {
+  let summary = first.stored ? name : inner;
+  if (first.stored) {
+    const cmd = storedArg(input, first.argsStart);
+    if (cmd) summary = toolSummary('exec', { cmd });
+  } else if (inner === 'exec_command') {
     const cmd = quoted('cmd', body);
     if (cmd !== undefined) summary = toolSummary(inner, { cmd });
   } else if (inner === 'apply_patch') {

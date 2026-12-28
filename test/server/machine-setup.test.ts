@@ -60,6 +60,9 @@ function program(version: string, opts: { dep?: string; broken?: boolean } = {})
     '',
   ].join('\n'));
   writeFileSync(join(root, 'dist/shared/types.js'), 'export {};\n');
+  mkdirSync(join(root, 'dist/server/usage'));
+  writeFileSync(join(root, 'dist/server/usage/statusline.js'),
+    `process.stdout.write(['statusline ${version}', ...process.argv.slice(2), process.env.HERDR_WEB_USAGE_DIR].join('|') + '\\n');\nprocess.stdin.pipe(process.stdout);\n`);
   return root;
 }
 
@@ -151,6 +154,22 @@ describe('machine setup', () => {
     expect(garbage.code).not.toBe(0);
     expect(layers()).toEqual([deps]);
     expect((await run(satelliteCommand(build), null)).stdout).toContain(`ready:${build}`);
+  });
+
+  it('offers a status line command that always uses the newest install and never breaks the user\'s own', async () => {
+    const run = localMachine(home);
+    const statusline = (args = '') => run(`exec .local/share/herdr-web-satellite/run --statusline${args}`, Buffer.from('{"input":1}'));
+    await setupMachine(program('1'), run, { node: process.execPath });
+    const usage = join(home, '.local/state/herdr-web-satellite/usage');
+    expect((await statusline(' --pipe')).stdout).toBe(`statusline 1|--pipe|${usage}\n{"input":1}`);
+    expect(statSync(usage).mode & 0o777).toBe(0o700);
+    await new Promise((r) => setTimeout(r, 1100));
+    await setupMachine(program('2'), run, { node: process.execPath });
+    expect((await statusline()).stdout).toContain('statusline 2|');
+    // 助手程序不在了：输入原样交给用户自己的状态栏
+    rmSync(join(base, 'releases'), { recursive: true });
+    expect(await statusline(' --pipe')).toMatchObject({ code: 0, stdout: '{"input":1}' });
+    expect(await statusline()).toMatchObject({ code: 0, stdout: '' });
   });
 
   it('gives up instead of waiting forever when the remote side stops reading', async () => {

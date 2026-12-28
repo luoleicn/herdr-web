@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RawAgent } from '../../src/server/herdr/types.js';
 import { agyGroups, claudeGroups, codexGroups } from '../../src/server/usage/parse.js';
-import { readClaudeUsage, saveClaudeUsage } from '../../src/server/usage/claude.js';
+import { readClaudeUsage, runtimeDir, saveClaudeUsage } from '../../src/server/usage/claude.js';
 import { UsageService } from '../../src/server/usage/service.js';
 import { queryCli } from '../../src/server/usage/cli.js';
 import { readTaskResult, usageTaskArgs } from '../../src/server/usage/user-task.js';
@@ -159,5 +159,20 @@ echo '{"command":{"data":{"groups":[{"name":"A","buckets":[{"window":"5h","remai
     expect(await queryCli('agy', shell)).toEqual([]);
     writeFileSync(shell, '#!/bin/sh\nsleep 10\n');
     expect(await queryCli('agy', shell, 50)).toEqual([]);
+  });
+
+  it('lets the remote helper fix where usage is stored, whatever the session environment says', () => {
+    const saved = { usage: process.env.HERDR_WEB_USAGE_DIR, xdg: process.env.XDG_RUNTIME_DIR };
+    try {
+      process.env.XDG_RUNTIME_DIR = '/session/runtime';
+      delete process.env.HERDR_WEB_USAGE_DIR;
+      expect(runtimeDir()).toBe('/session/runtime');
+      process.env.HERDR_WEB_USAGE_DIR = '/fixed/usage';
+      expect(runtimeDir()).toBe('/fixed/usage');
+    } finally {
+      for (const [key, value] of [['HERDR_WEB_USAGE_DIR', saved.usage], ['XDG_RUNTIME_DIR', saved.xdg]] as const) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    }
   });
 });

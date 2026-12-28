@@ -1,7 +1,7 @@
 import { appendFileSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { parseAgyRecords } from '../../src/server/transcripts/agy.js';
+import { parseAgyRecords, agyToolSummary } from '../../src/server/transcripts/agy.js';
 import { FORMATS, readPage, readSince } from '../../src/server/transcripts/paging.js';
 import { agyLog, agyReply } from '../helpers/agyGen.js';
 
@@ -19,6 +19,21 @@ const planner = JSON.stringify({
 });
 const first = JSON.stringify({ step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', content: '合成文件内容' });
 const second = JSON.stringify({ step_index: 3, source: 'MODEL', type: 'GENERIC', status: 'ERROR', error: '合成读取错误' });
+
+describe('AGY tool rows', () => {
+  it('says what each tool does', () => {
+    const cut = '"npm test -- --run \\"a b\\" and then so';
+    expect(agyToolSummary('run_command', { CommandLine: '"npm test"', toolSummary: '"Run the unit tests"' })).toBe('run_command · Run the unit tests');
+    expect(agyToolSummary('run_command', { CommandLine: '"npm test\\nsecond"' })).toBe('run_command · npm test');
+    expect(agyToolSummary('run_command', { CommandLine: cut })).toBe('run_command · npm test -- --run "a b" and then so');
+    expect(agyToolSummary('run_command', { CommandLine: cut + '\\' })).toContain('run_command · npm test -- --run');
+    expect(agyToolSummary('read_file', { Path: '"/repo/src/app.ts"', StartLine: '1' })).toBe('read_file · app.ts');
+    expect(agyToolSummary('search_web', { query: '"合成关键词"' })).toBe('search_web · 合成关键词');
+    expect(agyToolSummary('manage_task', { Action: '"status"', TaskId: '"x"' })).toBe('manage_task · status');
+    expect(agyToolSummary('update_steps', { steps: '[]' })).toBe('update_steps');
+    expect(agyToolSummary('run_command', null)).toBe('run_command');
+  });
+});
 
 describe('AGY transcript', () => {
   it('keeps a tool batch together and updates its rows when results arrive', async () => {

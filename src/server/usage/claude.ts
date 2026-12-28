@@ -12,8 +12,12 @@ function slot(session: string, runtime: string) {
   return { key, path: join(runtime, 'herdr-web-usage-' + key.slice(0, 2)) };
 }
 
-function runtimeDir() {
-  return process.env.XDG_RUNTIME_DIR || '/run/user/' + process.getuid?.();
+/**
+ * 存额度的状态栏命令和读额度的进程要用同一个目录。远程机器上两边的环境变量常常不一样，
+ * 也不一定有 /run/user，所以由助手的启动脚本用 HERDR_WEB_USAGE_DIR 给两边指定同一处。
+ */
+export function runtimeDir() {
+  return process.env.HERDR_WEB_USAGE_DIR || process.env.XDG_RUNTIME_DIR || '/run/user/' + process.getuid?.();
 }
 
 export async function saveClaudeUsage(input: unknown, runtime = runtimeDir()): Promise<QuotaGroup | undefined> {
