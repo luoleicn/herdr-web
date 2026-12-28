@@ -271,6 +271,8 @@ export const api = {
     post<ModelSwitched>(`${pane(paneId)}/model`, { model, effort }, agentId),
   tool: (paneId: string, token: string, signal: AbortSignal) =>
     apiFetch<ToolDetails>(pane(paneId) + '/tool', { headers: { 'x-herdr-tool': token }, signal }),
+  message: (paneId: string, token: string, signal: AbortSignal) =>
+    apiFetch<{ text: string }>(pane(paneId) + '/message', { headers: { 'x-herdr-message': token }, signal }),
   screen: (paneId: string, viewport = false, dialogOnly = false) =>
     apiFetch<ScreenSnapshot>(pane(paneId) + '/screen' + (viewport ? '?view=visible' : ''),
       dialogOnly && !viewport ? { headers: compactHeaders } : {}),

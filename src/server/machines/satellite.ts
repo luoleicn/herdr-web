@@ -15,12 +15,8 @@ import { LiveHub } from '../live/hub.js';
 import type { LiveSocket } from '../live/watch.js';
 import { workstationDeps } from '../main.js';
 import { buildId } from './build.js';
-import { DEVICE_HEADER, LIVE_PATH, READY_PREFIX, SESSION_WINDOW, STREAM_WINDOW, deviceFromHeader } from './link.js';
+import { DEVICE_HEADER, FORWARDED_HEADERS, LIVE_PATH, READY_PREFIX, SESSION_WINDOW, STREAM_WINDOW, deviceFromHeader } from './link.js';
 
-/** 原样交给接口的请求头。Cookie 和来源由这里重新填，手机的会话令牌不会传到远程机器。 */
-const FORWARDED_HEADERS = [
-  'content-type', 'content-length', 'x-herdr-agent', 'x-herdr-operation', 'x-herdr-compact', 'x-herdr-tool', 'x-herdr-upload-name',
-];
 const RETURNED_HEADERS = ['content-type', 'content-length'];
 const LIVE_MESSAGE_MAX = 8192;
 

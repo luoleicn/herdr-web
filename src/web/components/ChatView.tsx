@@ -4,6 +4,7 @@ import { Fragment, type ComponentChildren } from 'preact';
 import { memo } from 'preact/compat';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ChatItem } from '../../shared/types';
+import { api, ApiError } from '../api';
 import { renderMarkdown, renderMessageText } from '../markdown';
 import { turnEnds, type TurnEnd } from '../turn-ends';
 import { ToolDetailCache, ToolRow } from './ToolRow';
@@ -17,8 +18,55 @@ const AssistantMessage = memo(({ id, markdown }: { id?: string; markdown: string
 const FOLD_LINES = 12;
 const FOLD_CHARS = 600;
 
-const UserMessage = memo(({ id, text, userPrompt, flash }: { id?: string; text: string; userPrompt?: boolean; flash?: boolean }) => {
-  const long = text.length > FOLD_CHARS || text.split('\n').length > FOLD_LINES;
+/** stale：对话记录已经换了，这条消息的位置失效，要重新加载整页。 */
+type FullTextState = 'idle' | 'loading' | 'failed' | 'stale';
+
+/** 网关只发了开头的长消息：点开时读全文，读到后留在这条消息里。 */
+function useFullText(paneId: string, token: string | undefined) {
+  const [full, setFull] = useState<string | null>(null);
+  const [state, setState] = useState<FullTextState>('idle');
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setFull(null);
+    setState('idle');
+    return () => pending.current?.abort();
+  }, [paneId, token]);
+  async function load(): Promise<boolean> {
+    if (!token || full !== null) return true;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 12_000);
+    setState('loading');
+    try {
+      const { text } = await api.message(paneId, token, controller.signal);
+      if (pending.current !== controller) return false;
+      setFull(text);
+      setState('idle');
+      return true;
+    } catch (err) {
+      if (pending.current === controller) setState(err instanceof ApiError && err.code === 'transcript_changed' ? 'stale' : 'failed');
+      return false;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  return { full, state, load };
+}
+
+interface FullTextProps {
+  /** 这条消息所在的窗格，以及读全文用的标识；消息是整段发来的时候没有标识。 */
+  paneId?: string;
+  token?: string;
+  onReload?(): void;
+}
+
+const UserMessage = memo(({ id, text: head, userPrompt, flash, paneId = '', token, onReload }: {
+  id?: string; text: string; userPrompt?: boolean; flash?: boolean;
+} & FullTextProps) => {
+  const full = useFullText(paneId, token);
+  const text = full.full ?? head;
+  const long = Boolean(token) || text.length > FOLD_CHARS || text.split('\n').length > FOLD_LINES;
   const [open, setOpen] = useState(false);
   const more = useRef<HTMLButtonElement>(null);
   const toggled = useRef(false);
@@ -41,22 +89,40 @@ const UserMessage = memo(({ id, text, userPrompt, flash }: { id?: string; text: 
   return (
     <>
       {bubble}
-      <button ref={more} class="me-more" aria-expanded={open} onClick={() => { toggled.current = true; setOpen(!open); }}>
-        {open ? t('showLess') : t('showAll')}
+      <button ref={more} class="me-more" aria-expanded={open} disabled={full.state === 'loading'} onClick={() => {
+        toggled.current = true;
+        if (open) setOpen(false);
+        else if (full.state === 'stale') onReload?.();
+        else if (!token || full.full !== null) setOpen(true);
+        else void full.load().then((ok) => { if (ok) setOpen(true); });
+      }}>
+        {open ? t('showLess') : t(({ idle: 'showAll', loading: 'loading', failed: 'loadRetry', stale: 'toolStale' } as const)[full.state])}
       </button>
     </>
   );
 });
 
 /** 压缩上下文留下的摘要很长：只占一行，点开才显示。 */
-function CompactNote({ id, text }: { id: string; text: string }) {
+function CompactNote({ id, text, paneId = '', token, onReload }: { id: string; text: string } & FullTextProps) {
   const [open, setOpen] = useState(false);
+  const full = useFullText(paneId, token);
+  // 只发来开头的摘要不显示半截：读到全文再显示
+  const body = token ? full.full : text;
   return (
     <div class="compact" data-item-id={id}>
-      <button class="div" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button class="div" aria-expanded={open} onClick={() => {
+        if (!open) void full.load();
+        setOpen(!open);
+      }}>
         {t('compacted')}<span aria-hidden="true">{open ? ' ▾' : ' ▸'}</span>
       </button>
-      {open && <div class="ai compact-body" dangerouslySetInnerHTML={{ __html: renderMarkdown(text) }} />}
+      {open && (body !== null
+        ? <div class="ai compact-body" dangerouslySetInnerHTML={{ __html: renderMarkdown(body) }} />
+        : full.state === 'stale'
+          ? <button class="div" onClick={onReload}>{t('toolStale')}</button>
+          : full.state === 'failed'
+            ? <button class="div" onClick={() => void full.load()}>{t('loadRetry')}</button>
+            : <div class="div" role="status">{t('loading')}</div>)}
     </div>
   );
 }
@@ -329,7 +395,7 @@ export function ChatView(props: {
             {divider && <div class="div">{divider}</div>}
             {it.kind === 'user' && (it.images?.length || it.files?.length ? (
               <div class={isFlashing ? 'me-group prompt-flash' : 'me-group'} data-item-id={it.id} data-user-prompt={isUserPrompt ? '1' : undefined}>
-                {it.text && <UserMessage text={messageExcerpt(it.text, it.excerpt)} />}
+                {it.text && <UserMessage text={messageExcerpt(it.text, it.excerpt)} paneId={props.paneId} token={it.textToken} onReload={reload} />}
                 <ChatImages images={it.images} paneId={props.paneId} />
                 {it.files?.length ? (
                   <div class="attach-files">
@@ -337,7 +403,10 @@ export function ChatView(props: {
                   </div>
                 ) : null}
               </div>
-            ) : <UserMessage id={it.id} userPrompt={isUserPrompt} flash={isFlashing} text={messageExcerpt(it.text, it.excerpt)} />)}
+            ) : (
+              <UserMessage id={it.id} userPrompt={isUserPrompt} flash={isFlashing} text={messageExcerpt(it.text, it.excerpt)}
+                paneId={props.paneId} token={it.textToken} onReload={reload} />
+            ))}
             {it.kind === 'assistant' && it.followUp && (
               <section class="question-history" data-item-id={it.id}>
                 <div class="question-label"><span aria-hidden="true">?</span>{t('codexFollowUp')}</div>
@@ -350,7 +419,9 @@ export function ChatView(props: {
                 <ChatImages images={it.images} paneId={props.paneId} />
               </div> : <AssistantMessage id={it.id} markdown={messageExcerpt(it.markdown, it.excerpt)} />
             )}
-            {it.kind === 'compact' && <CompactNote id={it.id} text={messageExcerpt(it.text, it.excerpt)} />}
+            {it.kind === 'compact' && (
+              <CompactNote id={it.id} text={messageExcerpt(it.text, it.excerpt)} paneId={props.paneId} token={it.textToken} onReload={reload} />
+            )}
             {it.kind === 'tool' && <ToolRow item={it} paneId={props.paneId} cache={detailCache} onReload={reload} />}
             {end && <div class="div turn-end">{endLabel(end, props.startTimesOnly === true)}</div>}
           </Fragment>

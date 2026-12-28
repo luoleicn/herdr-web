@@ -1,5 +1,6 @@
 import type { ChatItem, ChatPage } from '../../shared/types.js';
 import { compactTools, type ToolScope } from './tool-details.js';
+import { compactMessages } from './message-details.js';
 import { openTranscript, type OpenTranscript, type TranscriptFile } from './file.js';
 import { CHUNK, parseLines, scanBackward, type Scan, type RecordLine } from './scan.js';
 import {
@@ -163,11 +164,15 @@ export async function readPage(
     const forced = cut === undefined && !scan.atStart;
     const start = cut ?? (forced ? pageCut(scan, fmt, scan.records.map((_, i) => i), minItems, maxBytes, memo) : undefined) ?? 0;
     const records = scan.records.slice(start);
-    const page = boundedPage(fmt, records, opts.before !== undefined && boundary < size, forced, view(opts.images, transcriptId));
+    const v = view(opts.images, transcriptId);
+    const page = boundedPage(fmt, records, opts.before !== undefined && boundary < size, forced, v);
     // If the window contains only a fragment of one huge record, advance the older cursor
     // by a full window so the next page can reach records before it.
     const before = records[page.start]?.offset ?? (scan.atStart ? 0 : boundary - scan.bytes);
-    const items = opts.tools ? compactTools(page.items, records.slice(page.start), fmt, opts.tools, transcriptId) : page.items;
+    const shown = records.slice(page.start);
+    const items = opts.tools
+      ? compactMessages(compactTools(page.items, shown, fmt, opts.tools, transcriptId), shown, fmt, opts.tools, transcriptId, v)
+      : page.items;
     return {
       mode: 'chat', items, before: before || null, end: scan.end ?? 0, transcriptId,
       ...((forced || page.limited) ? { limited: true as const } : {}),
@@ -294,7 +299,9 @@ export async function readPageFrom(
       limited = true;
     }
 
-    const finalItems = opts.tools ? compactTools(items, keptRecords, fmt, opts.tools, transcriptId) : items;
+    const finalItems = opts.tools
+      ? compactMessages(compactTools(items, keptRecords, fmt, opts.tools, transcriptId), keptRecords, fmt, opts.tools, transcriptId, v)
+      : items;
     return {
       mode: 'chat',
       items: finalItems,

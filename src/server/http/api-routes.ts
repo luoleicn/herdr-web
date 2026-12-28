@@ -23,6 +23,7 @@ import { UploadExpired } from '../uploads/files.js';
 import { openImage } from '../transcripts/image-files.js';
 import { imageMime } from '../transcripts/images.js';
 import { readToolDetails } from '../transcripts/tool-details.js';
+import { readMessageText } from '../transcripts/message-details.js';
 import { readChanges } from '../transcripts/changes.js';
 import { isIdentity } from '../identity.js';
 import { requireSameOrigin, requireSession, type SessionDeps } from './guard.js';
@@ -156,6 +157,22 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       });
       if (!details) throw new TranscriptChangedError();
       return details;
+    }));
+
+    // 很长的消息的全文：和工具详情共用并发上限，标识同样放在请求头
+    app.get<PaneParams>('/api/agents/:paneId/message', (req) => limited.tool(async () => {
+      const token = req.headers['x-herdr-message'];
+      if (typeof token !== 'string' || !token || token.length > 200) throw new PolicyError('bad_request');
+      const r = await d.agents.resolve(req.params.paneId);
+      if (!r?.transcript.format) throw new TranscriptChangedError();
+      const scope = { paneId: r.raw.pane_id, cwd: r.raw.cwd, format: r.transcript.format };
+      const images = { ...scope, uploadRoot: d.config.paths.uploadDir };
+      const text = await readMessageText(r.transcript, scope, token, images).catch((err: NodeJS.ErrnoException) => {
+        if (err.code === 'ENOENT') return null;
+        throw err;
+      });
+      if (text === null) throw new TranscriptChangedError();
+      return { text };
     }));
 
     // 这一轮用编辑工具改了什么：只读对话记录，不读项目文件

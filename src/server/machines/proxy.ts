@@ -5,7 +5,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { MACHINE_NAME, localId, machineOf, withMachine } from '../../shared/machines.js';
 import type { AuditEntry, AuditLog } from '../audit.js';
 import type { MachineFleet } from './fleet.js';
-import { MachineUnavailable, deviceHeader, readBody } from './link.js';
+import { FORWARDED_HEADERS, MachineUnavailable, deviceHeader, readBody } from './link.js';
 
 /** 没有窗格或工作区 ID 的请求（选目录、上传、新建工作区）用这个请求头指明机器。 */
 export const MACHINE_HEADER = 'x-herdr-machine';
@@ -16,9 +16,6 @@ const BODY_IDS = ['rootPaneId'];
 /** 回答里的 ID。只有下面 REWRITTEN 列出的接口会带。 */
 const ANSWER_IDS = new Set(['paneId', 'workspaceId', 'rootPaneId', 'runningPaneId', 'maybeRunningPaneId']);
 const REWRITTEN = /\/api\/(?:launch\/|agents\/:paneId\/screen$)/;
-const FORWARDED_HEADERS = [
-  'content-type', 'content-length', 'x-herdr-agent', 'x-herdr-operation', 'x-herdr-compact', 'x-herdr-tool', 'x-herdr-upload-name',
-];
 const JSON_MAX_BYTES = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 120_000;
 /** 上传时这么久没有数据往来才放弃，和手机端的上限一致。 */

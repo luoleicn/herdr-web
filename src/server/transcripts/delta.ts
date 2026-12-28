@@ -1,4 +1,5 @@
 import { compactTools, type ToolScope } from './tool-details.js';
+import { compactMessages } from './message-details.js';
 import { openTranscript, type OpenTranscript, type TranscriptFile } from './file.js';
 import { scanBackward } from './scan.js';
 import { LOOKBACK_BYTES, clipMessage, fitsResponse, legalCuts, parse, view, type ImageContext, type TranscriptFormat } from './records.js';
@@ -74,6 +75,6 @@ export async function readOpenedSince(
   const older = parse(fmt, records.filter((r) => r.next <= after), false, v);
   const previous = new Map(older.map((item) => [item.id, JSON.stringify(item)]));
   const changed = parse(fmt, records, false, v).filter((item) => previous.get(item.id) !== JSON.stringify(item)).map(clipMessage);
-  const items = tools ? compactTools(changed, records, fmt, tools, transcriptId) : changed;
+  const items = tools ? compactMessages(compactTools(changed, records, fmt, tools, transcriptId), records, fmt, tools, transcriptId, v) : changed;
   return fitsResponse(items) ? { reset: false, items, end } : { reset: true };
 }

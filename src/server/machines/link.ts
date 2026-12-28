@@ -12,6 +12,15 @@ export const LIVE_PATH = '/__live';
 /** 网关已经确认过登录的设备标识，随每个请求带给助手进程。 */
 export const DEVICE_HEADER = 'x-herdr-device';
 
+/**
+ * 网关转给助手进程、助手进程再交给接口的请求头。两边用同一份：新接口用到新的请求头时只改这里。
+ * Cookie 和来源不在其中，由助手进程重新填，手机的会话令牌不会传到远程机器。
+ */
+export const FORWARDED_HEADERS = [
+  'content-type', 'content-length', 'x-herdr-agent', 'x-herdr-operation', 'x-herdr-compact', 'x-herdr-tool', 'x-herdr-message',
+  'x-herdr-upload-name',
+];
+
 /** 设备标识可能含有请求头里放不了的字符，按 URL 编码传。 */
 export function deviceHeader(device: string): Record<string, string> {
   return { [DEVICE_HEADER]: encodeURIComponent(device) };

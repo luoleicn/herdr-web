@@ -242,6 +242,20 @@ describe('remote machines', () => {
     expect(JSON.stringify(local.json())).toContain('本机的回答');
   });
 
+  it('sends only the start of a long remote message and reads the rest from that machine', async () => {
+    const { get, remote } = await setup();
+    const long = Array.from({ length: 600 }, (_, i) => `远程日志 ${i}`).join('\n');
+    writeFileSync(remote.transcript, [prompt(long), reply('好')].join('\n') + '\n');
+    const page = (await get(`${REMOTE_PANE}/chat`, { 'x-herdr-compact': '1' })).json() as { items: Array<{ text: string; textToken?: string }> };
+    const msg = page.items[0]!;
+    expect(long.startsWith(msg.text) && msg.text.length < 2000).toBe(true);
+    const full = await get(`${REMOTE_PANE}/message`, { 'x-herdr-message': msg.textToken! });
+    expect(full.statusCode).toBe(200);
+    expect(full.json()).toEqual({ text: long });
+    // 这个位置是远程机器签发的，拿到本机的窗格上不认
+    expect((await get('/herdr/api/agents/w1%3Ap1/message', { 'x-herdr-message': msg.textToken! })).statusCode).toBe(409);
+  });
+
   it('compresses a large remote answer like a local one', async () => {
     const { get, remote } = await setup();
     appendFileSync(remote.transcript, reply('长'.repeat(3000)) + '\n');

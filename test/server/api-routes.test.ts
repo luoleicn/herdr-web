@@ -653,6 +653,35 @@ describe('agent api', () => {
     expect((await get(token)).statusCode).toBe(409);
   });
 
+  it('sends the start of a long message to compact clients and the rest on request', async () => {
+    const session = { agent: 'claude', kind: 'id' as const, value: 'sess-1' };
+    const { app, cookie, config } = await setup(['w1:p1', 'w1:p2'].map((pane_id) => agent({ pane_id, agent_session: session })));
+    const file = join(config.paths.claudeProjects, '-repo-p', 'sess-1.jsonl');
+    const long = Array.from({ length: 600 }, (_, i) => `合成日志 ${i}`).join('\n');
+    writeFileSync(file, [prompt(long), reply('好')].join('\n') + '\n');
+    const compact = (await app.inject({ url: P + '/chat', headers: { ...W(cookie), 'x-herdr-compact': '1' } })).json();
+    const msg = compact.items[0];
+    expect(msg).toMatchObject({ kind: 'user', textToken: expect.any(String) });
+    expect(long.startsWith(msg.text) && msg.text.length < long.length).toBe(true);
+    // 不要求精简页面的客户端照旧拿到整条消息
+    const whole = (await app.inject({ url: P + '/chat', headers: W(cookie) })).json();
+    expect(whole.items[0]).toMatchObject({ kind: 'user', text: long });
+    expect(whole.items[0]).not.toHaveProperty('textToken');
+
+    const get = (key: string, base = P) => app.inject({ url: base + '/message', headers: { ...W(cookie), 'x-herdr-message': key } });
+    expect((await app.inject({ url: P + '/message', headers: { ...ORIGIN, 'x-herdr-message': msg.textToken } })).statusCode).toBe(401);
+    expect((await get(msg.textToken, '/herdr/api/agents/w1%3Ap2')).statusCode).toBe(409);
+    expect((await get('x'.repeat(300))).statusCode).toBe(400);
+    expect((await app.inject({ url: P + '/message', headers: W(cookie) })).statusCode).toBe(400);
+    const full = await get(msg.textToken);
+    expect(full.headers['cache-control']).toBe('no-store');
+    expect(full.json()).toEqual({ text: long });
+    writeFileSync(file, [prompt(long.replace('合成日志 1\n', '改过的日志\n')), reply('好')].join('\n') + '\n');
+    const stale = await get(msg.textToken);
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json()).toEqual({ error: 'transcript_changed' });
+  });
+
   it('chat page and terminal-only', async () => {
     const { app, cookie } = await setup([
       agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind: 'id', value: 'sess-1' } }),

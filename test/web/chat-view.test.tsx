@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, cleanup, fireEvent } from '@testing-library/preact';
 import { useState } from 'preact/hooks';
 import { ChatView } from '../../src/web/components/ChatView.js';
+import { api, ApiError } from '../../src/web/api.js';
 import { language } from '../../src/web/locale.js';
 import type { ChatItem } from '../../src/shared/types.js';
 
@@ -236,6 +237,64 @@ describe('ChatView long user message', () => {
     const view = show(lines(12));
     expect(view.queryByRole('button', { name: '展开全文' })).toBeNull();
     expect(view.container.querySelector('.me.folded')).toBeNull();
+  });
+});
+
+describe('ChatView message sent only in part', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const head = Array.from({ length: 20 }, (_, i) => `合成第 ${i + 1} 行`).join('\n');
+  const full = head + '\n合成的最后一行';
+  const show = (item: ChatItem, onReload?: () => void) =>
+    render(<ChatView paneId="w1:p1" before={null} onLoadOlder={async () => {}} onReload={onReload} items={[item]} />);
+
+  it('reads the rest of a long message when it is opened, once', async () => {
+    const get = vi.spyOn(api, 'message').mockResolvedValue({ text: full });
+    const view = show({ kind: 'user', id: 'u1', ts: null, text: head, textToken: 'tok' });
+    expect(get).not.toHaveBeenCalled();
+    expect(view.container.querySelector('.me.folded')).not.toBeNull();
+    fireEvent.click(view.getByRole('button', { name: '展开全文' }));
+    await view.findByText(/合成的最后一行/);
+    expect(get).toHaveBeenCalledWith('w1:p1', 'tok', expect.any(AbortSignal));
+    expect(view.container.querySelector('.me.folded')).toBeNull();
+    fireEvent.click(view.getByRole('button', { name: '收起' }));
+    fireEvent.click(view.getByRole('button', { name: '展开全文' }));
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers the fold button even when the start alone is short', () => {
+    vi.spyOn(api, 'message').mockResolvedValue({ text: full });
+    const view = show({ kind: 'user', id: 'u1', ts: null, text: '只有一行开头', textToken: 'tok' });
+    expect(view.getByRole('button', { name: '展开全文' })).toBeTruthy();
+  });
+
+  it('offers a retry when the rest cannot be read', async () => {
+    const get = vi.spyOn(api, 'message').mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ text: full });
+    const view = show({ kind: 'user', id: 'u1', ts: null, text: head, textToken: 'tok' });
+    fireEvent.click(view.getByRole('button', { name: '展开全文' }));
+    fireEvent.click(await view.findByRole('button', { name: '加载失败，点此重试' }));
+    await view.findByText(/合成的最后一行/);
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it('reloads the chat when the transcript changed under the message', async () => {
+    const get = vi.spyOn(api, 'message').mockRejectedValue(new ApiError(409, 'transcript_changed'));
+    const reload = vi.fn();
+    const view = show({ kind: 'user', id: 'u1', ts: null, text: head, textToken: 'tok' }, reload);
+    fireEvent.click(view.getByRole('button', { name: '展开全文' }));
+    fireEvent.click(await view.findByRole('button', { name: '对话记录已变化，点击重新加载' }));
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads a compact summary when it is opened and never shows half of it', async () => {
+    let finish: (value: { text: string }) => void = () => {};
+    vi.spyOn(api, 'message').mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    const view = show({ kind: 'compact', id: 'c1', ts: null, text: '## 合成摘要的开头', textToken: 'tok' });
+    fireEvent.click(view.getByRole('button', { name: '上下文已压缩' }));
+    expect(view.queryByText('合成摘要的开头')).toBeNull();
+    expect(view.getByRole('status').textContent).toBe('加载中…');
+    finish({ text: '## 合成摘要的开头\n\n完整的摘要正文' });
+    await view.findByText('完整的摘要正文');
   });
 });
 
