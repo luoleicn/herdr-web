@@ -236,6 +236,17 @@ describe('deploy rendering', () => {
     ]) expect(s, want).toContain(want);
   });
 
+  it('dedicated mode reuses gateway connections, shared mode has no place to define the upstream', () => {
+    const own = testConfig((t) => t.replace('[server]', '[server]\nsite_mode = "dedicated"'));
+    const locations = renderNginxLocations(own);
+    expect(locations.match(/proxy_pass http:\/\/herdr_web;/g)).toHaveLength(3);
+    expect(locations).not.toContain('127.0.0.1:18080');
+    // 不清空 Connection 头，nginx 就会在每个请求后断开
+    expect(locations.match(/proxy_set_header Connection "";/g)).toHaveLength(2);
+    expect(dedicated()).toMatch(/upstream herdr_web \{\n\s+server 127\.0\.0\.1:18080;\n\s+keepalive 4;\n\}/);
+    expect(renderNginxLocations(testConfig())).not.toContain('herdr_web;');
+  });
+
   it('uses the public port for HTTP redirects and uses the same authority at the gateway', () => {
     const config = testConfig((t) => t.replace('https://example.com', 'https://example.com:8443'));
     const nginxLocations = renderNginxLocations(config);

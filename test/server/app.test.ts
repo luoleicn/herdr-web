@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { brotliDecompressSync, gzipSync, gunzipSync } from 'node:zlib';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { Agent, get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -38,6 +39,24 @@ describe('gateway app', () => {
       expect(r.statusCode).toBe(200);
       expect(r.json()).toEqual({ ok: true });
     }
+  });
+
+  it('keeps idle proxy connections for ten minutes, and they do not hold up a shutdown', async () => {
+    app = await buildApp({ config: testConfig(), staticDir: staticDir() });
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = app.server.address() as { port: number };
+    const agent = new Agent({ keepAlive: true });
+    const keepAlive = await new Promise((done, fail) => {
+      get({ port, host: '127.0.0.1', path: '/herdr/healthz', agent, headers: { host: 'example.com' } }, (res) => {
+        res.resume().on('end', () => done(res.headers['keep-alive']));
+      }).on('error', fail);
+    });
+    expect(keepAlive).toBe('timeout=600');
+    const started = Date.now();
+    await app.close();
+    app = null;
+    expect(Date.now() - started).toBeLessThan(1000);
+    agent.destroy();
   });
 
   it('distinguishes liveness from readiness', async () => {

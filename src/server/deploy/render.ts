@@ -26,13 +26,20 @@ export function readOfflineHtml(): string {
 /** 需要 WebSocket 升级的路径。 */
 export const WS_PATHS = ['/herdr/api/live'];
 
-function wsLocation(path: string, remotePort: number, origin: string): string {
+const UPSTREAM = 'herdr_web';
+
+/** 独立站点经 upstream 复用连接。共享站点的 locations.conf 在别人的 server 块里，那里不能定义 upstream，直接转发。 */
+function proxyTarget(c: Config): string {
+  return c.server.siteMode === 'dedicated' ? `http://${UPSTREAM}` : `http://127.0.0.1:${c.server.remotePort}`;
+}
+
+function wsLocation(path: string, target: string, origin: string): string {
   return [
     `location = ${path} {`,
     '    access_log off;',
     '    error_log /dev/null crit;',
     `    if ($scheme = http) { return 301 ${origin}$request_uri; }`,
-    `    proxy_pass http://127.0.0.1:${remotePort};`,
+    `    proxy_pass ${target};`,
     '    proxy_http_version 1.1;',
     '    proxy_set_header Host $http_host;',
     '    proxy_set_header Upgrade $http_upgrade;',
@@ -52,8 +59,8 @@ export function renderNginxLocations(c: Config): string {
   return fill(template('nginx-locations.conf.tmpl'), {
     RP_ID: c.rpId,
     PUBLIC_ORIGIN: c.publicOrigin,
-    REMOTE_PORT: String(c.server.remotePort),
-    WS_LOCATIONS: WS_PATHS.map((p) => wsLocation(p, c.server.remotePort, c.publicOrigin)).join('\n\n'),
+    PROXY_TARGET: proxyTarget(c),
+    WS_LOCATIONS: WS_PATHS.map((p) => wsLocation(p, proxyTarget(c), c.publicOrigin)).join('\n\n'),
   });
 }
 
@@ -80,7 +87,9 @@ export function renderServerSetup(
     OFFLINE_HTML: p.offlineHtml.trimEnd(),
     SITE_MODE: c.server.siteMode,
     TLS_LISTEN: c.server.tlsListen,
-    SITE_HTTP: fill(template('nginx-site-http.conf.tmpl'), { RP_ID: c.rpId, PUBLIC_ORIGIN: c.publicOrigin }).trimEnd(),
+    SITE_HTTP: fill(template('nginx-site-http.conf.tmpl'), {
+      RP_ID: c.rpId, PUBLIC_ORIGIN: c.publicOrigin, UPSTREAM, REMOTE_PORT: String(c.server.remotePort),
+    }).trimEnd(),
     SITE_TLS: fill(template('nginx-site-tls.conf.tmpl'), { RP_ID: c.rpId, TLS_LISTEN: c.server.tlsListen }).trimEnd(),
   });
 }

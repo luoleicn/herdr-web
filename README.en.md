@@ -374,6 +374,8 @@ The ＋ at the far left of the chat input opens your phone's picker (photo libra
 
 If you upgrade an existing VPS deployment, run `server-setup --print` on the workstation to review the script, then `--apply`, to add the upload path to the server's nginx configuration. Only that path accepts request bodies up to 21 MiB, and nginx forwards them as they arrive without writing them to the server's disk. Deployments without a VPS don't need this step.
 
+On a dedicated site, nginx keeps a few idle connections to the gateway and reuses them, which saves each request one round trip through the tunnel. To enable this on an existing deployment, update the gateway first, then run `server-setup` again in the same way. A shared site still opens a new connection for every request.
+
 ## Maintenance
 
 To update, run `npm run deploy` in the source checkout on the workstation and refresh the phone page. It builds the committed code into a new version directory under `~/.local/share/herdr-web/releases`, switches to it, restarts the gateway and checks that it answers. If it does not, the earlier version is restored automatically. Up to three versions are kept, and `node dist/server/cli.js deploy --rollback` returns to the previous one. After the first run the service starts from the version directory, so building or editing in the checkout no longer affects the running gateway.

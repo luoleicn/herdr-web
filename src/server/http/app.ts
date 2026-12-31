@@ -16,10 +16,13 @@ export interface BuildAppOptions {
   errorLog?: ErrorLog;
 }
 
+/** 公网 nginx 留着空闲连接重复使用（nginx-site-http.conf.tmpl），省去在隧道里重新建立的一个来回。看一会儿再点也要能用上。 */
+const KEEP_ALIVE_MS = 10 * 60_000;
+
 export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> {
   const { config } = opts;
   const base = config.basePath;
-  const app = Fastify({ logger: false, trustProxy: false, bodyLimit: 64 * 1024 });
+  const app = Fastify({ logger: false, trustProxy: false, bodyLimit: 64 * 1024, keepAliveTimeout: KEEP_ALIVE_MS });
 
   applySecurity(app, config);
   applyCompression(app);

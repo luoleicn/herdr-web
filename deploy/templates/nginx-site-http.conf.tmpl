@@ -1,4 +1,11 @@
 # herdr-web 独立站点（由 herdr-web server-setup 生成）
+# 留几条到网关的空闲连接重复使用：在隧道里新建一条连接要多等一个来回。
+# 空闲多久关闭由网关决定（app.ts 的 keepAliveTimeout）。
+upstream {{UPSTREAM}} {
+    server 127.0.0.1:{{REMOTE_PORT}};
+    keepalive 4;
+}
+
 server {
     listen 80;
     server_name {{RP_ID}};
