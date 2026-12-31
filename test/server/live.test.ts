@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createHash } from 'node:crypto';
+import { connect as connectTcp } from 'node:net';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -128,6 +129,40 @@ describe('live hub', () => {
     await setup([agent({ pane_id: 'w1:p1' })]);
     const { closed } = await connect('hw_session=' + 'x'.repeat(43));
     expect(await closed).toBe(4401);
+  });
+
+  it('reads nothing from an unauthenticated connection and drops it when the client never answers', async () => {
+    await setup([agent({ pane_id: 'w1:p1' })]);
+    await app!.listen({ port: 0, host: '127.0.0.1' });
+    const parsed: string[] = [];
+    app!.websocketServer.on('connection', (s) => {
+      s.on('error', (e) => parsed.push(e.message));
+      s.on('message', () => parsed.push('message'));
+    });
+    const { port } = app!.server.address() as { port: number };
+    const started = Date.now();
+    const tcp = connectTcp(port, '127.0.0.1');
+    // 保留位非法的帧：只要还在解析就会报错。一份紧跟握手，一份在收到关闭码之后。
+    const invalidFrame = Buffer.from([0xf1, 0x80, 0, 0, 0, 0]);
+    tcp.write(Buffer.concat([Buffer.from([
+      'GET /herdr/api/live HTTP/1.1', 'Host: example.com', 'Origin: https://example.com', 'Connection: Upgrade', 'Upgrade: websocket',
+      'Sec-WebSocket-Version: 13', 'Sec-WebSocket-Extensions: permessage-deflate', 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==', '', '',
+    ].join('\r\n')), invalidFrame]));
+    let received = Buffer.alloc(0);
+    let answered = false;
+    tcp.on('data', (b) => {
+      received = Buffer.concat([received, b]);
+      if (answered || !received.includes('unauthorized')) return;
+      answered = true;
+      tcp.write(invalidFrame);
+    });
+    tcp.on('error', () => {});
+    await new Promise((r) => tcp.on('close', r));
+    const frame = received.subarray(received.indexOf('\r\n\r\n') + 4);
+    expect(frame[0]).toBe(0x88);
+    expect(frame.readUInt16BE(2)).toBe(4401);
+    expect(parsed).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(5000);
   });
 
   it('sends agents on connect', async () => {

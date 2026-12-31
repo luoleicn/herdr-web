@@ -27,6 +27,8 @@ export interface LiveDeps extends SessionDeps {
 
 const CLIENT_LIMIT = 16;
 const MAX_BUFFERED_BYTES = 1024 * 1024;
+/** 拒绝之后隔多久断开：留时间让手机收到关闭码。 */
+const REJECT_GRACE_MS = 1000;
 const EMPTY_PENDING_KEY = JSON.stringify({ transcriptId: undefined, pending: null });
 
 function pendingKeyOf(msg: PendingInputsMsg): string {
@@ -127,7 +129,7 @@ export class LiveHub {
         verified.set(c.token, authorized);
       }
       if (!authorized) {
-        c.socket.close(4401, 'unauthorized');
+        rejectUnauthorized(c.socket);
         this.remove(c);
       }
     }
@@ -361,6 +363,16 @@ export class LiveHub {
   }
 }
 
+/**
+ * 没有登录或登录已失效：告知原因后不再读对方的数据，随即断开。
+ * 单靠 close() 会等对方回应最多 30 秒，期间仍在解析收到的内容，没登录的人也就碰得到解析代码里的漏洞。
+ */
+function rejectUnauthorized(socket: LiveSocket): void {
+  socket.close(4401, 'unauthorized');
+  socket.pause();
+  setTimeout(() => socket.terminate(), REJECT_GRACE_MS).unref();
+}
+
 export function liveRoutes(d: LiveDeps): FastifyPluginAsync {
   return async (app) => {
     const hub = new LiveHub(d);
@@ -376,7 +388,7 @@ export function liveRoutes(d: LiveDeps): FastifyPluginAsync {
       (socket, req) => {
         const token = cookieFromHeader(req.headers.cookie);
         if (!deviceForToken(token, d)) {
-          socket.close(4401, 'unauthorized');
+          rejectUnauthorized(socket);
           return;
         }
         hub.add(socket, token);

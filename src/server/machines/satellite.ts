@@ -71,6 +71,10 @@ class StreamSocket extends EventEmitter implements LiveSocket {
     return this.stream.writableLength;
   }
 
+  pause(): void {
+    this.stream.pause();
+  }
+
   send(data: string): void {
     if (this.readyState === this.OPEN) this.stream.write(`${data}\n`);
   }

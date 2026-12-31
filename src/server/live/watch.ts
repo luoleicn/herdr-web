@@ -26,6 +26,8 @@ export interface LiveSocket {
   on(event: 'message', listener: (data: unknown) => void): unknown;
   send(data: string): void;
   close(code?: number, reason?: string): void;
+  /** 不再读对方发来的数据。 */
+  pause(): void;
   terminate(): void;
   ping(): void;
 }
