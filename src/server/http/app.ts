@@ -32,7 +32,9 @@ export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> 
     return reply.code(500).send({ error: 'internal' });
   });
   await app.register(fastifyCookie);
-  await app.register(fastifyWebsocket, { options: { maxPayload: 4096, perMessageDeflate: false } });
+  // 实时消息在工作站上压缩，浏览器不支持时自动不压缩。压缩器沿用同一连接里前面的内容：
+  // 终端画面每秒整屏重发，实际只传变化的部分。maxPayload 按解压后的大小算。
+  await app.register(fastifyWebsocket, { options: { maxPayload: 4096, perMessageDeflate: true } });
 
   app.get(base, async (_req, reply) => reply.code(301).redirect(`${base}/`));
   app.get(`${base}/healthz`, async () => ({ ok: true }));

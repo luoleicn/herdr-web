@@ -1,9 +1,10 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import type WebSocket from 'ws';
+import WebSocket from 'ws';
 import { buildApp } from '../../src/server/http/app.js';
 import { apiRoutes } from '../../src/server/http/api-routes.js';
 import { liveRoutes } from '../../src/server/live/hub.js';
@@ -51,14 +52,14 @@ async function setup(agents: RawAgent[], heartbeatMs = 30_000, errorLog?: ErrorL
   writeFileSync(transcript, [prompt('你好'), reply('你好！')].join('\n') + '\n');
   config.paths.claudeProjects = projects;
   config.paths.codexSessions = mkdtempSync(join(tmpdir(), 'hw-codex-'));
-  const state = { agents, revision: 1, visible: claudeScreen, processes: [] as Array<{ pid: number; name: string; argv: string[] }> };
+  const state = { agents, revision: 1, visible: claudeScreen, terminal: 'screen', processes: [] as Array<{ pid: number; name: string; argv: string[] }> };
   fake = await startFakeHerdr({
     'session.snapshot': () => ({ type: 'session_snapshot', snapshot: { version: '0.9.5', protocol: 22 } }),
     'workspace.list': () => ({ type: 'workspace_list', workspaces: [{ workspace_id: 'w1', number: 1, label: 'p' }] }),
     'agent.list': () => ({ type: 'agent_list', agents: state.agents }),
     'pane.read': (p: { source: string }) => ({
       type: 'pane_read',
-      read: { text: p.source === 'visible' ? state.visible : 'screen', revision: state.revision, truncated: false },
+      read: { text: p.source === 'visible' ? state.visible : state.terminal, revision: state.revision, truncated: false },
     }),
     'pane.process_info': () => ({ process_info: { foreground_processes: state.processes } }),
   });
@@ -85,6 +86,23 @@ async function connect(cookie: string, origin = 'https://example.com') {
   sockets.push(ws);
   const closed = new Promise<number>((r) => ws.on('close', (code) => r(code)));
   return { ws, msgs, closed };
+}
+
+/** 走真实端口连接：injectWS 不协商压缩。received() 是这条连接至今从网络收到的字节数。 */
+async function connectOverNetwork(cookie: string, perMessageDeflate: boolean) {
+  await app!.listen({ port: 0, host: '127.0.0.1' });
+  const { port } = app!.server.address() as { port: number };
+  const msgs: ServerMsg[] = [];
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/herdr/api/live`, {
+    perMessageDeflate, headers: { host: 'example.com', origin: 'https://example.com', cookie },
+  });
+  sockets.push(ws);
+  let received = () => 0;
+  ws.on('upgrade', (res) => { received = () => res.socket.bytesRead; });
+  ws.on('message', (d) => msgs.push(JSON.parse(String(d)) as ServerMsg));
+  const closed = new Promise<number>((r) => ws.on('close', (code) => r(code)));
+  await new Promise<void>((done, fail) => { ws.on('open', done); ws.on('error', fail); });
+  return { ws, msgs, closed, received: () => received() };
 }
 
 const of = <T extends ServerMsg['type']>(msgs: ServerMsg[], t: T) =>
@@ -117,6 +135,39 @@ describe('live hub', () => {
     const { msgs } = await connect(cookie);
     await until(() => msgs.length > 0);
     expect(msgs[0]).toMatchObject({ type: 'agents', snapshot: { herdr: 'ok' } });
+  });
+
+  it('compresses live messages against earlier ones, so a repeated terminal screen costs little', async () => {
+    const { state, cookie } = await setup([agent({ pane_id: 'w1:p1', agent_status: 'working' })]);
+    const lines = Array.from({ length: 300 }, (_, i) => createHash('sha256').update(String(i)).digest('hex'));
+    const show = (seconds: number) => { state.terminal = [...lines, `Working (${seconds}s)`].join('\n'); state.revision++; };
+    show(1);
+    const { ws, msgs, received } = await connectOverNetwork(cookie, true);
+    expect(ws.extensions).toContain('permessage-deflate');
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: true }));
+    await until(() => of(msgs, 'screen').length === 1);
+    const first = received();
+    show(2);
+    await until(() => of(msgs, 'screen').length === 2);
+    expect(of(msgs, 'screen')[1]!.snapshot.text).toBe(state.terminal);
+    expect(state.terminal.length).toBeGreaterThan(19_000);
+    expect(received() - first).toBeLessThan(1000);
+  });
+
+  it('sends plain messages to a client without compression support', async () => {
+    const { cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const { ws, msgs } = await connectOverNetwork(cookie, false);
+    expect(ws.extensions).toBe('');
+    await until(() => msgs.length > 0);
+    expect(msgs[0]).toMatchObject({ type: 'agents', snapshot: { herdr: 'ok' } });
+  });
+
+  it('applies the message size limit after decompression', async () => {
+    const { cookie } = await setup([agent({ pane_id: 'w1:p1' })]);
+    const { ws, closed, msgs } = await connectOverNetwork(cookie, true);
+    await until(() => msgs.length > 0);
+    ws.send('x'.repeat(200_000));
+    expect(await closed).toBe(1009);
   });
 
   it('sends only changed cards after the first snapshot and starts a new connection with the current one', async () => {

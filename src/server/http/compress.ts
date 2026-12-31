@@ -1,4 +1,4 @@
-// 较大的 JSON 响应在工作站上压缩后再进隧道，减少手机和公网服务器的流量。图片等已压缩的内容和 WebSocket 不经过这里。
+// 较大的 JSON 响应在工作站上压缩后再进隧道，减少手机和公网服务器的流量。图片等已压缩的内容不经过这里，WebSocket 的压缩在 app.ts 里打开。
 // 浏览器支持 brotli 时用它：对话数据比 gzip 再小一成左右，耗时相当。不支持时用 gzip。
 import { promisify } from 'node:util';
 import { brotliCompress, constants, gzip } from 'node:zlib';
