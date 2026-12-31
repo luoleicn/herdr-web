@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writ
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PassThrough } from 'node:stream';
+import { PassThrough, Writable } from 'node:stream';
 import type { FastifyInstance } from 'fastify';
 import type WebSocket from 'ws';
 import { loadSatelliteConfig, type Config } from '../../src/server/config.js';
@@ -20,7 +20,7 @@ import { SessionCatalog } from '../../src/server/launch/sessions.js';
 import { liveRoutes } from '../../src/server/live/hub.js';
 import { buildId } from '../../src/server/machines/build.js';
 import { MachineFleet } from '../../src/server/machines/fleet.js';
-import { awaitReady, type Connector } from '../../src/server/machines/link.js';
+import { MachineLink, awaitReady, deviceHeader, http2Duplex, type Connector } from '../../src/server/machines/link.js';
 import { startSatellite, type Satellite } from '../../src/server/machines/satellite.js';
 import { UploadStore } from '../../src/server/uploads/store.js';
 import { localId, machineOf, withMachine } from '../../src/shared/machines.js';
@@ -100,7 +100,7 @@ function remoteConfig(): Config {
   return config;
 }
 
-type Link = { input: PassThrough; output: PassThrough };
+type Link = { input: PassThrough; output: Writable };
 
 /** 用一对内存里的流代替 ssh：每次连接起一个新的助手进程（就在测试进程里）。 */
 async function setup(opts: { connector?: (start: () => Link) => Link; localAgents?: RawAgent[] } = {}) {
@@ -526,5 +526,87 @@ describe('remote machines', () => {
     links[0]!.input.destroy();
     await until(() => msgs.some((m) => m.type === 'chat_reset'), 5000);
     expect(msgs.find((m) => m.type === 'chat_reset')).toEqual({ type: 'chat_reset', paneId: `${MACHINE}~w1:p1` });
+  });
+
+  it('closes a remote live stream cleanly when ssh stdout ends while stdin is still shutting down', async () => {
+    let finishFinal: (() => void) | null = null;
+    const { headers, links, listed } = await setup({
+      connector: (start) => {
+        const inner = start();
+        const output = new Writable({
+          write(chunk, encoding, cb) {
+            if (inner.output.destroyed) return cb();
+            if (inner.output.write(chunk, encoding)) cb();
+            else inner.output.once('drain', cb);
+          },
+          final(cb) {
+            finishFinal = () => {
+              inner.output.end();
+              cb();
+            };
+          },
+          destroy(err, cb) {
+            inner.output.destroy();
+            cb(err);
+          },
+        });
+        return { input: inner.input, output };
+      },
+    });
+    await listed();
+    const { ws, msgs } = await connect(headers.cookie);
+    ws.send(JSON.stringify({ type: 'watch', paneId: `${MACHINE}~w1:p1`, terminal: true }));
+    await until(() => msgs.some((m) => m.type === 'screen'));
+
+    // 模拟 ssh 收到信号后 stdout 先到 EOF，此时 stdin 尚未结束；紧接着手机连接断开触发 LiveHub.remove -> relay.close
+    links[0]!.input.end();
+    await sleep(20);
+    ws.terminate();
+    await until(() => !fleet!.ready(MACHINE));
+    finishFinal?.();
+  });
+
+  it('closes a satellite cleanly when gateway stdin ends while stdout is still shutting down', async () => {
+    const remoteCfg = remoteConfig();
+    await workstation(remoteCfg, 'there', [agent({ pane_id: 'w1:p1', cwd: '/repo/p' })], '远程的回答');
+    const c2s = new PassThrough();
+    const s2c = new PassThrough();
+    let finishFinal: (() => void) | null = null;
+    const stdout = new Writable({
+      write(chunk, encoding, cb) {
+        if (s2c.destroyed) return cb();
+        if (s2c.write(chunk, encoding)) cb();
+        else s2c.once('drain', cb);
+      },
+      final(cb) {
+        finishFinal = () => {
+          s2c.end();
+          cb();
+        };
+      },
+      destroy(err, cb) {
+        s2c.destroy();
+        cb(err);
+      },
+    });
+    const sat = await startSatellite(remoteCfg, { input: c2s, output: stdout }, { intervals: { agentsMs: 40, watchMs: 30 } });
+    satellites.push(Promise.resolve(sat));
+    const { rest } = await awaitReady(s2c, 500);
+    const link = new MachineLink(http2Duplex(rest, c2s));
+    const stream = link.live(deviceHeader('dev-1'))!;
+    const gotScreen = new Promise<void>((resolve) => {
+      stream.setEncoding('utf8');
+      stream.on('data', (text: string) => { if (text.includes('"screen"')) resolve(); });
+    });
+    stream.write(`${JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: true })}\n`);
+    await gotScreen;
+
+    // 网关一侧结束 stdin 时助手进程的 stdout 仍在收尾：助手进程关闭流和会话不能触发内部断言
+    c2s.end();
+    await sleep(20);
+    await sat.close();
+    await sat.closed;
+    link.close();
+    finishFinal?.();
   });
 });

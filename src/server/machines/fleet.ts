@@ -1,12 +1,11 @@
 // 远程机器：按需连接，合并它们的 agent 列表，转发请求和实时订阅。
 // 有手机在用时才连；断了按间隔重连；一段时间没人用就断开，远程机器上的助手进程随之退出。
-import { Duplex } from 'node:stream';
 import type { AgentsSnapshot, WorkspaceGroup } from '../../shared/types.js';
 import { withMachine, type MachineState, type MachineStatus } from '../../shared/machines.js';
 import type { MachineConfig } from '../config.js';
 import { buildId } from './build.js';
 import {
-  MachineLink, MachineUnavailable, awaitReady, deviceHeader, readBody, sshConnector,
+  MachineLink, MachineUnavailable, awaitReady, deviceHeader, http2Duplex, readBody, sshConnector,
   type Connector, type LinkRequest, type LinkResponse, type Transport,
 } from './link.js';
 
@@ -103,7 +102,7 @@ class Machine {
         reason = 'outdated';
         throw new MachineUnavailable();
       }
-      const link = new MachineLink(Duplex.from({ readable: rest, writable: transport.output }));
+      const link = new MachineLink(http2Duplex(rest, transport.output));
       this.link = link;
       this.failures = 0;
       this.retryAt = 0;
@@ -195,12 +194,12 @@ class Machine {
         buffer = buffer.slice(end + 1);
         if (line) onLine(line);
       }
-      if (buffer.length > LIVE_LINE_MAX) stream.close();
+      if (buffer.length > LIVE_LINE_MAX && !stream.destroyed && !stream.closed) stream.close();
     });
     stream.once('close', onClose);
     return {
-      send: (line) => { if (!stream.destroyed) stream.write(`${line}\n`); },
-      close: () => { if (!stream.destroyed) stream.close(); },
+      send: (line) => { if (!stream.destroyed && !stream.closed && !stream.writableEnded) stream.write(`${line}\n`); },
+      close: () => { if (!stream.destroyed && !stream.closed) stream.close(); },
     };
   }
 

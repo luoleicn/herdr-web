@@ -2,7 +2,7 @@
 // 远程机器不用开端口，也不依赖 ssh 转发；多个请求和实时通道共用这一条连接，流量控制由 HTTP/2 负责。
 import { spawn } from 'node:child_process';
 import { connect, constants, type ClientHttp2Session, type ClientHttp2Stream } from 'node:http2';
-import { PassThrough, type Duplex, type Readable, type Writable } from 'node:stream';
+import { Duplex, PassThrough, type Readable, type Writable } from 'node:stream';
 import type { MachineConfig } from '../config.js';
 import { BUILD_ID } from './build.js';
 
@@ -153,6 +153,143 @@ export function readBody(body: Readable, maxBytes: number): Promise<Buffer> {
   });
 }
 
+/**
+ * 把双向管道包装成交给 HTTP/2 的 Duplex。
+ * Node 的 JSStreamSocket 在底层流触发 end 时会按 allowHalfOpen=false 发起 doShutdown；
+ * 在对端关闭（例如 ssh 退出）到 shutdown 完成期间，HTTP/2 会话和流还没有标为关闭，
+ * 此时写任何帧（包括 stream.close 发 RST_STREAM 或 session.destroy 发 GOAWAY）都会触发
+ * JSStreamSocket.doWrite 里的内部断言并直接终止进程。
+ * 这里在可读端结束并排空已缓冲字节后直接 destroy，走 doClose 路径，不进入半关闭窗口。
+ */
+export function http2Duplex(readable: Readable, writable: Writable): Duplex {
+  let readableEnded = readable.readableEnded;
+  let reading = false;
+  let waitReadable = false;
+  let onDrain: ((err?: Error | null) => void) | null = null;
+  let onFinish: ((err?: Error | null) => void) | null = null;
+
+  const flushPending = (err?: Error | null) => {
+    if (onDrain) {
+      const cb = onDrain;
+      onDrain = null;
+      cb(err ?? new Error('stream closed'));
+    }
+    if (onFinish) {
+      const cb = onFinish;
+      onFinish = null;
+      cb(err ?? undefined);
+    }
+  };
+
+  const maybeDestroyAfterEnd = () => {
+    if (!reading && readableEnded && !d.destroyed && d.readableLength === 0 && (readable.readableLength === 0 || readable.destroyed)) {
+      d.destroy();
+    }
+  };
+
+  const pump = () => {
+    if (reading) return;
+    reading = true;
+    try {
+      while (!d.destroyed) {
+        const chunk = readable.read() as Buffer | null;
+        if (chunk === null) {
+          if (!readableEnded) waitReadable = true;
+          break;
+        }
+        if (!d.push(chunk)) break;
+      }
+    } finally {
+      reading = false;
+    }
+    maybeDestroyAfterEnd();
+  };
+
+  const d = new Duplex({
+    read() {
+      pump();
+    },
+    write(chunk, encoding, cb) {
+      if (d.destroyed || writable.destroyed || writable.writableEnded) {
+        cb(new Error('stream closed'));
+        return;
+      }
+      if (writable.write(chunk, encoding)) cb();
+      else if (d.destroyed) cb(new Error('stream closed'));
+      else onDrain = cb;
+    },
+    final(cb) {
+      if (d.destroyed || writable.destroyed || writable.writableFinished) {
+        cb();
+        return;
+      }
+      onFinish = cb;
+      writable.end();
+    },
+    destroy(err, cb) {
+      waitReadable = false;
+      flushPending(err);
+      readable.off('readable', handleReadable);
+      readable.off('end', handleReadableEnd);
+      readable.off('close', handleReadableEnd);
+      readable.off('error', handleError);
+      writable.off('drain', handleDrain);
+      writable.off('finish', handleFinish);
+      writable.off('close', handleWritableClose);
+      writable.off('error', handleError);
+      if (!readable.destroyed) readable.destroy();
+      if (!writable.destroyed) writable.destroy();
+      cb(err);
+    },
+  });
+
+  const handleReadable = () => {
+    if (!waitReadable) return;
+    waitReadable = false;
+    pump();
+  };
+  const handleReadableEnd = () => {
+    readableEnded = true;
+    handleReadable();
+    maybeDestroyAfterEnd();
+  };
+  const handleDrain = () => {
+    const cb = onDrain;
+    if (cb) {
+      onDrain = null;
+      cb();
+    }
+  };
+  const handleFinish = () => {
+    const cb = onFinish;
+    if (cb) {
+      onFinish = null;
+      cb();
+    }
+  };
+  const handleWritableClose = () => {
+    flushPending();
+    if (!d.destroyed) d.destroy();
+  };
+  const handleError = (err: Error) => {
+    flushPending(err);
+    if (!d.destroyed) d.destroy(err);
+  };
+
+  readable.on('readable', handleReadable);
+  readable.once('end', handleReadableEnd);
+  readable.once('close', handleReadableEnd);
+  readable.once('error', handleError);
+  writable.on('drain', handleDrain);
+  writable.once('finish', handleFinish);
+  writable.once('close', handleWritableClose);
+  writable.once('error', handleError);
+
+  if (readable.destroyed || writable.destroyed) d.destroy();
+  else maybeDestroyAfterEnd();
+  return d;
+}
+
 export class MachineLink {
   private readonly session: ClientHttp2Session;
   readonly closed: Promise<void>;
@@ -180,7 +317,7 @@ export class MachineLink {
       }
       let answered = false;
       const abort = () => {
-        if (!stream.closed) stream.close(constants.NGHTTP2_CANCEL);
+        if (!stream.closed && !stream.destroyed) stream.close(constants.NGHTTP2_CANCEL);
         if (answered) return;
         answered = true;
         reject(new MachineLost());
@@ -200,7 +337,7 @@ export class MachineLink {
         stream.pipe(body);
         stream.once('close', () => { if (!stream.readableEnded) body.destroy(new MachineLost()); });
         // 读的一方不要了（手机断开、正文超过上限）：远程机器那边也不用再发
-        body.once('close', () => { if (!stream.closed) stream.close(constants.NGHTTP2_CANCEL); });
+        body.once('close', () => { if (!stream.closed && !stream.destroyed) stream.close(constants.NGHTTP2_CANCEL); });
         resolve({ status: Number(headers[':status']), headers: plain, body });
       });
       r.signal?.addEventListener('abort', abort, { once: true });

@@ -3,7 +3,7 @@
 // 登录已经由网关确认过，这里信任网关带来的设备标识；能连进来的只有能 ssh 到这台机器的人。
 import { EventEmitter } from 'node:events';
 import { constants, performServerHandshake, type IncomingHttpHeaders, type ServerHttp2Stream } from 'node:http2';
-import { Duplex, PassThrough, type Readable, type Writable } from 'node:stream';
+import { PassThrough, type Readable, type Writable } from 'node:stream';
 import type { FastifyInstance, HTTPMethods } from 'fastify';
 import type { Config } from '../config.js';
 import { buildApp } from '../http/app.js';
@@ -15,7 +15,9 @@ import { LiveHub } from '../live/hub.js';
 import type { LiveSocket } from '../live/watch.js';
 import { workstationDeps } from '../main.js';
 import { buildId } from './build.js';
-import { DEVICE_HEADER, FORWARDED_HEADERS, LIVE_PATH, READY_PREFIX, SESSION_WINDOW, STREAM_WINDOW, deviceFromHeader } from './link.js';
+import {
+  DEVICE_HEADER, FORWARDED_HEADERS, LIVE_PATH, READY_PREFIX, SESSION_WINDOW, STREAM_WINDOW, deviceFromHeader, http2Duplex,
+} from './link.js';
 
 const RETURNED_HEADERS = ['content-type', 'content-length'];
 const LIVE_MESSAGE_MAX = 8192;
@@ -74,11 +76,11 @@ class StreamSocket extends EventEmitter implements LiveSocket {
   }
 
   close(): void {
-    if (!this.stream.destroyed) this.stream.close();
+    if (!this.stream.destroyed && !this.stream.closed) this.stream.close();
   }
 
   terminate(): void {
-    if (!this.stream.destroyed) this.stream.close(constants.NGHTTP2_CANCEL);
+    if (!this.stream.destroyed && !this.stream.closed) this.stream.close(constants.NGHTTP2_CANCEL);
   }
 
   /** 连接是否还在由 ssh 和 HTTP/2 负责，这里直接算作已答复。 */
@@ -157,7 +159,7 @@ export async function startSatellite(config: Config, io: SatelliteIO, extra: { i
 
   // 标记之后才是 HTTP/2：登录脚本在这之前写到标准输出的内容由网关丢掉
   io.output.write(`${READY_PREFIX}ready:${buildId()}\n`);
-  const session = performServerHandshake(Duplex.from({ readable: io.input, writable: io.output }), { settings: { initialWindowSize: STREAM_WINDOW } });
+  const session = performServerHandshake(http2Duplex(io.input, io.output), { settings: { initialWindowSize: STREAM_WINDOW } });
   session.setLocalWindowSize(SESSION_WINDOW);
   session.on('error', () => {});
   // 流在答复途中被网关关掉时，respond 之类的调用会抛错：这个请求已经没人等了
