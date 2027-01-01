@@ -86,7 +86,7 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .mid { flex: 1; min-width: 0; }
 .tr { display: flex; align-items: baseline; gap: 8px; }
 .t { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -0.1px; }
-.time, .turn-line, .working-bubble, .chip em, .changes-entry { font-variant-numeric: tabular-nums; }
+.time, .working-bubble, .chip em, .changes-entry { font-variant-numeric: tabular-nums; }
 .time { font-size: 11px; color: var(--muted); flex-shrink: 0; }
 .p { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
 .st { font-weight: 600; }
@@ -102,10 +102,6 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .back svg { width: 20px; height: 20px; stroke-width: 2; }
 .dh .t { font-size: 16px; }
 .dh .p { font-size: 12px; margin-top: 1px; }
-/* 运行中：第几步 · 最新动作 · 用时，和标题文字左对齐（6 内边距 + 44 返回键 + 4 间距） */
-.turn-line { font-size: 12px; color: var(--muted); padding: 0 16px 8px 54px; margin-top: -5px; display: flex; white-space: pre; }
-.turn-line .turn-act { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.turn-line .dur { flex-shrink: 0; }
 .pill { font-size: 12px; font-weight: 600; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
 .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .pill.blocked { color: var(--amber); }

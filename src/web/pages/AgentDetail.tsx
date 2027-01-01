@@ -8,7 +8,7 @@ import type { AgentContext } from '../use-agent-chat';
 import { useAgentTerminal } from '../use-agent-terminal';
 import { useApproval } from '../use-approval';
 import { activity, pendingInputs, snapshot } from '../state';
-import { kindName, statusLabel, turnDuration, turnLine } from '../agents-view';
+import { kindName, statusLabel } from '../agents-view';
 import { navigate } from '../router';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { ChatView } from '../components/ChatView';
@@ -25,20 +25,6 @@ import { TerminalView } from '../components/TerminalView';
 import { WorkingBubble } from '../components/WorkingBubble';
 import { takeHandoff } from '../launch-handoff';
 import { machineOf } from '../../shared/machines';
-
-/** 运行中固定在标题栏下面：第几步 · 最新动作 · 用时。翻看历史时也在。 */
-function TurnLine({ agent }: { agent: AgentSummary }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-  const act = turnLine(agent);
-  const duration = turnDuration(agent.turn?.startedAt ?? null, now);
-  if (!act && !duration) return null;
-  // 放不下时只省略动作，用时始终完整
-  return <div class="turn-line"><span class="turn-act">{act}</span><span class="dur">{act && duration ? ` · ${duration}` : duration}</span></div>;
-}
 
 /** 多选题切换勾选不重挂确认卡片，避免清掉已输入的补充文字。 */
 function dialogKey(d: Dialog): string {
@@ -228,7 +214,6 @@ export function AgentDetail(props: AgentContext) {
           </span>
         )}
       </div>
-      {working && agent?.turn && <TurnLine agent={agent} />}
       {switching && <div class="switch-info" role="status">{t(switching === 'side' ? 'sideOpening' : 'sideReturning')}</div>}
       {jumping && !switching && <div class="switch-info" role="status">{t('jumpingPrompt')}</div>}
       {switchError && (

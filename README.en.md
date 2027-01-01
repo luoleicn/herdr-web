@@ -35,7 +35,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 - **Tool details on demand.** Chat shows the tool summary, status, images and edit counts first. Expand a row to fetch longer inputs, outputs or patches. Each chat view caches up to 16 responses totaling at most 256 KiB. Reload the chat if the transcript was replaced.
 - **Long messages on demand.** For a message over 4,000 characters, usually a pasted log, and for context summaries, the phone first gets only the beginning. Tap Show all to read the rest.
 - **Confirmation prompts and questions.** Agent prompts and questions appear as large buttons you can tap. The phone tells you when a choice did not take. To answer a question in your own words, type in the box under the card. For a question with several choices, tap options to tick them, add your own answer in the box if you like, and tap Submit once. You don't need to confirm again.
-- **Progress of running agents.** The home card and the top of the chat show this turn's step count, latest action, and elapsed time.
+- **Progress of running agents.** The home card shows this turn's step count, latest action, and elapsed time.
 - **When each turn ended.** Once the agent finishes, the end time appears under the last item of the turn. Antigravity CLI only records when the last step started, so its times read "around".
 - **Messages and interrupts.** Continue a conversation or interrupt a running agent. Unsent text is saved on the phone for each agent, so it survives a confirmation prompt, switching pages or the browser unloading the page. Signing out clears it.
 - **Queued input preview.** While Claude Code, Codex, or Antigravity CLI is running, pending follow-up or steering inputs (from either phone or workstation) appear in a compact bar above the composer and update automatically as they are absorbed or dequeued.
@@ -336,7 +336,7 @@ If a chat fails to load, tap Retry or reopen it from the list. After another fai
 
 ### Progress of running agents
 
-For a running agent, the card's top-right corner shows how long this turn has run, and the second line shows the step count and the latest action, for example "Running · Step 23 · Bash · npm test". The latest action is whichever is newer: the last tool call or the last reply. The same line stays pinned under the chat header, so you see it while reading earlier messages.
+For a running agent, the card's top-right corner shows how long this turn has run, and the second line shows the step count and the latest action, for example "Running · Step 23 · Bash · npm test". The latest action is whichever is newer: the last tool call or the last reply.
 
 - A step is one tool call by the agent; parallel calls count separately. A turn starts at your most recent message.
 - For normal updates, the gateway reads newly completed records once for both the step count and the latest action. Interrupt markers and replies to mid-task questions stay in the same turn. If a turn is so long that its start is not within the last 2 MiB (for example, the gateway restarted mid-turn), only the latest action shows, and step counts return with the next turn.
