@@ -40,6 +40,8 @@ export class ToolDetailCache {
 interface ToolProps {
   item: Tool;
   paneId: string;
+  /** 停在确认框上，还没有执行 */
+  waiting?: boolean;
   cache?: ToolDetailCache;
   onReload?(): void;
 }
@@ -98,17 +100,21 @@ function DeferredBody({ paneId, item, token, cache, onReload }: ToolProps & { to
 export function ToolRow(props: ToolProps) {
   const [open, setOpen] = useState(false);
   const item = props.item;
+  const waiting = props.waiting && item.status === 'pending';
   const diff = item.diff?.length ? item.diff : null;
   const counts = diff && { added: diff.reduce((n, d) => n + d.added, 0), removed: diff.reduce((n, d) => n + d.removed, 0) };
   return (
     <div class={`tool ${item.status} ${open ? 'open' : ''}${item.images?.length ? ' with-images' : ''}`} data-item-id={item.id}>
       <button class="tool-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span class="tool-caret">{open ? '▾' : '▸'}</span>
+        {waiting
+          ? <span class="tool-mark wait" aria-hidden="true">!</span>
+          : item.status === 'pending'
+            ? <span class="spin" aria-label={t('running')} />
+            : <span class={`tool-mark ${item.status}`} aria-label={item.status === 'unavailable' ? t('toolUnavailable') : undefined}>{MARK[item.status]}</span>}
         <span class="tool-sum mono">{item.resultOnly ? t('toolResult') : item.summary}</span>
         {counts && <span class="tool-diffn mono">{`+${counts.added} −${counts.removed}`}</span>}
-        {item.status === 'pending'
-          ? <span class="spin" aria-label={t('running')} />
-          : <span class={`tool-mark ${item.status}`} aria-label={item.status === 'unavailable' ? t('toolUnavailable') : undefined}>{MARK[item.status]}</span>}
+        {waiting && <span class="tool-wait">{t('needsInput')}</span>}
+        <svg class="tool-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
       </button>
       <ChatImages images={item.images} paneId={props.paneId} />
       {open && (

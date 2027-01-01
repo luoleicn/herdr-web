@@ -22,6 +22,8 @@ export function SettingsButton(props: {
     if (!open || !dialog) return;
     if (typeof dialog.showModal === 'function') dialog.showModal();
     else dialog.setAttribute('open', '');
+    // 焦点先放在标题上，免得一打开关闭按钮就带着焦点框
+    dialog.querySelector<HTMLElement>('[tabindex="-1"]')?.focus({ preventScroll: true });
   }, [open]);
 
   const closing = useRef(false);
@@ -70,7 +72,7 @@ export function SettingsButton(props: {
         >
           <div class="settings-content">
             <div class="settings-head">
-              <h2 id="settings-title">{t('settings')}</h2>
+              <h2 id="settings-title" tabIndex={-1}>{t('settings')}</h2>
               <button type="button" class="settings-close" aria-label={t('close')} onClick={close}>
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg>
               </button>
@@ -80,11 +82,11 @@ export function SettingsButton(props: {
               <div class="seg settings-options" role="group" aria-labelledby="settings-language">
                 <button type="button" lang="zh-CN" aria-label="简体中文" title="简体中文"
                   class={language.value === 'zh' ? 'on' : ''} aria-pressed={language.value === 'zh'} onClick={() => setLanguage('zh')}>
-                  <span class="settings-glyph" aria-hidden="true">中</span>
+                  中文
                 </button>
                 <button type="button" lang="en" aria-label="English" title="English"
                   class={language.value === 'en' ? 'on' : ''} aria-pressed={language.value === 'en'} onClick={() => setLanguage('en')}>
-                  <span class="settings-glyph" aria-hidden="true">E</span>
+                  English
                 </button>
               </div>
             </section>

@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { initTheme, setThemePreference } from '../../src/web/theme.js';
 
 const web = resolve(import.meta.dirname, '../../src/web');
-const LIGHT = '#f4f4f7';
+const LIGHT = '#f7f7f9';
 const DARK = '#0b0b0f';
 
 function declarations(css: string, selector: string): string[] {

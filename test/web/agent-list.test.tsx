@@ -189,8 +189,10 @@ describe('agent list ui', () => {
     const panel = getByRole('dialog', { name: '设置' });
     const chinese = within(panel).getByRole('button', { name: '简体中文' });
     const english = within(panel).getByRole('button', { name: 'English' });
-    expect(chinese.textContent).toBe('中');
-    expect(english.textContent).toBe('E');
+    expect(chinese.textContent).toBe('中文');
+    expect(english.textContent).toBe('English');
+    // 打开时焦点在标题上，不在关闭按钮上
+    expect(document.activeElement?.textContent).toBe('设置');
     expect(chinese.getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(english);
     expect(getByRole('dialog', { name: 'Settings' })).toBe(panel);

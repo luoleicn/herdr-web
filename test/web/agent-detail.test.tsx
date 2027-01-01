@@ -715,8 +715,8 @@ describe('AgentDetail', () => {
     const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'idle', cwd: '/repo/my-project' })} live={liveStub()} />);
     await page.findByText('Edit · a.ts');
     const entry = page.container.querySelector('.changes-entry') as HTMLButtonElement;
-    expect(entry.textContent).toContain('本轮改动 · 1 个文件');
-    expect(entry.textContent).toContain('+2 −1');
+    expect(entry.textContent).toBe('改动+2−1');
+    expect(entry.getAttribute('aria-label')).toBe('本轮改动 · 1 个文件 +2 −1');
     expect(page.container.querySelector('.changes-card')?.textContent).toContain('本轮改动 · 1 个文件');
     fireEvent.click(entry);
     fireEvent.click(await page.findByRole('button', { name: '问 agent' }));

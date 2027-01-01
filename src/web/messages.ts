@@ -294,6 +294,7 @@ export const messages = {
   changesTitle: ['本轮改动', 'This turn\'s changes'],
   changesEntry: ['本轮改动 · {files} 个文件', 'Changes · {files} files'],
   changesEntryUnknown: ['查看本轮改动', 'View this turn\'s changes'],
+  changesShort: ['改动', 'Changes'],
   changesView: ['查看', 'View'],
   changesSummary: ['{groups} 件事 · {files} 个文件', '{groups} changes · {files} files'],
   changesLoading: ['正在读取改动…', 'Loading changes…'],

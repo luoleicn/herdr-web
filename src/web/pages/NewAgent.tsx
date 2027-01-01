@@ -196,7 +196,7 @@ export function NewAgent(props: { workspaceId: string; rootPaneId: string | null
                 <span class="t">{displayPath(dir.path, home)}</span>
                 <span class="p">{dir.path === info.defaultDir.path ? t('commonFolder') : dir.name}</span>
               </span>
-              <button type="button" class="chg" onClick={() => setPicker(true)}>{t('change')}</button>
+              <button type="button" class="change" onClick={() => setPicker(true)}>{t('change')}</button>
             </div>
           )}
           {dir && <DirWarningBar warning={dir.warning} />}

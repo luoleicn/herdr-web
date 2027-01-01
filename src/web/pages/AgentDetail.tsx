@@ -33,8 +33,11 @@ function TurnLine({ agent }: { agent: AgentSummary }) {
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
-  const text = [turnLine(agent), turnDuration(agent.turn?.startedAt ?? null, now)].filter(Boolean).join(' · ');
-  return text ? <div class="turn-line">{text}</div> : null;
+  const act = turnLine(agent);
+  const duration = turnDuration(agent.turn?.startedAt ?? null, now);
+  if (!act && !duration) return null;
+  // 放不下时只省略动作，用时始终完整
+  return <div class="turn-line"><span class="turn-act">{act}</span><span class="dur">{act && duration ? ` · ${duration}` : duration}</span></div>;
 }
 
 /** 多选题切换勾选不重挂确认卡片，避免清掉已输入的补充文字。 */
@@ -267,6 +270,18 @@ export function AgentDetail(props: AgentContext) {
               {t('terminal')}
             </button>
           </div>
+          {view === 'chat' && showChanges && (
+            <button
+              type="button"
+              class="index-btn changes-entry"
+              aria-label={counts ? `${t('changesEntry', { files: counts.files })} +${counts.added} −${counts.removed}` : t('changesEntryUnknown')}
+              aria-haspopup="dialog"
+              onClick={() => setChangesOpen(true)}
+            >
+              <span class={counts ? 'word' : undefined}>{t('changesShort')}</span>
+              {counts && <span class="mono"><span class="add">{`+${counts.added}`}</span><span class="del">{`−${counts.removed}`}</span></span>}
+            </button>
+          )}
           {canOpenIndex && (
             <button
               type="button"
@@ -283,13 +298,6 @@ export function AgentDetail(props: AgentContext) {
             </button>
           )}
         </div>
-      )}
-      {view === 'chat' && showChanges && (
-        <button type="button" class="changes-entry" onClick={() => setChangesOpen(true)}>
-          <span>{counts ? t('changesEntry', { files: counts.files }) : t('changesEntryUnknown')}</span>
-          {counts && <span class="n mono">{`+${counts.added} −${counts.removed}`}</span>}
-          <span class="go" aria-hidden="true">›</span>
-        </button>
       )}
       {review ? (
         <div class="review-status" role="status">
@@ -316,6 +324,7 @@ export function AgentDetail(props: AgentContext) {
             paneId={paneId}
             items={store.items.value}
             pinnedQuestion={terminal.preview?.id}
+            needsInput={needsInput}
             before={store.before.value}
             settled={ready}
             startTimesOnly={kind === 'agy'}

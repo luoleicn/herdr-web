@@ -1,24 +1,29 @@
 /* 设计变量，取自 docs/superpowers/specs/assets/2026-12-05-herdr-web-ui-mockup.html */
 :root {
-  --bg: #f4f4f7;
+  --bg: #f7f7f9;
   --card: #fff;
-  --card2: #f0f0f4;
+  --card2: #ececf0;
+  --seg-on: #fff;
+  --fade: rgba(0, 0, 0, 0.1);
   --text: #16161a;
-  --muted: #8a8a96;
-  --line: #e6e6ec;
+  --muted: #62626f;
+  --line: #e5e5ea;
   --accent: #5b5bd6;
+  /* 白字按钮的底色；--accent 用于文字和图标 */
+  --accent-solid: #5b5bd6;
   --accent-fg: #fff;
-  --me: #5b5bd6;
-  --me-fg: #fff;
-  --code: #f3f3f7;
+  --me: #e3e3f9;
+  --me-fg: #25254f;
+  --code: #f2f2f5;
   --code-fg: #3a3a46;
-  --shadow: 0 1px 2px rgba(20, 20, 40, 0.06), 0 4px 14px rgba(20, 20, 40, 0.05);
-  --amber-bg: #fff7e8;
-  --amber: #e08a00;
-  --green: #1fa463;
-  --blue: #3b82f6;
+  /* 卡片只用一圈细线，不用阴影；浮在内容上的面板各自带阴影 */
+  --edge: 0 0 0 1px var(--line);
+  --amber-bg: #fff1d6;
+  --amber: #a05800;
+  --green: #15803d;
+  --blue: #2563eb;
   --gray: #a1a1aa;
-  --red: #e5484d;
+  --red: #c42b31;
   --sheet: #fff;
   --term-bg: #111114;
   --term-fg: #e4e4ea;
@@ -28,17 +33,19 @@
 :root[data-theme="dark"] {
   --bg: #0b0b0f;
   --card: #16161c;
-  --card2: #1d1d25;
+  --card2: #202028;
+  --seg-on: #34343f;
+  --fade: rgba(255, 255, 255, 0.14);
   --text: #ededf2;
-  --muted: #8b8b9a;
-  --line: #24242d;
+  --muted: #9696a5;
+  --line: #27272f;
   --accent: #8b7cf6;
+  --accent-solid: #6b58e6;
   --accent-fg: #fff;
   --me: #2a2640;
   --me-fg: #e9e6ff;
-  --code: #101016;
+  --code: #1b1b22;
   --code-fg: #c9c9d6;
-  --shadow: 0 0 0 1px #20202a;
   --amber-bg: #2a2112;
   --amber: #f5b041;
   --green: #3ddc97;
@@ -57,17 +64,19 @@
   :root:not([data-theme="light"]) {
     --bg: #0b0b0f;
     --card: #16161c;
-    --card2: #1d1d25;
+    --card2: #202028;
+    --seg-on: #34343f;
+    --fade: rgba(255, 255, 255, 0.14);
     --text: #ededf2;
-    --muted: #8b8b9a;
-    --line: #24242d;
+    --muted: #9696a5;
+    --line: #27272f;
     --accent: #8b7cf6;
+    --accent-solid: #6b58e6;
     --accent-fg: #fff;
     --me: #2a2640;
     --me-fg: #e9e6ff;
-    --code: #101016;
+    --code: #1b1b22;
     --code-fg: #c9c9d6;
-    --shadow: 0 0 0 1px #20202a;
     --amber-bg: #2a2112;
     --amber: #f5b041;
     --green: #3ddc97;

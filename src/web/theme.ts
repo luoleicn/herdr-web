@@ -3,7 +3,7 @@ import { effect, signal } from '@preact/signals';
 export type ThemePreference = 'system' | 'light' | 'dark';
 
 const STORAGE_KEY = 'herdr-web:theme';
-const LIGHT = '#f4f4f7';
+const LIGHT = '#f7f7f9';
 const DARK = '#0b0b0f';
 export const themePreference = signal<ThemePreference>('system');
 

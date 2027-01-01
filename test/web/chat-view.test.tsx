@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, cleanup, fireEvent } from '@testing-library/preact';
 import { useState } from 'preact/hooks';
-import { ChatView } from '../../src/web/components/ChatView.js';
+import { ChatView, waitingTool } from '../../src/web/components/ChatView.js';
 import { api, ApiError } from '../../src/web/api.js';
 import { language } from '../../src/web/locale.js';
 import type { ChatItem } from '../../src/shared/types.js';
@@ -391,5 +391,32 @@ describe('ChatView turn end time', () => {
     } finally {
       delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollHeight;
     }
+  });
+});
+
+describe('the step waiting for approval', () => {
+  const ask: ChatItem = { kind: 'user', id: 'u1', ts: null, text: '清理一下' };
+  const step = (id: string, status: 'pending' | 'ok'): ChatItem => ({
+    kind: 'tool', id, ts: null, name: 'Bash', summary: `合成命令 ${id}`, status, input: '', output: null,
+  });
+  const noop = async () => {};
+
+  it('is marked as waiting instead of running', () => {
+    const list = [ask, step('t1', 'ok'), step('t2', 'pending')];
+    const page = render(<ChatView paneId="w1:p1" items={list} before={null} onLoadOlder={noop} needsInput />);
+    const row = page.container.querySelector('[data-item-id="t2"]')!;
+    expect(row.textContent).toContain('等你确认');
+    expect(row.querySelector('.spin')).toBeNull();
+    expect(page.container.querySelector('[data-item-id="t1"]')!.textContent).not.toContain('等你确认');
+
+    page.rerender(<ChatView paneId="w1:p1" items={list} before={null} onLoadOlder={noop} />);
+    expect(row.textContent).not.toContain('等你确认');
+    expect(row.querySelector('.spin')).toBeTruthy();
+  });
+
+  it('is left alone when it cannot be told apart', () => {
+    expect(waitingTool([ask, step('t1', 'pending')])).toBe('t1');
+    expect(waitingTool([ask, step('t1', 'pending'), step('t2', 'pending')])).toBeNull();
+    expect(waitingTool([step('t1', 'pending'), ask])).toBeNull();
   });
 });

@@ -217,11 +217,26 @@ function messageExcerpt(text: string, excerpt: true | undefined): string {
     : text;
 }
 
+/** 正在等人确认的那一步。这一轮有好几步没结束时分不清是哪一步，不标。 */
+export function waitingTool(items: ChatItem[]): string | null {
+  let found: string | null = null;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]!;
+    if (it.kind === 'user' && !it.midTurn) break;
+    if (it.kind !== 'tool' || it.status !== 'pending') continue;
+    if (found) return null;
+    found = it.id;
+  }
+  return found;
+}
+
 export function ChatView(props: {
   paneId: string;
   items: ChatItem[];
   pinnedQuestion?: string;
   before: number | null;
+  /** 正在等人确认；对话里那一步还没有执行 */
+  needsInput?: boolean;
   footer?: ComponentChildren;
   /** agent 已停下来：最后一轮也可以标出结束时间。 */
   settled?: boolean;
@@ -248,6 +263,7 @@ export function ChatView(props: {
   // 窗口末尾还有没显示的消息时，看到的最后一条不是这一轮的结尾
   const lastSettled = Boolean(props.settled && !props.newer && !props.tailDropped);
   const ends = useMemo(() => turnEnds(props.items, lastSettled), [props.items, lastSettled]);
+  const waitingId = props.needsInput && !props.newer && !props.tailDropped ? waitingTool(props.items) : null;
   const box = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -437,7 +453,7 @@ export function ChatView(props: {
             {it.kind === 'compact' && (
               <CompactNote id={it.id} text={messageExcerpt(it.text, it.excerpt)} paneId={props.paneId} token={it.textToken} onReload={reload} />
             )}
-            {it.kind === 'tool' && <ToolRow item={it} paneId={props.paneId} cache={detailCache} onReload={reload} />}
+            {it.kind === 'tool' && <ToolRow item={it} waiting={it.id === waitingId} paneId={props.paneId} cache={detailCache} onReload={reload} />}
             {end && <div class="div turn-end">{endLabel(end, props.startTimesOnly === true)}</div>}
           </Fragment>
         );
