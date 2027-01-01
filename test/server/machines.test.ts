@@ -316,6 +316,23 @@ describe('remote machines', () => {
     expect(here.workspaces).toEqual([expect.objectContaining({ workspaceId: 'w1', label: 'here' })]);
   });
 
+  it('moves a workspace on its own machine and never across machines', async () => {
+    const { headers, local, remote, audit } = await setup();
+    remote.fake.setHandler('workspace.list', () => ({ type: 'workspace_list', workspaces: [{ workspace_id: 'w1', number: 1, label: 'a' }, { workspace_id: 'w2', number: 2, label: 'b' }] }));
+    remote.fake.setHandler('workspace.move_block', () => ({ type: 'workspace_list', workspaces: [] }));
+    const move = (id: string, before: string | null) => app!.inject({
+      method: 'POST', url: `/herdr/api/launch/workspaces/${id}/move`, headers, payload: { before },
+    });
+    const moves = (s: typeof remote) => s.fake.calls.filter((c) => c.method === 'workspace.move_block').map((c) => c.params);
+    expect((await move(`${MACHINE}~w2`, `${MACHINE}~w1`)).json()).toEqual({ ok: true });
+    expect((await move(`${MACHINE}~w1`, null)).json()).toEqual({ ok: true });
+    expect(moves(remote)).toEqual([{ workspace_ids: ['w2'], before_workspace_id: 'w1' }, { workspace_ids: ['w1'], before_workspace_id: null }]);
+    expect(audit().at(-1)).toMatchObject({ action: 'move_workspace', machine: MACHINE, workspaceId: `${MACHINE}~w1`, outcome: 'done' });
+    expect((await move(`${MACHINE}~w2`, 'w1')).statusCode).toBe(400);
+    expect((await move('w1', `${MACHINE}~w1`)).statusCode).toBe(400);
+    expect([moves(remote).length, moves(local).length]).toEqual([2, 0]);
+  });
+
   it('turns down machines that are not configured', async () => {
     const { get } = await setup();
     expect((await get('/herdr/api/agents/other-box~w1%3Ap1/chat')).statusCode).toBe(404);

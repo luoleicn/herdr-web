@@ -196,6 +196,23 @@ export function launchRoutes(d: ApiDeps & { launch: LaunchDeps }): FastifyPlugin
       });
     });
 
+    app.post<WsParams & { Body: { before?: unknown } }>('/api/launch/workspaces/:workspaceId/move', async (req) => {
+      const workspaceId = workspaceParam(req.params.workspaceId);
+      const before = req.body?.before === null ? null : workspaceParam(req.body?.before);
+      if (before === workspaceId) throw new PolicyError('bad_request');
+      return write(req, 'ws:order', 'move_workspace', workspaceId, async () => {
+        const audit = (outcome: 'done' | 'failed') => d.audit.write({ deviceId: req.deviceId ?? null, action: 'move_workspace', workspaceId, outcome });
+        try {
+          await launcher.moveWorkspace(workspaceId, before);
+        } catch (err) {
+          audit('failed');
+          throw err;
+        }
+        audit('done');
+        return { ok: true as const };
+      });
+    });
+
     app.post<WsParams & { Body: StartBody }>('/api/launch/workspaces/:workspaceId/agents', async (req): Promise<StartResponse> => {
       const workspaceId = workspaceParam(req.params.workspaceId);
       const body = req.body ?? {};

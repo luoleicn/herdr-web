@@ -14,6 +14,7 @@ export type HerdrMethod =
   | 'agent.wait'
   | 'pane.list'
   | 'workspace.create'
+  | 'workspace.move_block'
   | 'tab.create'
   | 'tab.close'
   | 'agent.start';
@@ -37,6 +38,8 @@ export interface RawWorkspace {
   workspace_id: string;
   number: number;
   label: string;
+  /** git 仓库的工作区才有。 */
+  worktree?: { repo_key: string; is_linked_worktree: boolean } | null;
 }
 
 export interface RawPaneRead {

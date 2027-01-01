@@ -12,7 +12,7 @@ export const MACHINE_HEADER = 'x-herdr-machine';
 
 const ID_PARAMS = ['paneId', 'workspaceId'];
 /** 请求正文里的 ID。 */
-const BODY_IDS = ['rootPaneId'];
+const BODY_IDS = ['rootPaneId', 'before'];
 /** 回答里的 ID。只有下面 REWRITTEN 列出的接口会带。 */
 const ANSWER_IDS = new Set(['paneId', 'workspaceId', 'rootPaneId', 'runningPaneId', 'maybeRunningPaneId']);
 const REWRITTEN = /\/api\/(?:launch\/|agents\/:paneId\/screen$)/;
@@ -37,6 +37,7 @@ function prefixIds(value: unknown, machine: string): unknown {
 function auditAction(route: string, method: string): string {
   if (route.endsWith('/api/launch/workspaces')) return 'create_workspace';
   if (route.endsWith('/api/launch/workspaces/:workspaceId/agents')) return 'start_agent';
+  if (route.endsWith('/api/launch/workspaces/:workspaceId/move')) return 'move_workspace';
   if (route.endsWith('/api/uploads')) return 'upload';
   return route.slice(route.lastIndexOf('/') + 1) || method.toLowerCase();
 }

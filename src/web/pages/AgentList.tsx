@@ -1,27 +1,19 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { AgentsSnapshot } from '../../shared/types';
-import type { MachineState } from '../../shared/machines';
 import { applyFilter, counts, type Filter } from '../agents-view';
 import type { LiveState } from '../live';
 import { AgentCard } from '../components/AgentCard';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { FilterChips } from '../components/FilterChips';
+import { OrderSheet } from '../components/OrderSheet';
 import { SettingsButton } from '../components/SettingsButton';
+import { machineOrder, machineProblems, machineSections } from '../home-order';
 import { t, type MessageKey } from '../locale';
 import { NEW_WORKSPACE_HASH, navigate, newAgentHash } from '../router';
 import { usePullToRefresh } from '../use-pull-to-refresh';
 
 const reloadPage = () => window.location.reload();
 const refreshLabels = { pulling: 'pullRefresh', armed: 'releaseRefresh', refreshing: 'refreshing' } as const satisfies Record<string, MessageKey>;
-/** 远程机器上没有 agent 可显示时的原因。 */
-const machineProblems = {
-  connecting: 'machineConnecting',
-  unreachable: 'machineUnreachable',
-  outdated: 'machineOutdated',
-  herdr_unavailable: 'machineHerdrDown',
-  herdr_incompatible: 'machineHerdrIncompatible',
-} as const satisfies Record<Exclude<MachineState, 'ok'>, MessageKey>;
-
 export function AgentList(props: {
   snapshot: AgentsSnapshot | null;
   live: LiveState;
@@ -32,16 +24,17 @@ export function AgentList(props: {
 }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [arranging, setArranging] = useState(false);
   const [now, setNow] = useState(Date.now());
-  const refresh = usePullToRefresh(reloadPage, !settingsOpen);
+  const refresh = usePullToRefresh(reloadPage, !settingsOpen && !arranging);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
 
   const groups = props.snapshot?.groups ?? [];
-  const shown = applyFilter(groups, filter);
-  const machines = props.snapshot?.machines ?? [];
+  const machines = props.snapshot ? machineSections(props.snapshot, machineOrder.value) : [];
+  const movable = machines.length > 1 || machines.some((m) => m.groups.length > 1);
 
   return (
     <div class="page agent-home" ref={refresh.ref}>
@@ -62,12 +55,13 @@ export function AgentList(props: {
               <path d="M12 5v14M5 12h14" />
             </svg>
           </button>
-          <SettingsButton deviceName={props.deviceName} onLogout={props.onLogout} onOpenChange={setSettingsOpen} />
+          <SettingsButton deviceName={props.deviceName} onLogout={props.onLogout} onOpenChange={setSettingsOpen}
+            onArrange={movable ? () => setArranging(true) : undefined} />
         </div>
       </div>
       <FilterChips value={filter} counts={counts(groups)} onChange={setFilter} />
       {props.snapshot === null && <div class="center-note">{t('loading')}</div>}
-      {shown.map((g) => (
+      {machines.flatMap((m) => [...applyFilter(m.groups, filter).map((g) => (
         <section key={g.workspaceId}>
           <div class="ws">
             <span>{g.label}{g.machine && <span class="ws-machine">{g.machine}</span>}</span>
@@ -86,13 +80,15 @@ export function AgentList(props: {
             </div>
           )}
         </section>
-      ))}
-      {machines.map((m) => m.state !== 'ok' && (
+      )), m.state !== 'ok' && (
         <section key={`machine:${m.name}`}>
           <div class="ws"><span><span class="ws-machine">{m.name}</span></span></div>
           <div class="ws-empty" role="status">{t(machineProblems[m.state], { name: m.name })}</div>
         </section>
-      ))}
+      )])}
+      {arranging && props.snapshot && (
+        <OrderSheet snapshot={props.snapshot} displayName={props.displayName} onClose={() => setArranging(false)} />
+      )}
     </div>
   );
 }

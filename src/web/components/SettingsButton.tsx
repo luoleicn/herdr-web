@@ -11,6 +11,8 @@ const themeOptions: [ThemePreference, MessageKey, string][] = [
 export function SettingsButton(props: {
   deviceName?: string;
   onLogout?(): void;
+  /** 打开「调整顺序」；没有可调整的时候省略。 */
+  onArrange?(): void;
   onOpenChange?(open: boolean): void;
 }) {
   const [open, setOpen] = useState(false);
@@ -103,6 +105,12 @@ export function SettingsButton(props: {
                 ))}
               </div>
             </section>
+            {props.onArrange && (
+              <section>
+                <h3>{t('homeScreen')}</h3>
+                <button type="button" class="btn sec" onClick={() => { close(); props.onArrange?.(); }}>{t('arrange')}</button>
+              </section>
+            )}
             {props.onLogout && (
               <section class="settings-account">
                 <h3>{t('account')}</h3>

@@ -124,6 +124,39 @@ describe('launch routes', () => {
     expect(o.recentDirs[0]).toMatchObject({ name: 'p', isGitRepo: true, warning: null });
   });
 
+  it('moves a workspace in Herdr without touching anything else', async () => {
+    const worktree = (linked: boolean) => ({ repo_key: '/r/.git', is_linked_worktree: linked });
+    const { post, config } = await setup({
+      'workspace.list': () => ({ type: 'workspace_list', workspaces: [
+        { workspace_id: 'w3', number: 3, label: 'c' }, { workspace_id: 'w1', number: 1, label: 'a' },
+        { workspace_id: 'w2', number: 2, label: 'repo', worktree: worktree(false) }, { workspace_id: 'w4', number: 4, label: 'fix', worktree: worktree(true) },
+      ] }),
+      'workspace.move_block': () => ({ type: 'workspace_list', workspaces: [] }),
+    });
+    const moves = () => sent('workspace.move_block').map((p) => [p.workspace_ids, p.before_workspace_id]);
+    expect((await post('/workspaces/w3/move', { before: 'w1' }, op(1))).json()).toEqual({ ok: true });
+    expect((await post('/workspaces/w1/move', { before: null }, op(2))).json()).toEqual({ ok: true });
+    // 主仓库带着 worktree 一起移动，worktree 自己可以单独移动
+    await post('/workspaces/w2/move', { before: 'w1' }, op(3));
+    await post('/workspaces/w2/move', { before: 'w4' }, op(4));
+    await post('/workspaces/w4/move', { before: 'w3' }, op(5));
+    expect(moves()).toEqual([[['w3'], 'w1'], [['w1'], null], [['w2', 'w4'], 'w1'], [['w2', 'w4'], null], [['w4'], 'w3']]);
+    // 同一次操作重试时不再移动
+    await post('/workspaces/w4/move', { before: 'w3' }, op(5));
+    expect(moves()).toHaveLength(5);
+    expect(audit(config.paths.stateDir)[0]).toMatchObject({ action: 'move_workspace', workspaceId: 'w3', outcome: 'done' });
+  });
+
+  it('refuses to move unknown workspaces or to a bad place', async () => {
+    const { post } = await setup({ 'workspace.move_block': () => ({ type: 'workspace_list', workspaces: [] }) });
+    expect((await post('/workspaces/w9/move', { before: 'w1' }, op(1))).json()).toEqual({ error: 'workspace_not_found' });
+    expect((await post('/workspaces/w1/move', { before: 'w9' }, op(2))).json()).toEqual({ error: 'workspace_not_found' });
+    for (const [n, before] of [undefined, 'w1', 'build-box~w2', 5].entries()) {
+      expect((await post('/workspaces/w1/move', { before }, op(10 + n))).json()).toEqual({ error: 'bad_request' });
+    }
+    expect(sent('workspace.move_block')).toHaveLength(0);
+  });
+
   it('browses directories and reports bad paths', async () => {
     const { get } = await setup();
     const top = (await get('/dirs')).json();

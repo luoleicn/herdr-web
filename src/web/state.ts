@@ -59,6 +59,16 @@ export function mergeAgents(base: AgentsSnapshot, delta: AgentsDelta): AgentsSna
   return updates.size ? base : { ...base, groups };
 }
 
+/** 先在页面上换好顺序，herdr 的新编号稍后随实时连接到达。ids 是同一台机器上的工作区。 */
+export function reorderWorkspaces(ids: string[]): void {
+  const base = snapshot.peek();
+  if (!base) return;
+  const groups = new Map(base.groups.map((g) => [g.workspaceId, g]));
+  const next = ids.filter((id) => groups.has(id));
+  const moving = new Set(next);
+  snapshot.value = { ...base, groups: base.groups.map((g) => moving.has(g.workspaceId) ? groups.get(next.shift()!)! : g) };
+}
+
 export function handleServerMsg(m: ServerMsg): false | void {
   if (m.type === 'agents') snapshot.value = m.snapshot;
   else if (m.type === 'agents_delta') {

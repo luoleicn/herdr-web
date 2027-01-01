@@ -4,7 +4,7 @@ import type { CreatedWorkspace, LaunchKind, StartResult } from '../../shared/typ
 import { HerdrError, HerdrUnavailableError, type HerdrClient } from '../herdr/client.js';
 import { OperationError } from '../http/operations.js';
 import {
-  HerdrShapeError, normalizeAgents, normalizeCreated, normalizePanes, type RawPane, type WorkspaceListResult,
+  HerdrShapeError, normalizeAgents, normalizeCreated, normalizePanes, type RawPane, type RawWorkspace, type WorkspaceListResult,
 } from '../herdr/types.js';
 
 const AGENT_START_TIMEOUT_MS = 40_000;
@@ -58,7 +58,7 @@ export class Launcher {
     return normalizePanes(await this.d.herdr.request<unknown>('pane.list', {}));
   }
 
-  async workspaces(): Promise<Array<{ workspace_id: string; number: number; label: string }>> {
+  async workspaces(): Promise<RawWorkspace[]> {
     const ws = await this.d.herdr.request<WorkspaceListResult>('workspace.list', {});
     if (!Array.isArray(ws?.workspaces)) throw new HerdrShapeError('workspace.list: workspaces is not an array');
     return ws.workspaces;
@@ -73,6 +73,19 @@ export class Launcher {
       throw err;
     }
     return { workspaceId: created.workspaceId, rootPaneId: created.rootPaneId };
+  }
+
+  /** 移到 before 前面，null 表示移到最后。工作区的 ID 和电脑上的焦点都不变。 */
+  async moveWorkspace(workspaceId: string, before: string | null): Promise<void> {
+    const all = (await this.workspaces()).sort((a, b) => a.number - b.number);
+    const target = all.find((w) => w.workspace_id === workspaceId);
+    if (!target || (before !== null && !all.some((w) => w.workspace_id === before))) throw new LaunchError('workspace_not_found', 404);
+    // herdr 把 worktree 显示在主仓库下面，所以移动主仓库时一起带上
+    const repo = target.worktree && !target.worktree.is_linked_worktree ? target.worktree.repo_key : null;
+    const ids = [workspaceId, ...all.filter((w) => repo !== null && w.worktree?.is_linked_worktree && w.worktree.repo_key === repo).map((w) => w.workspace_id)];
+    const from = before === null ? all.length : all.findIndex((w) => w.workspace_id === before);
+    const next = all.slice(from).find((w) => !ids.includes(w.workspace_id));
+    await this.d.herdr.request<unknown>('workspace.move_block', { workspace_ids: ids, before_workspace_id: next?.workspace_id ?? null });
   }
 
   async startAgent(req: StartRequest): Promise<StartResult> {

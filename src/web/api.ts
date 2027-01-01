@@ -327,6 +327,9 @@ export const api = {
     apiFetch<{ lastMessage: string }>(`${launch}/sessions/${encodeURIComponent(token)}`, { headers: at(machine) }),
   createWorkspace: (cwd: string, label: string, machine?: string | null) =>
     launchPost<CreatedWorkspace>(`${launch}/workspaces`, { cwd, label }, machine),
+  /** 移到同一台机器的 before 前面，null 表示移到最后。 */
+  moveWorkspace: (workspaceId: string, before: string | null) =>
+    launchPost<Ok>(`${launch}/workspaces/${encodeURIComponent(workspaceId)}/move`, { before }),
   startAgent: (workspaceId: string, body: { kind: LaunchKind; cwd?: string; session?: string; firstMessage?: string; rootPaneId?: string }) =>
     launchPost<StartResponse>(`${launch}/workspaces/${encodeURIComponent(workspaceId)}/agents`, body),
 };
