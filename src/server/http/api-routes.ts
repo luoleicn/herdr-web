@@ -22,7 +22,7 @@ import { dialogFrameId, readDialogScreen, readPromptFrame, readScreen } from '..
 import { FORMATS, TranscriptChangedError, readPage, readPageFrom } from '../transcripts/paging.js';
 import { readPromptIndex } from '../transcripts/prompts.js';
 import { UploadExpired } from '../uploads/files.js';
-import { openImage } from '../transcripts/image-files.js';
+import { dropMissingToolImages, openImage } from '../transcripts/image-files.js';
 import { MAX_PREVIEW_BYTES, ThumbnailCache, shouldThumbnail } from '../transcripts/image-thumbs.js';
 import { imageMime } from '../transcripts/images.js';
 import { readToolDetails } from '../transcripts/tool-details.js';
@@ -148,7 +148,8 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       const page = from !== undefined
         ? await readPageFrom(r.transcript, FORMATS[r.transcript.format], { from, transcriptId, images, tools })
         : await readPage(r.transcript, FORMATS[r.transcript.format], { before, transcriptId, images, tools });
-      return { ...page, agentId: r.agentId, ...(r.transcript.sideParentPath ? { codexThread: 'side' } : {}) };
+      const items = await dropMissingToolImages(d.config, r.raw.cwd, r.transcript, page.items);
+      return { ...page, items, agentId: r.agentId, ...(r.transcript.sideParentPath ? { codexThread: 'side' } : {}) };
     }));
 
     app.get<PaneParams>('/api/agents/:paneId/prompts', (req) => limited.prompts(async () => {

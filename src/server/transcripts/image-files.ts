@@ -4,11 +4,12 @@ import { realpath } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, resolve } from 'node:path';
+import type { ChatItem } from '../../shared/types.js';
 import type { TranscriptRef } from '../agents/locate.js';
 import type { Config } from '../config.js';
 import type { RawAgent } from '../herdr/types.js';
 import { insideDirectory, openTranscript } from './file.js';
-import { attachmentLocator, imageLocator, imageMime, imageSource, MAX_IMAGE_RECORD_BYTES, MAX_INLINE_BYTES } from './images.js';
+import { attachmentLocator, imageLocator, imageMime, imagePath, imageSource, MAX_IMAGE_RECORD_BYTES, MAX_INLINE_BYTES } from './images.js';
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const MAX_PIXELS = 32 * 1024 * 1024;
@@ -150,11 +151,13 @@ async function readRecord(file: FileHandle, offset: number, size: number): Promi
   return null;
 }
 
-async function allowedRoots(config: Config, raw: RawAgent, ref: Extract<TranscriptRef, { path: string }>): Promise<string[]> {
+type FileRef = Extract<TranscriptRef, { path: string }>;
+
+async function allowedRoots(config: Config, agentCwd: string, ref: FileRef): Promise<string[]> {
   const roots = (await Promise.all(config.paths.imageRoots.map((root) => realpath(root).catch(() => null))))
     .filter((root): root is string => root !== null && root !== parse(root).root);
-  if (isAbsolute(raw.cwd)) {
-    const cwd = await realpath(raw.cwd).catch(() => null);
+  if (isAbsolute(agentCwd)) {
+    const cwd = await realpath(agentCwd).catch(() => null);
     const home = await realpath(homedir()).catch(() => homedir());
     const temp = await realpath(tmpdir()).catch(() => tmpdir());
     // An agent started from a home directory or a filesystem root gets no implicit broad grant.
@@ -177,8 +180,36 @@ async function allowedRoots(config: Config, raw: RawAgent, ref: Extract<Transcri
   return roots;
 }
 
+/** 引用的图片在哪里；文件不存在或不在允许读取的目录里时为 null。 */
+async function locateImage(cwd: string, source: string, roots: () => Promise<string[]>): Promise<{ path: string; root: string } | null> {
+  if (!isAbsolute(source) && !isAbsolute(cwd)) return null;
+  const path = await realpath(resolve(cwd, source)).catch(() => null);
+  if (!path) return null;
+  const root = (await roots()).find((allowed) => insideDirectory(allowed, path));
+  return root ? { path, root } : null;
+}
+
+/**
+ * 命令输出里的图片路径可能只是文字（例如查看 README 或测试代码），取不到的就不当图片显示。
+ * 回复正文里的图片是 agent 特意给的，取不到也留着，手机上会提示打不开。
+ */
+export async function dropMissingToolImages(config: Config, cwd: string, ref: FileRef, items: ChatItem[]): Promise<ChatItem[]> {
+  let found: Promise<string[]> | undefined;
+  const roots = () => found ??= allowedRoots(config, cwd, ref);
+  return Promise.all(items.map(async (item) => {
+    if (item.kind !== 'tool' || !item.images?.some((image) => imagePath(image) !== undefined)) return item;
+    const { images, ...rest } = item;
+    const usable = await Promise.all(images.map(async (image) => {
+      const path = imagePath(image);
+      return path === undefined || await locateImage(cwd, path, roots) !== null;
+    }));
+    const kept = images.filter((_, i) => usable[i]);
+    return kept.length ? { ...rest, images: kept } : rest;
+  }));
+}
+
 export async function openImage(
-  config: Config, raw: RawAgent, ref: Extract<TranscriptRef, { path: string }>, id: string,
+  config: Config, raw: RawAgent, ref: FileRef, id: string,
 ): Promise<Attachment | null> {
   const transcript = await openTranscript(ref);
   let source;
@@ -203,12 +234,8 @@ export async function openImage(
     const cacheKey = `inline:${createHash('sha256').update(bytes).digest('hex').slice(0, 32)}`;
     return { bytes, mime: info.mime, size: bytes.length, width: info.width, height: info.height, cacheKey };
   }
-  if (!isAbsolute(source.path) && !isAbsolute(raw.cwd)) return null;
-  const path = await realpath(resolve(raw.cwd, source.path)).catch(() => null);
-  if (!path) return null;
-  const root = (await allowedRoots(config, raw, ref)).find((allowed) => insideDirectory(allowed, path));
-  if (!root) return null;
-  return openImageFile(path, root, imageMime(source.path));
+  const at = await locateImage(raw.cwd, source.path, () => allowedRoots(config, raw.cwd, ref));
+  return at && openImageFile(at.path, at.root, imageMime(source.path));
 }
 
 /** 手机发来的附件图片：只从上传目录里网关自己建的随机子目录读，其中只有一个文件。 */

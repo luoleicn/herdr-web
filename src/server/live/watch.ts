@@ -10,6 +10,7 @@ import { readDialogScreen, readScreen, readVisibleResult } from '../screen.js';
 import { FORMATS } from '../transcripts/records.js';
 import { readOpenedSince } from '../transcripts/delta.js';
 import { openTranscript, type OpenTranscript } from '../transcripts/file.js';
+import { dropMissingToolImages } from '../transcripts/image-files.js';
 import type { ClaudeQueueReader } from '../pending/claude-log.js';
 import { parseAgyPendingInputs } from '../pending/agy-screen.js';
 import { parseCodexPendingInputs } from '../pending/codex-screen.js';
@@ -214,7 +215,10 @@ export class WatchPoll {
       if (!unchanged) {
         const images = cwd === undefined ? undefined : { paneId: watch.paneId, cwd, format: current.format, uploadRoot: this.d.config.paths.uploadDir };
         const deltaKey = JSON.stringify([current.format, fileKey, info.transcriptId, info.size, info.mtimeMs, after, images]);
-        const delta = await sharedRead(reads.delta, deltaKey, () => readOpenedSince(info, FORMATS[current.format], after, info.transcriptId, images, images));
+        const delta = await sharedRead(reads.delta, deltaKey, async () => {
+          const read = await readOpenedSince(info, FORMATS[current.format], after, info.transcriptId, images, images);
+          return read.reset || cwd === undefined ? read : { ...read, items: await dropMissingToolImages(this.d.config, cwd, current, read.items) };
+        });
         if (client.watch !== watch) return;
         if (delta.reset) {
           this.resetChat(client, watch);

@@ -60,7 +60,8 @@ async function decodeImage(input: Buffer, mime: string): Promise<DecodedImage | 
   }
   if (mime === 'image/jpeg') {
     const { decode } = await import('@jsquash/jpeg');
-    return await decode(ab) as DecodedImage;
+    // 手机拍的照片常靠旋转标记摆正，缩略图里不带这个标记，所以解码时先转好
+    return await decode(ab, { preserveOrientation: true }) as DecodedImage;
   }
   if (mime === 'image/webp') {
     const { decode } = await import('@jsquash/webp');

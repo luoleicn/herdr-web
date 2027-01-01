@@ -68,6 +68,16 @@ describe('image thumbnails', () => {
     }
   });
 
+  it('turns photos upright, since the thumbnail carries no orientation tag', async () => {
+    const jpeg = Buffer.from(await encodeJpeg(syntheticImage(1400, 1000) as Parameters<typeof encodeJpeg>[0], { quality: 98 }));
+    // 在文件头后面插入一段 EXIF，只有一项：Orientation = 6（显示时顺时针转 90 度）
+    const exif = Buffer.from('ffe1002245786966' + '0000' + '4d4d002a00000008' + '0001' + '011200030000000100060000' + '00000000', 'hex');
+    const photo = Buffer.concat([jpeg.subarray(0, 2), exif, jpeg.subarray(2)]);
+    const thumb = await encodeThumbnail(photo, { mime: 'image/jpeg', size: photo.length, width: 1400, height: 1000 });
+    const decoded = await decodeWebp(new Uint8Array(thumb!.bytes).buffer);
+    expect([decoded.width, decoded.height]).toEqual([686, 960]);
+  });
+
   it('returns null cleanly when decoding fails', async () => {
     const bad = Buffer.alloc(PREVIEW_ORIGINAL_BYTES + 100, 0xaa);
     const thumb = await encodeThumbnail(bad, { mime: 'image/png', size: bad.length, width: 100, height: 100 });

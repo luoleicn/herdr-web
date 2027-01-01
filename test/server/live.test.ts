@@ -586,6 +586,23 @@ describe('live hub', () => {
     await until(() => of(msgs, 'chat_reset').length === 1);
   });
 
+  it('does not push unreadable image paths from AGY tool output as images', async () => {
+    const id = '11111111-0000-4000-8000-000000000003';
+    const { cookie, config } = await setup([agent({ pane_id: 'w1:p1', agent: 'agy', agent_session: { agent: 'agy', kind: 'id', value: id } })]);
+    const transcript = agyLog(config.paths.agyBrain, id, agyReply(0, '合成的初始回复'));
+    const page = await readPage(transcript, FORMATS.agy, {});
+    const { ws, msgs } = await connect(cookie);
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false, after: page.end, transcriptId: page.transcriptId }));
+    appendFileSync(transcript, [
+      JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: new Date().toISOString(), content: '', tool_calls: [{ name: 'run_command', args: { CommandLine: 'cat README.md' } }] }),
+      JSON.stringify({ step_index: 2, source: 'MODEL', type: 'RUN_COMMAND', status: 'DONE', created_at: new Date().toISOString(), content: '![说明图](./missing.png)' }),
+    ].join('\n') + '\n');
+    await until(() => of(msgs, 'chat_upsert').some((m) => m.items.some((item) => item.kind === 'tool')));
+    const tools = of(msgs, 'chat_upsert').flatMap((m) => m.items).filter((item) => item.kind === 'tool');
+    expect(tools.at(-1)).toMatchObject({ status: 'ok', output: '![说明图](./missing.png)' });
+    expect(tools.some((item) => 'images' in item)).toBe(false);
+  });
+
   it('pushes activity changes and clears them once when work stops', async () => {
     const { cookie, state } = await setup([claudeAgent('working')]);
     state.visible = '✽ Cogitating… (1m 12s · ↓ 1.2k tokens)\n❯ ';

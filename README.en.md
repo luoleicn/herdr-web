@@ -242,7 +242,7 @@ Run `herdr integration install antigravity-cli`, then run `agy` in a Herdr pane 
 
 The chat view detects references to local images in Claude Code, Codex, and AGY replies and tool results. It also shows inline images from supported tool results and Codex images with a recorded save path. Images load on demand. Tap a preview to open the original.
 
-The gateway accepts explicit image references within the project and within confirmed Codex and AGY session output directories. To allow a different screenshot directory, list it under `image_roots` in `[paths]`. PNG, JPEG, and WebP are supported. Local images are capped at 8 MiB and inline images at 1 MiB, subject to the existing transcript read limits. Previews larger than 256 KiB are resized on the workstation (or remote helper) into WebP thumbnails (at most 960 px on the long edge, cached up to 64 images / 16 MiB), and tapping opens the original; multiple images on screen queue cleanly under bounded concurrency.
+The gateway accepts explicit image references within the project and within confirmed Codex and AGY session output directories. To allow a different screenshot directory, list it under `image_roots` in `[paths]`. PNG, JPEG, and WebP are supported. Local images are capped at 8 MiB and inline images at 1 MiB, subject to the existing transcript read limits. An image path that only appears in command output is shown as an image if the gateway can read the file. Previews larger than 256 KiB are resized on the workstation (or remote helper) into WebP thumbnails (at most 960 px on the long edge, cached up to 64 images / 16 MiB), and tapping opens the original; multiple images on screen queue cleanly under bounded concurrency.
 
 ## Agents on remote machines
 

@@ -242,6 +242,30 @@ describe('agent api', () => {
     expect((await app.inject({ url, headers: W(cookie) })).statusCode).toBe(404);
   });
 
+  it('treats image paths in tool output as text unless the image can be opened', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'hw-image-output-'));
+    const { app, cookie, config } = await setup([
+      agent({ pane_id: 'w1:p1', agent_session: { agent: 'claude', kind: 'id' as const, value: 'sess-1' }, cwd }),
+    ]);
+    writeFileSync(join(cwd, 'real.png'), Buffer.from(pixelPng, 'base64'));
+    const call = (id: string, output: string) => [
+      JSON.stringify({ type: 'assistant', uuid: `a-${id}`, message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'cat' } }] } }),
+      JSON.stringify({ type: 'user', uuid: `u-${id}`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: output }] } }),
+    ];
+    writeFileSync(join(config.paths.claudeProjects, '-repo-p', 'sess-1.jsonl'), [
+      ...call('t1', '![说明图](docs/missing.png)\n![截图](./real.png)'),
+      ...call('t2', `![示例](./missing.png)\n${join(tmpdir(), 'hw-no-such-file.png')}`),
+      reply('![回复里的图](./missing.png)'),
+    ].join('\n') + '\n');
+    const labels = async (headers: Record<string, string>) => {
+      const page = (await app.inject({ url: `${P}/chat`, headers: { ...W(cookie), ...headers } })).json();
+      return page.items.map((item: { kind: string; images?: Array<{ label: string }> }) => [item.kind, item.images?.map((image) => image.label)]);
+    };
+    const want = [['tool', ['截图']], ['tool', undefined], ['assistant', ['回复里的图']]];
+    expect(await labels({})).toEqual(want);
+    expect(await labels({ 'x-herdr-compact': '1' })).toEqual(want);
+  });
+
   it('discovers Codex output saved under the current session and inline tool images', async () => {
     const home = mkdtempSync(join(tmpdir(), 'hw-image-codex-'));
     const cwd = mkdtempSync(join(tmpdir(), 'hw-image-fixture-'));

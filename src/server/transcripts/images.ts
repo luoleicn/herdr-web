@@ -164,6 +164,13 @@ export interface ImageScope {
   uploadRoot?: string;
 }
 
+/** 图片指向的本机文件。只留在网关里，不随内容发给手机。 */
+const filePaths = new WeakMap<ChatImage, string>();
+
+export function imagePath(image: ChatImage): string | undefined {
+  return filePaths.get(image);
+}
+
 function sourceKey(source: ImageSource): string {
   return opaqueIdentity('image-source', [source]).slice(0, 24);
 }
@@ -173,18 +180,20 @@ function signature(scope: ImageScope, locator: string): string {
 }
 
 export function imageReader(scope: ImageScope): ReadImages {
-  const collected = new WeakMap<object, Array<ChatImage & { part: number }>>();
+  const collected = new WeakMap<object, Array<{ part: number; image: ChatImage }>>();
   return (record, offset, part = 0) => {
     if (offset === undefined || !record || typeof record !== 'object') return [];
     let images = collected.get(record);
     if (!images) {
       images = collect(scope.format, record).map(({ source, label, part }, index) => {
         const locator = `${offset}.${index}.${sourceKey(source)}`;
-        return { id: `${locator}.${signature(scope, locator)}`, label, part, toolImage: source.kind === 'inline' ? true : undefined };
+        const image: ChatImage = { id: `${locator}.${signature(scope, locator)}`, label, toolImage: source.kind === 'inline' ? true : undefined };
+        if (source.kind === 'file') filePaths.set(image, source.path);
+        return { part, image };
       });
       collected.set(record, images);
     }
-    return images.filter((image) => image.part === part).map(({ id, label, toolImage }) => ({ id, label, toolImage }));
+    return images.filter((entry) => entry.part === part).map((entry) => entry.image);
   };
 }
 
