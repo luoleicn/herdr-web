@@ -12,7 +12,7 @@
 
 > 设计文档见 [`docs/superpowers/specs/2026-12-05-herdr-web-design.md`](docs/superpowers/specs/2026-12-05-herdr-web-design.md)，实施计划见 [`docs/superpowers/plans/2026-12-05-herdr-web.md`](docs/superpowers/plans/2026-12-05-herdr-web.md)。
 
-![手机端界面设计稿](docs/superpowers/specs/assets/2026-12-05-herdr-web-ui-mockup.png)
+![手机界面：首页、对话页和确认卡片（示例数据）](docs/images/screens.zh.webp)
 
 ## 目录
 

@@ -12,7 +12,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 
 > See the [design document](docs/superpowers/specs/2026-12-05-herdr-web-design.md) and [implementation plan](docs/superpowers/plans/2026-12-05-herdr-web.md), both in Chinese.
 
-![Mobile UI mockup](docs/superpowers/specs/assets/2026-12-05-herdr-web-ui-mockup.png)
+![The home screen, a chat, and an approval card, with sample data](docs/images/screens.en.webp)
 
 ## Contents
 
