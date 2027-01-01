@@ -5,6 +5,8 @@ export interface PressPoint { x: number; y: number }
 /** 回复段落占满整行。只量落点两侧的字，避免把行末空白也当作正文。 */
 function onBlank(target: Element, { clientX: x, clientY: y }: Touch) {
   if (target.matches('.msgs')) return true;
+  // 工具调用占满整行，旁边没有留白。轻点是展开，长按当作按在空白处。
+  if (target.closest('.tool-head')) return true;
   if (!target.matches('.ai, .ai p, .ai li, .msgs > div.div') || target.closest('button, .tool, .compact')) return false;
   const doc = target.ownerDocument;
   const caret = doc.caretPositionFromPoint?.(x, y);

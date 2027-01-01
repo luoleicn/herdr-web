@@ -121,6 +121,19 @@ describe('mobile chat actions', () => {
     }
   });
 
+  it('opens from a tool row, which fills the whole width, but not from its expanded details', async () => {
+    const { page, box } = await open('codex');
+    const row = document.createElement('div');
+    row.className = 'tool open';
+    row.innerHTML = '<button class="tool-head"><span class="tool-sum">npm test</span></button><div class="tool-body"><pre>output</pre></div>';
+    box.appendChild(row);
+    expect(hold(row.querySelector('pre')!).defaultPrevented).toBe(false);
+    expect(page.queryByRole('dialog')).toBeNull();
+    // 抬手时拦下点击，免得同时把这一行展开
+    expect(hold(row.querySelector('.tool-sum')!).defaultPrevented).toBe(true);
+    expect(page.getByRole('button', { name: '侧边对话' })).toBeTruthy();
+  });
+
   it('ignores message text, scroll, motion, cancellation, multi-touch and short taps', async () => {
     const { page, box, message, query } = await open('claude');
     expect(hold(message).defaultPrevented).toBe(false);
