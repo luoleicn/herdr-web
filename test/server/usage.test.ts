@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RawAgent } from '../../src/server/herdr/types.js';
@@ -177,7 +177,10 @@ describe('account limits', () => {
     expect(await service().read(agent('claude'), false)).toEqual({ groups, updatedAt: 2000 });
     const file = join(dir, 'herdr-web-usage-last-claude');
     await vi.waitFor(() => expect(readdirSync(dir)).toEqual(['herdr-web-usage-last-claude']));
+    const first = statSync(file).ino;
     expect(await service().read(agent('claude'), false)).toEqual({ groups, updatedAt: 2000, state: 'updating' });
+    // 后台又查了一次并换上新文件，等它换完再动这个文件
+    await vi.waitFor(() => expect(statSync(file).ino).not.toBe(first));
     await vi.waitFor(() => expect(readdirSync(dir)).toEqual(['herdr-web-usage-last-claude']));
 
     const store = usageStore(dir);
