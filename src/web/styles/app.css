@@ -271,6 +271,10 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .field-in { flex: 1; min-width: 0; background: var(--card); border: none; border-radius: 22px; padding: 11px 14px; font-size: 16px; line-height: 1.35; box-shadow: var(--edge); resize: none; outline: none; max-height: 160px; }
 .send { width: 44px; height: 44px; border-radius: 50%; background: var(--accent-solid); color: var(--accent-fg); display: grid; place-items: center; flex-shrink: 0; }
 .send:disabled { background: var(--card2); color: var(--muted); pointer-events: none; }
+.send.fill { background: var(--card); box-shadow: var(--edge); color: var(--accent); }
+.field-box { flex: 1; min-width: 0; display: flex; position: relative; }
+.field-in.offered::placeholder { color: transparent; white-space: nowrap; }
+.offer { position: absolute; inset: 0; padding: 11px 14px; font-size: 16px; line-height: 1.35; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .send-hold { flex-shrink: 0; border-radius: 50%; touch-action: manipulation; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .phrase-back { position: fixed; inset: 0; z-index: 14; background: rgb(0 0 0 / 12%); }
 .phrase-menu { position: absolute; right: 12px; bottom: calc(100% + 2px); z-index: 15; display: flex; flex-direction: column; min-width: 190px; max-width: min(320px, 100vw - 24px); overflow: hidden; background: var(--sheet); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 8px 30px rgba(0, 0, 0, .16); -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

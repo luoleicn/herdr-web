@@ -7,7 +7,7 @@ import { ChatActions } from '../components/ChatActions';
 import type { AgentContext } from '../use-agent-chat';
 import { useAgentTerminal } from '../use-agent-terminal';
 import { useApproval } from '../use-approval';
-import { activity, pendingInputs, snapshot } from '../state';
+import { activity, pendingInputs, snapshot, suggestion } from '../state';
 import { kindName, statusLabel } from '../agents-view';
 import { navigate } from '../router';
 import { ConnectionBanner } from '../components/ConnectionBanner';
@@ -190,6 +190,7 @@ export function AgentDetail(props: AgentContext) {
   }
   const currentActivity = activity.value;
   const details = currentActivity?.paneId === paneId ? currentActivity.activity : null;
+  const nextLine = suggestion.value?.paneId === paneId ? suggestion.value.text ?? undefined : undefined;
   const currentPendingMsg = pendingInputs.value;
   const currentTranscriptId = store.end.value !== null ? store.cursor()?.transcriptId ?? null : null;
   const currentPending = currentPendingMsg?.paneId === paneId
@@ -404,6 +405,7 @@ export function AgentDetail(props: AgentContext) {
               <Composer
                 key={draftKey}
                 placeholder={thread === 'side' ? t('sideMessage') : t('messageAgent', { name })}
+                suggestion={nextLine}
                 working={working}
                 disabled={loadState === 'loading' || sendingAction || !!switching || !!question?.current}
                 onSend={send}

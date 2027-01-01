@@ -8,6 +8,7 @@ import { SendButton } from './SendButton';
 
 // 网关同时只收两个上传，多出来的在手机上排队
 const PARALLEL_UPLOADS = 2;
+const DOUBLE_TAP_MS = 400;
 
 function errorText(e: unknown): string {
   if (e instanceof ApiError && e.code === 'agent_blocked') return t('agentBlocked');
@@ -44,6 +45,8 @@ export function Composer(props: {
   placeholder: string;
   working: boolean;
   disabled?: boolean;
+  /** agent 给出的下一句建议。输入框空着时代替提示文字，点发送键先填进来，再点一次才发出。 */
+  suggestion?: string;
   /** 有附件时第二个参数是附件 id；只有附件时文字可以为空。 */
   onSend(text: string, attachments?: string[]): Promise<void>;
   onInterrupt(): Promise<void>;
@@ -89,6 +92,10 @@ export function Composer(props: {
     setText((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')}\n\n${add}` : add));
   }
   const [busy, setBusy] = useState(false);
+  // 发出后到 agent 开始运行之间，旧建议还会留一会儿，不再显示
+  const [passed, setPassed] = useState<string>();
+  useEffect(() => { if (!props.suggestion) setPassed(undefined); }, [props.suggestion]);
+  const filledAt = useRef(-Infinity);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
   const [items, setItems] = useState<Pending[]>([]);
@@ -104,6 +111,7 @@ export function Composer(props: {
   }, [hasAttachments, props.onAttachmentsChange]);
   const mounted = useRef(true);
   const uploading = preparing || items.some((item) => item.status !== 'done');
+  const offer = text || hasAttachments || busy || props.working || props.disabled || props.suggestion === passed ? undefined : props.suggestion;
 
   useLayoutEffect(() => () => {
     mounted.current = false;
@@ -227,6 +235,7 @@ export function Composer(props: {
       if (attached.length) await props.onSend(typed, attached.map((item) => item.id!));
       else await props.onSend(typed);
       // 弱网回执可能晚于下一次编辑，甚至晚于另一个输入框的挂载。
+      setPassed(props.suggestion);
       if (revision.current === sentRevision) {
         if (props.draftKey && loadDraft(props.draftKey) === text) saveDraft(props.draftKey, '');
         if (mounted.current) setText('');
@@ -325,34 +334,47 @@ export function Composer(props: {
             ■ {t('stop')}
           </button>
         )}
-        <textarea
-          ref={ref}
-          class="field-in"
-          rows={1}
-          placeholder={props.placeholder}
-          autoCapitalize={slash ? 'off' : undefined}
-          autoCorrect={slash ? 'off' : undefined}
-          value={text}
-          onInput={(e) => {
-            setText((e.target as HTMLTextAreaElement).value);
-            grow();
-          }}
-          onPaste={(e) => {
-            const files = Array.from(e.clipboardData?.files ?? []);
-            if (!files.length || !props.onUpload) return;
-            e.preventDefault();
-            void addFiles(files);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (!e.shiftKey && slashCommand(text)))) {
+        <div class="field-box">
+          <textarea
+            ref={ref}
+            class={`field-in${offer ? ' offered' : ''}`}
+            rows={1}
+            placeholder={offer ?? props.placeholder}
+            autoCapitalize={slash ? 'off' : undefined}
+            autoCorrect={slash ? 'off' : undefined}
+            value={text}
+            onInput={(e) => {
+              setText((e.target as HTMLTextAreaElement).value);
+              grow();
+            }}
+            onPaste={(e) => {
+              const files = Array.from(e.clipboardData?.files ?? []);
+              if (!files.length || !props.onUpload) return;
               e.preventDefault();
-              void send();
-            }
-          }}
-        />
+              void addFiles(files);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.isComposing && (e.metaKey || e.ctrlKey || (!e.shiftKey && slashCommand(text)))) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+          />
+          {/* 多行输入框的提示文字过长时不能显示省略号，所以建议另放一层；提示文字仍留给读屏 */}
+          {offer && <span class="offer" aria-hidden="true">{offer}</span>}
+        </div>
         <SendButton
           disabled={busy || props.disabled === true || uploading || (!text.trim() && !items.length)}
-          onSend={() => void send()}
+          suggestion={offer}
+          onSuggestion={() => {
+            filledAt.current = performance.now();
+            setText(offer!);
+            setTimeout(grow, 0);
+          }}
+          onSend={() => {
+            // 填入建议时不小心连点两下，第二下不算发送
+            if (performance.now() - filledAt.current > DOUBLE_TAP_MS) void send();
+          }}
           onPhrase={(phrase) => {
             append(phrase);
             // 不主动聚焦：手机上会弹出键盘，而接下来多半是直接点发送

@@ -3,7 +3,7 @@ import type { AgentPage, AgentSummary, ShownPage, WatchState } from '../shared/t
 import { api, ApiError } from './api';
 import { ChatStore } from './chat-store';
 import type { LiveHandle } from './live';
-import { activity, liveState, onChat, pendingInputs, screen } from './state';
+import { activity, liveState, onChat, pendingInputs, screen, suggestion } from './state';
 import { initialPageState, pageReducer } from './agent-page-state';
 
 export interface AgentContext {
@@ -89,11 +89,13 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
   useEffect(() => () => {
     props.live.watch(null, false);
     if (activity.peek()?.paneId === paneId) activity.value = null;
+    if (suggestion.peek()?.paneId === paneId) suggestion.value = null;
     if (pendingInputs.peek()?.paneId === paneId) pendingInputs.value = null;
   }, [paneId, props.live]);
 
   useEffect(() => {
     if (showScreen && activity.peek()?.paneId === paneId) activity.value = null;
+    if (showScreen && suggestion.peek()?.paneId === paneId) suggestion.value = null;
     if (showScreen && pendingInputs.peek()?.paneId === paneId) pendingInputs.value = null;
   }, [paneId, showScreen]);
 

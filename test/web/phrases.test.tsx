@@ -7,7 +7,8 @@ import { MAX_PHRASES, phrases, setPhrases } from '../../src/web/phrases.js';
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
-  cleanup();
+  // 监听的清理在下一帧才做，等它做完再拆测试环境
+  act(() => cleanup());
   vi.useRealTimers();
   setPhrases(null);
   setLanguage('zh');

@@ -622,6 +622,35 @@ describe('live hub', () => {
     expect(of(msgs, 'activity')).toHaveLength(3);
   });
 
+  it('pushes the Claude suggestion while it is idle and clears it when work starts', async () => {
+    const { cookie, state } = await setup([claudeAgent('working')]);
+    const box = (input: string) => `● 好了\n${'─'.repeat(40)}\n❯ ${input}\n${'─'.repeat(40)}\n  ? for shortcuts`;
+    state.visible = box('\x1b[2m运行一下测试\x1b[0m');
+    const { ws, msgs } = await connect(cookie);
+    ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: false }));
+    await until(() => of(msgs, 'activity').length === 1);
+    expect(of(msgs, 'suggestion')).toHaveLength(0);
+    state.agents = [claudeAgent('done')];
+    await until(() => of(msgs, 'suggestion').length === 1);
+    expect(of(msgs, 'suggestion')[0]).toMatchObject({ paneId: 'w1:p1', text: '运行一下测试' });
+    await sleep(100);
+    expect(of(msgs, 'suggestion')).toHaveLength(1);
+    state.agents = [claudeAgent('working')];
+    await until(() => of(msgs, 'suggestion').length === 2);
+    expect(of(msgs, 'suggestion')[1]!.text).toBeNull();
+  });
+
+  it('does not look for suggestions in terminal view or for other agents', async () => {
+    const { cookie } = await setup([claudeAgent('idle'), agent({ pane_id: 'w1:p2', agent: 'codex' })]);
+    const a = await connect(cookie);
+    a.ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p1', terminal: true }));
+    const b = await connect(cookie);
+    b.ws.send(JSON.stringify({ type: 'watch', paneId: 'w1:p2', terminal: false }));
+    await until(() => of(a.msgs, 'screen').length === 1);
+    await sleep(100);
+    expect(fake!.calls.some((c) => c.method === 'pane.read' && c.params.source === 'visible' && c.params.format === 'ansi')).toBe(false);
+  });
+
   it('does not read activity in terminal view', async () => {
     const { cookie } = await setup([claudeAgent('working')]);
     const { ws, msgs } = await connect(cookie);

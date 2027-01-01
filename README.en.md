@@ -39,6 +39,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 - **Progress of running agents.** The home card shows this turn's step count, latest action, and elapsed time.
 - **When each turn ended.** Once the agent finishes, the end time appears under the last item of the turn. Antigravity CLI only records when the last step started, so its times read "around".
 - **Messages and interrupts.** Continue a conversation or interrupt a running agent. Unsent text is saved on the phone for each agent, so it survives a confirmation prompt, switching pages or the browser unloading the page. Signing out clears it.
+- **Suggested next message.** After a turn, Claude Code shows a grey suggestion in its terminal input box, and the phone's input box shows it too. Tap Send once to fill it in, edit it if you like, then tap again to send. The Codex and Antigravity command-line tools don't offer suggestions.
 - **Phrases.** Hold the send button to pick a phrase you use often. It goes into the input box and is sent only when you tap Send. The same menu lets you add, edit, delete and reorder phrases, which are saved only in the current browser.
 - **Queued input preview.** While Claude Code, Codex, or Antigravity CLI is running, pending follow-up or steering inputs (from either phone or workstation) appear in a compact bar above the composer and update automatically as they are absorbed or dequeued.
 - **New workspaces and agents.** Start a new task, or continue a recent Claude or Codex session.

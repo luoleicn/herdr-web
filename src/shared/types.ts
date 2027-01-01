@@ -451,6 +451,8 @@ export type ServerMsg =
   | { type: 'chat_upsert'; paneId: string; items: ChatItem[]; end: number }
   | { type: 'chat_reset'; paneId: string }
   | { type: 'activity'; paneId: string; activity: Activity | null }
+  /** Claude Code 在输入框里给出的下一句建议；没有时为 null。 */
+  | { type: 'suggestion'; paneId: string; text: string | null }
   | { type: 'pending_inputs'; paneId: string; transcriptId?: string; pending: PendingInputs | null }
   | { type: 'screen'; snapshot: ScreenSnapshot }
   | { type: 'pong' };

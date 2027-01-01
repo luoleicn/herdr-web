@@ -16,6 +16,7 @@ export const messages = {
   loading: ['加载中…', 'Loading…'],
   back: ['返回', 'Back'],
   send: ['发送', 'Send'],
+  useSuggestion: ['填入建议：{text}', 'Use suggestion: {text}'],
   reconfirm: ['重新确认会话', 'Review session'],
   newWorkspace: ['新建工作区', 'New workspace'],
   newAgent: ['新建 agent', 'New agent'],

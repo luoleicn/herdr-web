@@ -6,7 +6,8 @@ import type { LiveDeps } from './hub.js';
 import type { AgentFeed } from './feed.js';
 import type { RawAgent } from '../herdr/types.js';
 import { parseActivity } from '../activity.js';
-import { readDialogScreen, readScreen, readVisibleResult } from '../screen.js';
+import { readClaudeSuggestion } from '../agents/claude-suggestion.js';
+import { readDialogScreen, readPromptFrame, readScreen, readVisibleResult } from '../screen.js';
 import { FORMATS } from '../transcripts/records.js';
 import { readOpenedSince } from '../transcripts/delta.js';
 import { openTranscript, type OpenTranscript } from '../transcripts/file.js';
@@ -57,6 +58,9 @@ export interface Client {
   messageWindow: number;
 }
 
+const SUGGESTION_FAST_MS = 20_000;
+const SUGGESTION_SLOW_MS = 5_000;
+
 function sharedRead<T>(reads: Map<string, Promise<T>>, key: string, read: () => Promise<T>): Promise<T> {
   const existing = reads.get(key);
   if (existing) return existing;
@@ -74,6 +78,7 @@ interface WatchReads {
   screen: Map<string, Promise<{ snapshot: ScreenSnapshot; key: string | null }>>;
   claudeQueue: Map<string, Promise<void>>;
   screenQueue: Map<string, Promise<void>>;
+  suggestion: Map<string, Promise<string | null>>;
 }
 
 export interface Watch {
@@ -91,6 +96,11 @@ export interface Watch {
   screenKey: string | null;
   questionProbe?: string;
   activityKey: string | null;
+  /** Claude 从什么时候起停着；不适用时为 null。 */
+  idleSince: number | null;
+  suggestionAt: number;
+  /** 手机上现在显示的建议；还没告诉过它时为 undefined。 */
+  suggestion?: string | null;
   pendingKey: string | null;
 }
 
@@ -107,7 +117,7 @@ export class WatchPoll {
     const clients = [...this.clients].filter((c) => c.watch);
     const reads: WatchReads = {
       target: new Map(), resolve: new Map(), file: new Map(), delta: new Map(), visible: new Map(),
-      screen: new Map(), claudeQueue: new Map(), screenQueue: new Map(),
+      screen: new Map(), claudeQueue: new Map(), screenQueue: new Map(), suggestion: new Map(),
     };
     for (let i = 0; i < clients.length; i += WATCH_CONCURRENCY) {
       try {
@@ -310,9 +320,30 @@ export class WatchPoll {
     }
   }
 
+  /** 建议在答完几秒后才出现，所以刚停下时每轮都看，之后放慢。 */
+  private async tickSuggestion(c: Client, w: Watch, reads: WatchReads): Promise<void> {
+    const agent = this.feed.agents.get(w.paneId);
+    if (w.terminal || agent?.kind !== 'claude' || (agent.status !== 'idle' && agent.status !== 'done')) {
+      w.idleSince = null;
+      w.suggestionAt = 0;
+      if (w.suggestion) this.send(c, { type: 'suggestion', paneId: w.paneId, text: null });
+      w.suggestion = undefined;
+      return;
+    }
+    const now = Date.now();
+    w.idleSince ??= now;
+    if (now - w.idleSince > SUGGESTION_FAST_MS && now - w.suggestionAt < SUGGESTION_SLOW_MS) return;
+    w.suggestionAt = now;
+    const text = await sharedRead(reads.suggestion, w.paneId, async () =>
+      readClaudeSuggestion((await readPromptFrame(this.d.herdr, w.paneId)).text)).catch(() => undefined);
+    if (text === undefined || c.watch !== w || w.idleSince === null || text === w.suggestion) return;
+    w.suggestion = text;
+    this.send(c, { type: 'suggestion', paneId: w.paneId, text });
+  }
+
   private async tickClient(c: Client, reads: WatchReads): Promise<void> {
     const watch = c.watch;
     if (!watch || !this.clients.has(c)) return;
-    await Promise.allSettled([this.tickPage(c, watch, reads), this.tickChat(c, watch, reads), this.tickView(c, watch, reads)]);
+    await Promise.allSettled([this.tickPage(c, watch, reads), this.tickChat(c, watch, reads), this.tickView(c, watch, reads), this.tickSuggestion(c, watch, reads)]);
   }
 }

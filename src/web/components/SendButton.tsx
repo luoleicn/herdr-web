@@ -7,7 +7,14 @@ const HOLD_MS = 500;
 const SLOP = 10;
 
 /** 发送键。长按（电脑上也可以点右键）弹出常用语，点一句只填进输入框。 */
-export function SendButton(props: { disabled: boolean; onSend(): void; onPhrase(text: string): void }) {
+export function SendButton(props: {
+  disabled: boolean;
+  /** 有它时点一下是填入这句建议，不是发送。 */
+  suggestion?: string;
+  onSuggestion(): void;
+  onSend(): void;
+  onPhrase(text: string): void;
+}) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const press = useRef<{ x: number; y: number; timer: number } | null>(null);
@@ -67,11 +74,19 @@ export function SendButton(props: { disabled: boolean; onSend(): void; onPhrase(
           e.stopPropagation();
         }}
       >
-        <button type="button" class="send" aria-label={t('send')} disabled={props.disabled} onClick={props.onSend}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
-            <path d="M12 19V5M5 12l7-7 7 7" />
-          </svg>
-        </button>
+        {props.suggestion ? (
+          <button type="button" class="send fill" aria-label={t('useSuggestion', { text: props.suggestion })} onClick={props.onSuggestion}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
+              <path d="M18 18 6 6M6 16V6h10" />
+            </svg>
+          </button>
+        ) : (
+          <button type="button" class="send" aria-label={t('send')} disabled={props.disabled} onClick={props.onSend}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
+              <path d="M12 19V5M5 12l7-7 7 7" />
+            </svg>
+          </button>
+        )}
       </span>
       {open && (
         <>

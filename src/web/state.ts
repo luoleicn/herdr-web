@@ -7,6 +7,8 @@ export const snapshot = signal<AgentsSnapshot | null>(null);
 export const liveState = signal<LiveState>('connecting');
 export const screen = signal<ScreenSnapshot | null>(null);
 export const activity = signal<Pick<Extract<ServerMsg, { type: 'activity' }>, 'paneId' | 'activity'> | null>(null);
+/** Claude Code 给出的下一句建议。 */
+export const suggestion = signal<Pick<Extract<ServerMsg, { type: 'suggestion' }>, 'paneId' | 'text'> | null>(null);
 export const pendingInputs = signal<Pick<Extract<ServerMsg, { type: 'pending_inputs' }>, 'paneId' | 'transcriptId' | 'pending'> | null>(null);
 
 type ChatListener = (m: Extract<ServerMsg, { type: 'chat_upsert' | 'chat_reset' }>) => void;
@@ -79,6 +81,7 @@ export function handleServerMsg(m: ServerMsg): false | void {
     snapshot.value = merged;
   } else if (m.type === 'screen') screen.value = m.snapshot;
   else if (m.type === 'activity') activity.value = m;
+  else if (m.type === 'suggestion') suggestion.value = m;
   else if (m.type === 'pending_inputs') pendingInputs.value = m;
   else if (m.type === 'chat_upsert' || m.type === 'chat_reset') {
     for (const fn of chatListeners) fn(m);
@@ -97,6 +100,7 @@ export function ensureLive(): LiveHandle {
       liveState.value = s;
       if (s !== 'open') {
         activity.value = null;
+        suggestion.value = null;
         pendingInputs.value = null;
         if (screen.peek()?.question || screen.peek()?.questionShortcut) screen.value = null;
       }
@@ -117,5 +121,6 @@ export function stopLive(): void {
   snapshot.value = null;
   screen.value = null;
   activity.value = null;
+  suggestion.value = null;
   pendingInputs.value = null;
 }

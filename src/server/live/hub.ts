@@ -234,6 +234,8 @@ export class LiveHub {
       chatBusy: false,
       screenKey: null,
       activityKey: null,
+      idleSince: null,
+      suggestionAt: 0,
       pendingKey: EMPTY_PENDING_KEY,
     };
     client.watch = watch;
@@ -287,7 +289,8 @@ export class LiveHub {
       return;
     }
     if (typeof msg !== 'object' || msg === null) return;
-    if (msg.type === 'chat_upsert' || msg.type === 'chat_reset' || msg.type === 'activity' || msg.type === 'pending_inputs') {
+    if (msg.type === 'chat_upsert' || msg.type === 'chat_reset' || msg.type === 'activity' ||
+        msg.type === 'suggestion' || msg.type === 'pending_inputs') {
       if (typeof msg.paneId !== 'string') return;
       msg.paneId = withMachine(remote.machine, msg.paneId);
     } else if (msg.type === 'screen') {
