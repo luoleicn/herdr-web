@@ -428,7 +428,10 @@ describe('remote machines', () => {
     const head = await app!.inject({ method: 'HEAD', url: `${REMOTE_PANE}/images/${small!.id}`, headers });
     expect(head.statusCode).toBe(200);
     expect(head.rawPayload).toHaveLength(0);
-    expect((await get(`${REMOTE_PANE}/images/${big!.id}?preview=1`)).statusCode).toBe(413);
+    const preview = await get(`${REMOTE_PANE}/images/${big!.id}?preview=1`);
+    expect(preview.statusCode).toBe(200);
+    expect(preview.headers['content-type']).toBe('image/webp');
+    expect(preview.rawPayload.length).toBeLessThan(1024);
     expect((await get(`${REMOTE_PANE}/images/${small!.id}0`)).json()).toEqual({ error: 'image_unavailable' });
   });
 

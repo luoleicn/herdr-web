@@ -23,16 +23,44 @@ export function knownError(err: unknown): OperationError | null {
   return null;
 }
 
-/** 同时处理的请求上限。超出时立即答复 <name>_busy，不排队。 */
-export function limitConcurrency(max: number, name: string) {
+/**
+ * 同时处理的请求上限。默认超出即答复 <name>_busy；
+ * 指定 maxQueue > 0 时允许最多 maxQueue 个请求排队等待，客户端断开（signal 中止）时立即出队。
+ */
+export function limitConcurrency(max: number, name: string, maxQueue = 0) {
   let active = 0;
-  return async <T>(run: () => Promise<T>): Promise<T> => {
-    if (active >= max) throw new OperationError(`${name}_busy`, 503);
-    active++;
+  const queue: Array<() => void> = [];
+
+  const release = () => {
+    const next = queue.shift();
+    if (next) next();
+    else active--;
+  };
+
+  return async <T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
+    if (signal?.aborted) throw new OperationError(`${name}_aborted`, 499);
+    if (active >= max) {
+      if (maxQueue <= 0 || queue.length >= maxQueue) throw new OperationError(`${name}_busy`, 503);
+      await new Promise<void>((resolve, reject) => {
+        const wake = () => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        };
+        const onAbort = () => {
+          const i = queue.indexOf(wake);
+          if (i >= 0) queue.splice(i, 1);
+          reject(new OperationError(`${name}_aborted`, 499));
+        };
+        queue.push(wake);
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+    } else {
+      active++;
+    }
     try {
       return await run();
     } finally {
-      active--;
+      release();
     }
   };
 }

@@ -3,7 +3,7 @@
 
 export type AttachmentKind = 'image' | 'file';
 export const ATTACHMENT_LIMITS: Record<AttachmentKind, number> = { image: 8 * 1024 * 1024, file: 20 * 1024 * 1024 };
-export const MAX_ATTACHMENTS = 4;
+export const MAX_ATTACHMENTS = 9;
 const LONG_EDGE = 2048;
 const JPEG_QUALITY = 0.85;
 

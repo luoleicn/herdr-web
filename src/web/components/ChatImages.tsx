@@ -2,13 +2,17 @@ import { t } from '../locale';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ChatImage } from '../../shared/types';
 
+const MAX_PREVIEW_RETRIES = 2;
+
 function ImagePreview({ image, paneId }: { image: ChatImage; paneId: string }) {
   const [previewFailed, setPreviewFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [originalFailed, setOriginalFailed] = useState(false);
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const label = image.toolImage ? t('toolImage') : image.label;
   const url = `/herdr/api/agents/${encodeURIComponent(paneId)}/images/${encodeURIComponent(image.id)}`;
+  const previewUrl = attempt === 0 ? `${url}?preview=1` : `${url}?preview=1&r=${attempt}`;
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -29,6 +33,22 @@ function ImagePreview({ image, paneId }: { image: ChatImage; paneId: string }) {
     return () => { controller.abort(); clearTimeout(timer); };
   }, [image.attachment, previewFailed, url]);
 
+  // 弱网或切后台导致的预览失败：网络恢复或回到前台时自动重试（最多 2 次），已过期的附件不再重试。
+  useEffect(() => {
+    if (!previewFailed || expired || attempt >= MAX_PREVIEW_RETRIES) return;
+    const retry = () => {
+      if (document.visibilityState === 'hidden') return;
+      setPreviewFailed(false);
+      setAttempt((n) => n + 1);
+    };
+    window.addEventListener('online', retry);
+    document.addEventListener('visibilitychange', retry);
+    return () => {
+      window.removeEventListener('online', retry);
+      document.removeEventListener('visibilitychange', retry);
+    };
+  }, [previewFailed, expired, attempt]);
+
   if (expired) {
     return (
       <figure class="chat-image">
@@ -45,7 +65,7 @@ function ImagePreview({ image, paneId }: { image: ChatImage; paneId: string }) {
         setOpen(true);
       }}>
         {previewFailed ? <span class="image-unavailable">{t('openFullImage')}</span> : (
-          <img class="image-preview" src={`${url}?preview=1`} alt={label} loading="lazy" decoding="async" onError={() => setPreviewFailed(true)} />
+          <img class="image-preview" src={previewUrl} alt={label} loading="lazy" decoding="async" onError={() => setPreviewFailed(true)} />
         )}
       </button>
       <figcaption>{label}</figcaption>

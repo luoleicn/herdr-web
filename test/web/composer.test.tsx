@@ -212,15 +212,15 @@ describe('Composer', () => {
       expect(signal.aborted).toBe(true);
     });
 
-    it('keeps at most four attachments and uploads two at a time', async () => {
+    it('keeps at most nine attachments and uploads two at a time', async () => {
       const started: string[] = [];
       const onUpload: Upload = (_blob, opts) => { started.push(opts.name); return new Promise(() => {}); };
       const { container, findByText } = render(
         <Composer placeholder="x" working={false} onSend={async () => {}} onInterrupt={async () => {}} onUpload={onUpload} />,
       );
-      pick(container, file('1.txt'), file('2.txt'), file('3.txt'), file('4.txt'), file('5.txt'));
-      await findByText('一条消息最多 4 个附件');
-      await waitFor(() => expect(container.querySelectorAll('.attach-item')).toHaveLength(4));
+      pick(container, ...Array.from({ length: 10 }, (_, i) => file(`${i + 1}.txt`)));
+      await findByText('一条消息最多 9 个附件');
+      await waitFor(() => expect(container.querySelectorAll('.attach-item')).toHaveLength(9));
       expect(started).toEqual(['1.txt', '2.txt']);
     });
 

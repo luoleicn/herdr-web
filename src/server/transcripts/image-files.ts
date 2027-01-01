@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { UploadExpired, uploadFile } from '../uploads/files.js';
 import { realpath } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
@@ -15,8 +16,9 @@ const HEADER_BYTES = 64 * 1024;
 const MAX_JPEG_SEGMENTS = 128;
 const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i;
 
-type Raster = { mime: string; width: number; height: number };
-type Attachment = { mime: string; size: number } & ({ bytes: Buffer } | { file: FileHandle });
+export type Raster = { mime: string; width: number; height: number };
+export type Attachment = { mime: string; size: number; width: number; height: number; cacheKey: string }
+  & ({ bytes: Buffer } | { file: FileHandle });
 
 function jpegSize(data: Buffer): Raster | null {
   for (let offset = 2; offset + 2 <= data.length;) {
@@ -99,20 +101,16 @@ function raster(data: Buffer): Raster | null {
 
 /** 文件头是 PNG、JPEG 或 WebP，且像素数在上限内时返回它的类型。 */
 export function imageMimeOf(data: Buffer): string | null {
-  return mimeWithinBudget(data, undefined);
+  return rasterWithinBudget(raster(data), undefined)?.mime ?? null;
 }
 
-function rasterWithinBudget(image: Raster | null, expected?: string | null): string | null {
+function rasterWithinBudget(image: Raster | null, expected?: string | null): Raster | null {
   return image && (!expected || expected === image.mime) && image.width > 0 && image.height > 0 &&
-    image.width * image.height <= MAX_PIXELS ? image.mime : null;
-}
-
-function mimeWithinBudget(data: Buffer, expected: string | null | undefined): string | null {
-  return rasterWithinBudget(raster(data), expected);
+    image.width * image.height <= MAX_PIXELS ? image : null;
 }
 
 /** 从已打开的图片文件里核对文件头和像素上限；支持超过 64 KiB 元数据头的 JPEG。 */
-export async function imageMimeOfFile(file: FileHandle, size: number, expected?: string | null): Promise<string | null> {
+async function imageRasterOfFile(file: FileHandle, size: number, expected?: string | null): Promise<Raster | null> {
   if (size < 16 || size > MAX_FILE_BYTES) return null;
   const head = Buffer.allocUnsafe(Math.min(HEADER_BYTES, size));
   const { bytesRead } = await file.read(head, 0, head.length, 0);
@@ -123,6 +121,10 @@ export async function imageMimeOfFile(file: FileHandle, size: number, expected?:
     return rasterWithinBudget(await jpegSizeFromFile(file, size), expected);
   }
   return null;
+}
+
+export async function imageMimeOfFile(file: FileHandle, size: number, expected?: string | null): Promise<string | null> {
+  return (await imageRasterOfFile(file, size, expected))?.mime ?? null;
 }
 
 async function readRecord(file: FileHandle, offset: number, size: number): Promise<unknown> {
@@ -196,8 +198,10 @@ export async function openImage(
   if (source.kind === 'upload') return openUpload(config.paths.uploadDir, source.dir);
   if (source.kind === 'inline') {
     const bytes = Buffer.from(source.data, 'base64');
-    const mime = bytes.length <= MAX_INLINE_BYTES ? mimeWithinBudget(bytes, source.mime) : null;
-    return mime ? { bytes, mime, size: bytes.length } : null;
+    const info = bytes.length <= MAX_INLINE_BYTES ? rasterWithinBudget(raster(bytes), source.mime) : null;
+    if (!info) return null;
+    const cacheKey = `inline:${createHash('sha256').update(bytes).digest('hex').slice(0, 32)}`;
+    return { bytes, mime: info.mime, size: bytes.length, width: info.width, height: info.height, cacheKey };
   }
   if (!isAbsolute(source.path) && !isAbsolute(raw.cwd)) return null;
   const path = await realpath(resolve(raw.cwd, source.path)).catch(() => null);
@@ -222,10 +226,11 @@ async function openImageFile(path: string, root: string, expected: string | null
   const image = await openTranscript({ path, root });
   let keepOpen = false;
   try {
-    const mime = await imageMimeOfFile(image.file, image.size, expected);
-    if (!mime) return null;
+    const info = await imageRasterOfFile(image.file, image.size, expected);
+    if (!info) return null;
     keepOpen = true;
-    return { file: image.file, mime, size: image.size };
+    const cacheKey = `file:${image.transcriptId}:${image.mtimeMs}:${image.size}`;
+    return { file: image.file, mime: info.mime, size: image.size, width: info.width, height: info.height, cacheKey };
   } finally {
     if (!keepOpen) await image.file.close();
   }

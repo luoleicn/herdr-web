@@ -196,15 +196,21 @@ describe('agent api', () => {
     largeHeader.writeUInt32BE(100_000, 20);
     writeFileSync(join(cwd, 'too-many-pixels.png'), largeHeader);
     writeFileSync(join(cwd, 'large.png'), Buffer.concat([bytes, Buffer.alloc(2 * 1024 * 1024)]));
+    // 超过缩略图像素预算（>16MP）且超过 2 MiB 的合法 PNG：无法缩略，回退 413 提示点「打开原图」
+    const hugeHeader = Buffer.from(bytes);
+    hugeHeader.writeUInt32BE(5000, 16);
+    hugeHeader.writeUInt32BE(4000, 20);
+    writeFileSync(join(cwd, 'huge-pixels.png'), Buffer.concat([hugeHeader, Buffer.alloc(2 * 1024 * 1024)]));
     writeFileSync(join(config.paths.claudeProjects, '-repo-p', 'sess-1.jsonl'), reply([
       '![预览](./test%20preview.png)', '![符号链接](./link.png)', '![格式错误](./invalid.png)',
       '![超大尺寸](./too-many-pixels.png)', `![外部产物](${join(other, 'outside.png')})`, '![大图](./large.png)',
+      '![超像素大图](./huge-pixels.png)',
       '![远程图](https://example.com/remote.png)',
     ].join('\n')) + '\n');
 
     const page = await app.inject({ url: `${P}/chat`, headers: W(cookie) });
     const images = page.json().items[0].images as Array<{ label: string; id: string }>;
-    expect(images.map((image) => image.label)).toEqual(['预览', '符号链接', '格式错误', '超大尺寸', '外部产物', '大图']);
+    expect(images.map((image) => image.label)).toEqual(['预览', '符号链接', '格式错误', '超大尺寸', '外部产物', '大图', '超像素大图']);
     expect(JSON.stringify(images)).not.toContain(cwd);
     const url = `${P}/images/${images[0]!.id}`;
     expect((await app.inject({ url, headers: ORIGIN })).statusCode).toBe(401);
@@ -215,12 +221,21 @@ describe('agent api', () => {
     expect(image.rawPayload).toEqual(bytes);
     expect((await app.inject({ url: url.replace('w1%3Ap1', 'w1%3Ap2'), headers: W(cookie) })).statusCode).toBe(404);
     expect((await app.inject({ url: `${url}0`, headers: W(cookie) })).statusCode).toBe(404);
-    for (const entry of images.slice(1, -1)) {
+    for (const entry of images.slice(1, 5)) {
       expect((await app.inject({ url: `${P}/images/${entry.id}`, headers: W(cookie) })).statusCode).toBe(404);
     }
     const largeUrl = `${P}/images/${images[5]!.id}`;
-    expect((await app.inject({ url: `${largeUrl}?preview=1`, headers: W(cookie) })).statusCode).toBe(413);
+    const preview = await app.inject({ url: `${largeUrl}?preview=1`, headers: W(cookie) });
+    expect(preview.statusCode).toBe(200);
+    expect(preview.headers['content-type']).toBe('image/webp');
+    expect(preview.rawPayload.length).toBeLessThan(1024);
     expect((await app.inject({ url: largeUrl, headers: W(cookie) })).statusCode).toBe(200);
+    const hugeUrl = `${P}/images/${images[6]!.id}`;
+    expect((await app.inject({ url: `${hugeUrl}?preview=1`, headers: W(cookie) })).statusCode).toBe(413);
+    expect((await app.inject({ url: hugeUrl, headers: W(cookie) })).statusCode).toBe(200);
+    // 多张图片同时请求时排队处理，不直接返回 503
+    const burst = await Promise.all(Array.from({ length: 8 }, () => app.inject({ url: `${url}?preview=1`, headers: W(cookie) })));
+    expect(burst.every((r) => r.statusCode === 200)).toBe(true);
     config.paths.imageRoots = [other];
     expect((await app.inject({ url: `${P}/images/${images[4]!.id}`, headers: W(cookie) })).rawPayload).toEqual(bytes);
     state.agents[0] = agent({ pane_id: 'w1:p1', cwd, agent_session: { ...session, value: 'sess-changed' } });

@@ -190,6 +190,31 @@ describe('ChatView', () => {
     fireEvent.click(view.getByRole('button', { name: '打开原图：合成预览' }));
     expect(view.getByRole('img', { name: '合成预览' }).getAttribute('src')).toBe('/herdr/api/agents/w1%3Ap1/images/0.0.fixture');
   });
+
+  it('retries a failed image preview when connectivity returns, up to twice', () => {
+    const view = render(<ChatView paneId="w1:p1" before={null} onLoadOlder={async () => {}} items={[
+      { id: 'reply', ts: null, kind: 'assistant', markdown: '', images: [{ id: '0.0.retry', label: '重试预览' }] },
+    ]} />);
+    const first = view.getByRole('img', { name: '重试预览' });
+    expect(first.getAttribute('src')).toBe('/herdr/api/agents/w1%3Ap1/images/0.0.retry?preview=1');
+    fireEvent.error(first);
+    expect(view.getByText('打开原图')).toBeTruthy();
+
+    fireEvent(window, new Event('online'));
+    const second = view.getByRole('img', { name: '重试预览' });
+    expect(second.getAttribute('src')).toBe('/herdr/api/agents/w1%3Ap1/images/0.0.retry?preview=1&r=1');
+    fireEvent.error(second);
+
+    fireEvent(document, new Event('visibilitychange'));
+    const third = view.getByRole('img', { name: '重试预览' });
+    expect(third.getAttribute('src')).toBe('/herdr/api/agents/w1%3Ap1/images/0.0.retry?preview=1&r=2');
+    fireEvent.error(third);
+
+    // 达到重试上限后保持「打开原图」，不再反复重拉
+    fireEvent(window, new Event('online'));
+    expect(view.queryByRole('img', { name: '重试预览' })).toBeNull();
+    expect(view.getByText('打开原图')).toBeTruthy();
+  });
 });
 
 describe('ChatView compact summary', () => {

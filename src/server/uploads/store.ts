@@ -10,7 +10,7 @@ import { imageMimeOfFile } from '../transcripts/image-files.js';
 
 export type UploadKind = 'image' | 'file';
 export const UPLOAD_LIMITS: Record<UploadKind, number> = { image: 8 * 1024 * 1024, file: 20 * 1024 * 1024 };
-export const MAX_ATTACHMENTS = 4;
+export const MAX_ATTACHMENTS = 9;
 const MAX_TOTAL = 500 * 1024 * 1024;
 const MAX_DIRECTORIES = 4096;
 // 允许一次扫描处理超过保留数量的旧目录。子项共用预算，避免异常目录使读取量失去上限。

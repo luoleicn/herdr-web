@@ -23,6 +23,7 @@ import { FORMATS, TranscriptChangedError, readPage, readPageFrom } from '../tran
 import { readPromptIndex } from '../transcripts/prompts.js';
 import { UploadExpired } from '../uploads/files.js';
 import { openImage } from '../transcripts/image-files.js';
+import { MAX_PREVIEW_BYTES, ThumbnailCache, shouldThumbnail } from '../transcripts/image-thumbs.js';
 import { imageMime } from '../transcripts/images.js';
 import { readToolDetails } from '../transcripts/tool-details.js';
 import { readMessageText } from '../transcripts/message-details.js';
@@ -47,6 +48,10 @@ export interface ApiDeps extends SessionDeps {
   config: Config;
   /** 远程机器；没有配置时省略。 */
   machines?: MachineFleet;
+  /** 缩略图缓存；测试可替换。 */
+  thumbs?: ThumbnailCache;
+  /** 图片并发与排队上限；测试可替换。 */
+  imageLimit?: { max: number; queue: number };
   /** 选择后等画面确认的最长时间（测试可缩短）。 */
   choiceWaitMs?: number;
   /** 切换模型后等画面给出结果的最长时间（测试可缩短）。 */
@@ -56,7 +61,7 @@ export interface ApiDeps extends SessionDeps {
 
 type PaneParams = { Params: { paneId: string } };
 
-/** 附件 id 列表：最多 4 个、不重复，每个都是短字符串；其余由上传存储校验签名。 */
+/** 附件 id 列表：数量受 MAX_ATTACHMENTS 限制、不重复，每个都是短字符串；其余由上传存储校验签名。 */
 function attachmentIds(v: unknown): string[] {
   if (v === undefined) return [];
   if (!Array.isArray(v) || v.length > MAX_ATTACHMENTS || new Set(v).size !== v.length) throw new PolicyError('bad_request');
@@ -66,14 +71,17 @@ function attachmentIds(v: unknown): string[] {
 
 const REJECT_WAIT_MS = 10_000;
 const ANSWER_MAX = 2000;
-const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
+const IMAGE_CONCURRENCY = 4;
+const IMAGE_QUEUE_MAX = 32;
 
 export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
   return async (app) => {
-    // 翻页和跳转可能连着来，对话读取放宽一些
+    // 翻页和跳转可能连着来，对话读取放宽一些；图片允许短排队，避免一屏多图直接 503
+    const imageLimit = d.imageLimit ?? { max: IMAGE_CONCURRENCY, queue: IMAGE_QUEUE_MAX };
+    const thumbs = d.thumbs ?? new ThumbnailCache();
     const limited = {
       chat: limitConcurrency(8, 'chat'), changes: limitConcurrency(4, 'changes'), prompts: limitConcurrency(4, 'prompts'),
-      tool: limitConcurrency(4, 'tool'), image: limitConcurrency(4, 'image'), usage: limitConcurrency(4, 'usage'),
+      tool: limitConcurrency(4, 'tool'), image: limitConcurrency(imageLimit.max, 'image', imageLimit.queue), usage: limitConcurrency(4, 'usage'),
       model: limitConcurrency(4, 'model'), side: limitConcurrency(4, 'side'), git: limitConcurrency(2, 'git'),
     };
     const usage = d.usage ?? new UsageService(
@@ -201,26 +209,105 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       return await readUncommitted(r.raw.cwd, homedir());
     }));
 
-    app.get<{ Params: { paneId: string; imageId: string }; Querystring: { preview?: string } }>('/api/agents/:paneId/images/:imageId', (req, reply) => limited.image(async () => {
-      const { paneId, imageId } = req.params;
-      const agent = await d.agents.resolve(paneId);
-      const image = agent?.transcript.format ? await openImage(d.config, agent.raw, agent.transcript, imageId).catch((err) => {
-        if (err instanceof UploadExpired) throw err;
-        return null;
-      }) : null;
-      if (!image) return reply.code(404).send({ error: 'image_unavailable' });
-      if (req.query.preview === '1' && image.size > MAX_PREVIEW_BYTES) {
-        if ('file' in image) await image.file.close();
-        return reply.code(413).send({ error: 'image_preview_too_large' });
-      }
+    app.get<{ Params: { paneId: string; imageId: string }; Querystring: { preview?: string } }>('/api/agents/:paneId/images/:imageId', async (req, reply) => {
+      const abort = new AbortController();
+      const onClose = () => { if (!reply.raw.writableEnded) abort.abort(); };
+      reply.raw.once('close', onClose);
+      try {
+        return await limited.image(async () => {
+          const { paneId, imageId } = req.params;
+          const agent = await d.agents.resolve(paneId);
+          const image = agent?.transcript.format ? await openImage(d.config, agent.raw, agent.transcript, imageId).catch((err) => {
+            if (err instanceof UploadExpired) throw err;
+            return null;
+          }) : null;
+          if (!image) return reply.code(404).send({ error: 'image_unavailable' });
 
-      reply.header('Content-Length', image.size).type(image.mime);
-      if (req.method === 'HEAD') {
-        if ('file' in image) await image.file.close();
-        return reply.send();
+          let fileClosed = false;
+          const closeFile = async () => {
+            if ('file' in image && !fileClosed) {
+              fileClosed = true;
+              await image.file.close();
+            }
+          };
+
+          try {
+            if (req.query.preview === '1') {
+              const cached = thumbs.get(image.cacheKey);
+              if (cached) {
+                await closeFile();
+                reply.header('Content-Length', cached.bytes.length).type(cached.mime);
+                return req.method === 'HEAD' ? reply.send() : reply.send(cached.bytes);
+              }
+              if (req.method === 'HEAD') {
+                await closeFile();
+                if (shouldThumbnail(image)) {
+                  reply.type('image/webp');
+                  return reply.send();
+                }
+                if (image.size > MAX_PREVIEW_BYTES) return reply.code(413).send({ error: 'image_preview_too_large' });
+                reply.header('Content-Length', image.size).type(image.mime);
+                return reply.send();
+              }
+              if (shouldThumbnail(image)) {
+                let rawBytes: Buffer | null = 'bytes' in image ? image.bytes : null;
+                const loadBytes = async (): Promise<Buffer> => {
+                  if (rawBytes) return rawBytes;
+                  if (!('file' in image)) throw new Error('missing file');
+                  const buf = Buffer.allocUnsafe(image.size);
+                  let offset = 0;
+                  while (offset < image.size) {
+                    const { bytesRead } = await image.file.read(buf, offset, image.size - offset, offset);
+                    if (bytesRead === 0) throw new Error('truncated image');
+                    offset += bytesRead;
+                  }
+                  rawBytes = buf;
+                  await closeFile();
+                  return buf;
+                };
+                const thumb = await thumbs.getOrCreate(image.cacheKey, loadBytes, image);
+                if (thumb) {
+                  await closeFile();
+                  reply.header('Content-Length', thumb.bytes.length).type(thumb.mime);
+                  return reply.send(thumb.bytes);
+                }
+                if (image.size > MAX_PREVIEW_BYTES) {
+                  await closeFile();
+                  return reply.code(413).send({ error: 'image_preview_too_large' });
+                }
+                if (rawBytes) {
+                  await closeFile();
+                  reply.header('Content-Length', rawBytes.length).type(image.mime);
+                  return reply.send(rawBytes);
+                }
+              } else if (image.size > MAX_PREVIEW_BYTES) {
+                await closeFile();
+                return reply.code(413).send({ error: 'image_preview_too_large' });
+              }
+            }
+
+            reply.header('Content-Length', image.size).type(image.mime);
+            if (req.method === 'HEAD') {
+              await closeFile();
+              return reply.send();
+            }
+            if ('file' in image) {
+              fileClosed = true;
+              await reply.send(image.file.createReadStream({ start: 0, end: image.size - 1 }));
+            } else {
+              await reply.send(image.bytes);
+            }
+          } finally {
+            await closeFile();
+          }
+        }, abort.signal);
+      } catch (err) {
+        if (abort.signal.aborted && (reply.raw.destroyed || reply.raw.writableEnded)) return;
+        throw err;
+      } finally {
+        reply.raw.off('close', onClose);
       }
-      await reply.send('file' in image ? image.file.createReadStream({ start: 0, end: image.size - 1 }) : image.bytes);
-    }));
+    });
 
     app.get<PaneParams & { Querystring: { view?: string } }>('/api/agents/:paneId/screen', async (req) => {
       const raw = await assertAgentPane(d.agents, req.params.paneId);

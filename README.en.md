@@ -242,7 +242,7 @@ Run `herdr integration install antigravity-cli`, then run `agy` in a Herdr pane 
 
 The chat view detects references to local images in Claude Code, Codex, and AGY replies and tool results. It also shows inline images from supported tool results and Codex images with a recorded save path. Images load on demand. Tap a preview to open the original.
 
-The gateway accepts explicit image references within the project and within confirmed Codex and AGY session output directories. To allow a different screenshot directory, list it under `image_roots` in `[paths]`. PNG, JPEG, and WebP are supported. Local images are capped at 8 MiB and inline images at 1 MiB, subject to the existing transcript read limits.
+The gateway accepts explicit image references within the project and within confirmed Codex and AGY session output directories. To allow a different screenshot directory, list it under `image_roots` in `[paths]`. PNG, JPEG, and WebP are supported. Local images are capped at 8 MiB and inline images at 1 MiB, subject to the existing transcript read limits. Previews larger than 256 KiB are resized on the workstation (or remote helper) into WebP thumbnails (at most 960 px on the long edge, cached up to 64 images / 16 MiB), and tapping opens the original; multiple images on screen queue cleanly under bounded concurrency.
 
 ## Agents on remote machines
 
@@ -375,10 +375,10 @@ The folder picker checks up to 4,096 entries per level and shows up to 200 folde
 The ＋ at the far left of the chat input opens your phone's picker (photo library, camera, or files), and you can pick several at once. Pasting an image into the input also attaches it. While the agent is running, that spot shows Stop instead, and ＋ returns when the agent finishes. Uploads start right away, with progress on each thumbnail; tap Retry if one fails or × to remove it. You can send once every upload finishes, with or without text.
 
 - Images are resized on the phone to at most 2048 pixels on the long edge and converted to JPEG, including iPhone HEIC photos, so they're usually a few hundred KB. Images the phone can't decode are sent as files.
-- Each image can be up to 8 MiB and each file up to 20 MiB, with at most 4 attachments per message. Commands that start with `/` can't include attachments.
+- Each image can be up to 8 MiB and each file up to 20 MiB, with at most 9 attachments per message. Commands that start with `/` can't include attachments.
 - Files are stored in a temporary directory on the workstation. The message ends with one `Attachment: <path>` line per file (`附件：<路径>` in the Chinese interface), and the agent reads the file from that path. In the chat, these lines appear as thumbnails or file names.
 - The gateway stops serving attachments after 3 days and cleans up expired files at startup and before uploads. Its 500 MiB budget includes space reserved for active uploads. The oldest files go first. The gateway retains at most 4,096 upload folders. Extra files count toward the quota. A folder with ambiguous contents cannot be sent. Each cleanup checks up to 8,192 top-level entries and 16,384 children. It removes expired uploads it encounters and pauses new uploads if it cannot verify available space. The operating system may clear temporary files sooner.
-- For pictures larger than 2 MiB, tap “Open full image”. If a preview fails, the phone only marks it expired when the gateway confirms expiry.
+- Previews over 256 KiB are served as WebP thumbnails; pictures over 2 MiB that cannot be thumbnailed fall back to “Open full image”. Failed previews retry when connectivity returns or the page becomes visible, and the phone only marks an attachment expired when the gateway confirms expiry.
 - Claude Code asks for permission the first time it reads a file outside the project. The request appears on your phone as a confirmation card.
 
 If you upgrade an existing VPS deployment, run `server-setup --print` on the workstation to review the script, then `--apply`, to add the upload path to the server's nginx configuration. Only that path accepts request bodies up to 21 MiB, and nginx forwards them as they arrive without writing them to the server's disk. Deployments without a VPS don't need this step.
