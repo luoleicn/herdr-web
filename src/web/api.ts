@@ -16,6 +16,7 @@ import type {
   PromptsResponse,
   ScreenSnapshot,
   SessionList,
+  SideQuestions,
   StartResponse,
   ToolDetails,
   UsageSnapshot,
@@ -61,6 +62,14 @@ export function isStaleAgentError(e: unknown): boolean {
   return e instanceof ApiError && (e.code === 'agent_changed' || e.code === 'agent_unverified');
 }
 
+const SIDE_ERRORS: Record<string, MessageKey> = {
+  side_answering: 'sideStillAnswering',
+  side_main_draft: 'sideMainDraft',
+  side_draft: 'sideDraft',
+  side_focus: 'sideFocus',
+  side_question_unknown: 'sideQuestionUnknown',
+};
+
 export function agentTargetError(e: unknown): string | null {
   if (e instanceof OfflineError || (e instanceof ApiError && e.code === 'agent_outcome_unknown')) return t('outcomeUnknown');
   if (e instanceof ApiError && e.code === 'agent_reject_partial') return t('rejectPartial');
@@ -73,6 +82,7 @@ export function agentTargetError(e: unknown): string | null {
   if (e instanceof ApiError && e.code === 'agent_command_needs_input') return t('codexExit');
   if (e instanceof ApiError && e.code === 'model_rejected') return t('modelRejected');
   if (e instanceof ApiError && e.code === 'effort_rejected') return t('effortRejected');
+  if (e instanceof ApiError && Object.hasOwn(SIDE_ERRORS, e.code)) return t(SIDE_ERRORS[e.code]!);
   return null;
 }
 
@@ -261,6 +271,13 @@ export const api = {
   changes: (paneId: string) => apiFetch<ChangesResponse>(`${pane(paneId)}/changes`),
   switchCodexChat: (paneId: string, target: 'side' | 'main', agentId: string) =>
     post<Ok>(`${pane(paneId)}/side-chat`, { target }, agentId),
+  sideQuestions: (paneId: string, agentId: string, known?: string) =>
+    apiFetch<SideQuestions>(`${pane(paneId)}/side-question${known ? `?known=${encodeURIComponent(known)}` : ''}`, {
+      headers: { 'x-herdr-agent': agentId }, signal: AbortSignal.timeout(20_000),
+    }),
+  askSide: (paneId: string, text: string, agentId: string, fresh = false) =>
+    post<Ok>(`${pane(paneId)}/side-question`, fresh ? { text, fresh } : { text }, agentId),
+  leaveSideQuestion: (paneId: string, agentId: string) => post<Ok>(`${pane(paneId)}/side-question`, { leave: true }, agentId),
   usage: (paneId: string, agentId: string, refresh: boolean) =>
     apiFetch<UsageSnapshot>(`${pane(paneId)}/usage${refresh ? '?refresh=1' : ''}`, {
       headers: { 'x-herdr-agent': agentId }, signal: AbortSignal.timeout(20_000),
@@ -285,6 +302,8 @@ export const api = {
     post<Ok>(`${pane(paneId)}/question`, { id, ...action }, agentId),
   keys: (paneId: string, keys: ClientKey[], agentId: string, dialog?: { id: string }) =>
     post<Ok>(`${pane(paneId)}/keys`, dialog ? { keys, dialog } : { keys }, agentId),
+  /** 停止主对话正在做的事，即使键盘焦点在 Claude 的侧边对话里。 */
+  interrupt: (paneId: string, agentId: string) => post<Ok>(`${pane(paneId)}/keys`, { keys: ['Esc'], main: true }, agentId),
   text: (paneId: string, text: string, agentId: string) => post<Ok>(`${pane(paneId)}/text`, { text }, agentId),
   reject: (paneId: string, text: string, agentId: string, dialog?: { id: string }) =>
     post<Ok>(`${pane(paneId)}/reject`, { text, dialog }, agentId),

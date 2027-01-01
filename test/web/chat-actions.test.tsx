@@ -248,10 +248,11 @@ describe('mobile chat actions', () => {
     expect((page.getByRole('button', { name: '侧边对话' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it.each(['agy','claude'])('offers no side chat for %s', async (kind) => {
+  it.each([['agy', false], ['claude', true]])('offers a side chat for %s: %s', async (kind, side) => {
     const { page, box } = await open(kind);
     hold(box);
-    expect([...page.getByRole('dialog').querySelectorAll('button')].map((b) => b.textContent)).toEqual(['新建对话', '模型与 effort', '使用额度']);
+    expect([...page.getByRole('dialog').querySelectorAll('button')].map((b) => b.textContent))
+      .toEqual(['新建对话', ...(side ? ['侧边对话'] : []), '模型与 effort', '使用额度']);
   });
 
   it('serves multiple groups and incomplete windows during work, refreshes on demand and never types in the pane', async () => {

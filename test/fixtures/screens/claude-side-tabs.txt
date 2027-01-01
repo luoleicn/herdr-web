@@ -1,0 +1,44 @@
+                                                                                │ 用一句话解释什么是潮…  Remember word K…  word ask to remem… ✕
+ ▐▛███▛█   Claude Code v2.1.358                                                 │
+▝▜██████▀  Haiku 5.5 with medium effort · Claude Pro                           │ ❯ Which word did I ask you to remember? One word.
+ ▝▝   ▝▝   /home/user/demo                                                      │
+                                                                                │ ● I don't see a word you asked me to remember. In this
+                                                                                │   conversation, your only request was to reply with exactly
+❯ Reply with exactly: READY                                                     │   "READY." If you asked me to remember a word in another
+                                                                                │   session, tell me roughly when or what it was about and I
+● READY                                                                         │   can look for it in the memory folder.
+                                                                                │
+✻ Worked for 1s · done 8:36 AM                                                  │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │───────────────────────────────────────────────────────────────
+                                                                                │ ❯ Ask a side question ⏎
+                                                                                │───────────────────────────────────────────────────────────────
+                                                                                │   esc to go back · ctrl+x c/f/s to copy/fork/send
+                                                                                │
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Haiku 5.5 medium | /home/user/demo
+  ⏵⏵ auto mode on

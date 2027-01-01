@@ -1,4 +1,5 @@
 // 从终端画面文字里识别 agent 的确认/提问对话框。
+import { mainScreen } from './agents/claude-side.js';
 import { opaqueIdentity } from './identity.js';
 import { DEFAULT_DIALOG_TITLE } from '../shared/generated-copy.js';
 import type { Dialog, DialogOption } from '../shared/types.js';
@@ -123,7 +124,8 @@ function reviewContext(lines: string[], end: number) {
   return { reviewQuestions: questions, reviewId: opaqueIdentity('review', review.slice(heading)) };
 }
 
-export function readDialog(screen: string, inputKey?: string): ScreenDialog | null {
+export function readDialog(text: string, inputKey?: string): ScreenDialog | null {
+  const screen = mainScreen(text);
   const rows = screen.split('\n');
   const digitOnlyFocuses = rows.filter((l) => l.trim()).slice(-HINT_LINES).some((l) => PREVIEW_HINT.test(l));
   // 去掉右侧的预览框：框里的编号列表不是选项，也不能拼进选项文字

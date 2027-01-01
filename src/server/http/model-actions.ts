@@ -22,7 +22,7 @@ const MAX_PANES = 64;
 const CONFIRM_TITLE = 'Switch model?';
 
 type State = ModelSwitched['state'];
-type Writes = Pick<ReturnType<typeof agentWrites>, 'dispatch' | 'prepareSlashInput'>;
+type Writes = Pick<ReturnType<typeof agentWrites>, 'dispatch' | 'focusMain' | 'prepareSlashInput'>;
 type Current = NonNullable<ModelInfo['current']>;
 /** 等用户在确认卡片上同意后要接着做的事。 */
 interface Waiting { agentId: string; kind: LaunchKind; before: Reply[]; rest: string[]; result: Current; at: number }
@@ -33,7 +33,7 @@ function remember<V>(map: Map<string, V>, key: string, value: V): void {
   map.set(key, value);
 }
 
-export function modelActions(d: ApiDeps, { dispatch, prepareSlashInput }: Writes) {
+export function modelActions(d: ApiDeps, { dispatch, focusMain, prepareSlashInput }: Writes) {
   const catalog = d.models ?? new ModelCatalog({
     codexCache: join(dirname(d.config.paths.codexSessions), 'models_cache.json'),
     queryAgy: d.config.usage.runner === 'systemd-user' ? runAgyModelsTask : runAgyModels,
@@ -93,6 +93,7 @@ export function modelActions(d: ApiDeps, { dispatch, prepareSlashInput }: Writes
     for (const [i, command] of commands.entries()) {
       const raw = await ready(paneId, expected, i ? waitMs : graceMs);
       const before = await answers(kind, paneId);
+      await focusMain(raw, markTouched);
       await prepareSlashInput(raw, expected, command, markTouched);
       await dispatch(markTouched, 'agent.prompt', { target: paneId, text: command });
       const reply = await outcome(kind, paneId, before);

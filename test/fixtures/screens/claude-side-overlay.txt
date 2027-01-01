@@ -1,0 +1,33 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 with medium effort · Claude Pro
+ ▝▝   ▝▝   /home/user/demo
+
+
+❯ Reply with exactly: READY
+
+● READY
+
+✻ Worked for 1s · done 8:36 AM
+
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  /btw 用中文写 300 字介绍潮汐，分三段。
+  /btw 上一个问题问的是什么？一句话。
+
+    上一个问题是请你用中文写一篇300字、分三段的潮汐介绍
+    。
+
+  tab to browse · c to copy · f to fork · x to clear
+  history · esc to close

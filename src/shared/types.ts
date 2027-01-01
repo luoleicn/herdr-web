@@ -34,6 +34,26 @@ export interface UsageSnapshot {
   state?: 'updating' | 'failed';
 }
 
+/** Claude 侧边对话（/btw）里的一问一答。 */
+export interface SideEntry {
+  /** 提问已滚出屏幕时为 null。 */
+  question: string | null;
+  /** 还在回答时为 null。 */
+  answer: string | null;
+  /** 从屏幕上读到的，还没写进记录：没有 Markdown 标记，换行是猜的。 */
+  live?: true;
+}
+
+export type SideQuestions = { version: string } & ({ unchanged: true } | {
+  unchanged?: never;
+  entries: SideEntry[];
+  answering: boolean;
+  /** 最后一条回答在电脑屏幕上放不下，只有一部分。 */
+  cut?: true;
+  /** 窗格太窄，侧边对话盖住了主输入框；看完要关掉。 */
+  overlay?: true;
+});
+
 /** 可以切换到的模型。efforts 为空表示不能调。 */
 export interface ModelChoice {
   id: string;

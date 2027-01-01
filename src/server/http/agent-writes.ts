@@ -14,6 +14,7 @@ import { isIdentity, opaqueIdentity } from '../identity.js';
 import { knownError } from './errors.js';
 import { OperationError, OperationReceipts } from './operations.js';
 import type { ApiDeps } from './api-routes.js';
+import { sideFocus } from './side-question.js';
 
 // 离开 Codex 的 Hooks 界面后等它重绘：慢终端上可能要超过半秒
 const HOOKS_EXIT_WAIT_MS = 1500;
@@ -76,6 +77,12 @@ export function agentWrites(d: Pick<ApiDeps, 'config' | 'agents' | 'herdr' | 'au
       }
       throw err;
     }
+  }
+
+  const side = sideFocus(d, dispatch);
+  /** 焦点停在 Claude 的侧边对话里时，打进去的字不会进主对话，所以先切回来。 */
+  async function focusMain(raw: RawAgent, markTouched: () => void, stopAnswer = false): Promise<void> {
+    if (raw.agent === 'claude' && raw.agent_status !== 'blocked') await side.toMain(raw.pane_id, markTouched, stopAnswer);
   }
 
   async function prepareSlashInput(raw: RawAgent, expected: unknown, text: string, markTouched: () => void): Promise<boolean> {
@@ -182,5 +189,5 @@ export function agentWrites(d: Pick<ApiDeps, 'config' | 'agents' | 'herdr' | 'au
     throw new OperationError('side_switch_unknown', 409);
   }
 
-  return { write, dispatch, prepareSlashInput, switchCodexChat, flush: () => receipts.flush() };
+  return { write, dispatch, focusMain, prepareSlashInput, switchCodexChat, flush: () => receipts.flush() };
 }

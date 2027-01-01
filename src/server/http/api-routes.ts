@@ -17,6 +17,7 @@ import { PolicyError, assertAgentPane, assertAgentTarget, textParam, toHerdrKeys
 import { dialogActions } from './dialog-actions.js';
 import { modelActions } from './model-actions.js';
 import { questionActions, type QuestionBody } from './question-actions.js';
+import { sideQuestionActions } from './side-question.js';
 import { dialogFrameId, readDialogScreen, readPromptFrame, readScreen } from '../screen.js';
 import { FORMATS, TranscriptChangedError, readPage, readPageFrom } from '../transcripts/paging.js';
 import { readPromptIndex } from '../transcripts/prompts.js';
@@ -72,7 +73,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
     const limited = {
       chat: limitConcurrency(8, 'chat'), changes: limitConcurrency(4, 'changes'), prompts: limitConcurrency(4, 'prompts'),
       tool: limitConcurrency(4, 'tool'), image: limitConcurrency(4, 'image'), usage: limitConcurrency(4, 'usage'),
-      model: limitConcurrency(4, 'model'),
+      model: limitConcurrency(4, 'model'), side: limitConcurrency(4, 'side'),
     };
     const usage = d.usage ?? new UsageService(
       d.config.usage.runner === 'systemd-user' ? queryUserTask : undefined, undefined, undefined, usageStore(),
@@ -95,10 +96,11 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       return reply.code(500).send({ error: 'internal' });
     });
 
-    const { write, dispatch, prepareSlashInput, switchCodexChat, flush } = agentWrites(d);
+    const { write, dispatch, focusMain, prepareSlashInput, switchCodexChat, flush } = agentWrites(d);
     const { checkDialog, choose, answer, submit } = dialogActions(d.herdr, dispatch, d.choiceWaitMs);
     const answerQuestion = questionActions(d, dispatch);
-    const models = modelActions(d, { dispatch, prepareSlashInput });
+    const models = modelActions(d, { dispatch, focusMain, prepareSlashInput });
+    const sideQuestions = sideQuestionActions(d, dispatch);
     app.addHook('onClose', async () => flush());
 
     app.get('/api/agents', async () => listAgents(d));
@@ -227,6 +229,22 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         switchCodexChat(req.params.paneId, req.headers['x-herdr-agent'], target, markTouched));
     });
 
+    // Claude 的侧边对话（/btw）。面板开着时手机会反复读，没有变化就只答一个标记。
+    app.get<PaneParams & { Querystring: { known?: string } }>('/api/agents/:paneId/side-question', (req) => limited.side(() =>
+      sideQuestions.list(req.params.paneId, req.headers['x-herdr-agent'], req.query.known)));
+
+    app.post<PaneParams & { Body: { text?: unknown; fresh?: unknown; leave?: unknown } }>('/api/agents/:paneId/side-question', (req) =>
+      write(req, 'side-question', async (markTouched) => {
+        const expected = req.headers['x-herdr-agent'];
+        if (req.body?.leave === true) {
+          await focusMain(await assertAgentTarget(d.agents, req.params.paneId, expected), markTouched);
+          return;
+        }
+        const text = textParam(req.body?.text, 8000, { multiline: true });
+        if (!text.trim()) throw new PolicyError('bad_request');
+        await sideQuestions.ask(req.params.paneId, expected, text.trim(), req.body?.fresh === true, markTouched);
+      }));
+
     app.post<PaneParams & { Body: { text?: unknown; attachments?: unknown; lang?: unknown } }>('/api/agents/:paneId/prompt', (req) => {
       const ids = attachmentIds(req.body?.attachments);
       return write(req, 'prompt', async (markTouched) => {
@@ -247,6 +265,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
         const full = lines.length ? [text, lines.join('\n')].filter(Boolean).join('\n\n') : text;
         // 文件名已去掉控制字符；整条消息再按终端输入的规则检查一次
         textParam(full, 8000 + MAX_ATTACHMENTS * 400, { multiline: true });
+        await focusMain(raw, markTouched);
         if (!lines.length && !(await prepareSlashInput(raw, expected, text, markTouched))) return 'skipped';
         const startedAt = Date.now();
         // 用户没有处理切换模型的确认就继续对话：不再接着设 effort
@@ -291,7 +310,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       }),
     );
 
-    app.post<PaneParams & { Body: { keys?: unknown; dialog?: { id?: unknown } } }>(
+    app.post<PaneParams & { Body: { keys?: unknown; main?: unknown; dialog?: { id?: unknown } } }>(
       '/api/agents/:paneId/keys',
       (req) => write(req, 'keys', async (markTouched) => {
         const keys = toHerdrKeys(req.body?.keys);
@@ -307,6 +326,8 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
           await models.afterChoice(raw.pane_id, now.dialog, key!, markTouched);
           return;
         }
+        // 「停止」针对主对话：焦点在侧边对话里时，Esc 停不了它
+        if (req.body?.main === true) await focusMain(raw, markTouched, true);
         await dispatch(markTouched, 'agent.send_keys', { target: raw.pane_id, keys });
       }),
     );

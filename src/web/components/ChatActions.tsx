@@ -142,7 +142,7 @@ export function ChatActions(props: Props) {
               {t('newChat')}
             </button>
           )}
-          {props.kind === 'codex' && (
+          {props.kind !== 'agy' && (
             <button type="button" disabled={!!props.switchHint} onClick={props.onSwitch}
               aria-label={t(props.side ? 'backToMain' : 'sideChat')} aria-describedby={props.switchHint ? 'switch-hint' : undefined}>
               <svg aria-hidden="true" viewBox="0 0 24 24" stroke-linejoin="round">

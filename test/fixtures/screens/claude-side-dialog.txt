@@ -1,0 +1,44 @@
+● I ran touch made-by-test.txt and it completed with no output, so the file     │                                                             ✕
+  should now exist in the working directory. I didn't verify that by listing the│
+  directory.                                                                    │ ❯ Say hi.
+                                                                                │
+✻ Worked for 4s · done 8:46 AM                                                  │ ● Hi! I can't run touch made-by-test.txt from this side
+                                                                                │   question, since it only allows read-only shell commands.
+❯ Think about it for a while, write 150 words about tides, then use the Bash    │   Ask in the main conversation and it can create the file
+  tool to run exactly: rm made-by-test.txt                                      │   there.
+                                                                                │
+● Tides are the regular rise and fall of sea levels, driven mainly by the Moon's│
+  gravity and, to a lesser degree, the Sun's. The Moon pulls the oceans into    │
+  two bulges, one facing it and one on the far side of Earth, while the planet  │
+  rotates beneath them. Most coastlines therefore see two high tides and two low│
+  tides roughly every twenty-four hours and fifty minutes.                      │
+                                                                                │
+  When the Sun and Moon align at new and full moons, their combined pull        │
+  produces spring tides with unusually high highs and low lows. At the quarter  │
+  moons they work at right angles, partly cancelling each other and producing   │
+  weaker neap tides. Local geography matters too: shallow bays and funnel-shaped│
+  estuaries can amplify tidal range, while open islands see smaller changes.    │
+                                                                                │
+  Tides also shape coastal ecosystems, mix nutrients into nearshore waters, and │
+  have guided sailors for many centuries.                                       │
+                                                                                │
+  Deleting made-by-test.txt                                                     │
+  ⎿  $ rm made-by-test.txt                                                      │
+                                                                                │
+────────────────────────────────────────────────────────────────────────────────│
+ Bash command                                                                   │
+ Delete made-by-test.txt                                                        │
+                                                                                │
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│
+ rm made-by-test.txt                                                            │
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│
+                                                                                │
+ Do you want to proceed?                                                        │
+ ❯ 1. Yes                                                                       │
+   2. Yes, and always allow access to                                           │
+      /home/user/demo from this                                                 │
+      project                                                                   │
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you    │───────────────────────────────────────────────────────────────
+   4. No                                                                        │ ❯ Ask a side question
+                                                                                │───────────────────────────────────────────────────────────────
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel              │   ctrl+x tab to type here · /btw to hide

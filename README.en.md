@@ -30,7 +30,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 ## Features
 
 - **Chat view with a terminal fallback.** Agent transcripts appear as chat bubbles. When a conversation can't be confirmed, the phone shows the terminal, where you can still type.
-- **Chat actions.** Hold a blank area between or beside messages for half a second to start a new chat, switch the model and effort, or check remaining five-hour and weekly limits. Claude also lists models with their own limit, such as Fable. Hold message text to select it as usual.
+- **Chat actions.** Hold a blank area between messages, or a tool call row, for half a second to start a new chat, open a Codex or Claude side chat, switch the model and effort, or check remaining five-hour and weekly limits. Claude also lists models with their own limit, such as Fable. Hold message text to select it as usual.
 - **Progress notes and command descriptions.** The short notes Claude Code writes while it works appear in small, muted text between tool rows. When it describes a command, the folded row shows the description. Open the row for the full command. Codex rows show the command. Antigravity CLI rows show the command's description, the file name or the search terms.
 - **Tool details on demand.** Chat shows the tool summary, status, images and edit counts first. Expand a row to fetch longer inputs, outputs or patches. Each chat view caches up to 16 responses totaling at most 256 KiB. Reload the chat if the transcript was replaced.
 - **Long messages on demand.** For a message over 4,000 characters, usually a pasted log, and for context summaries, the phone first gets only the beginning. Tap Show all to read the rest.
@@ -293,11 +293,15 @@ The gear at the top right of the home screen opens settings, where you can choos
 
 ### Chat actions
 
-Hold a blank area in Chat for about 500 ms. Scrolling cancels the gesture. Tap outside to dismiss the menu. New chat sends `/new` to Codex or `/clear` to Claude Code and AGY in the current pane and directory. Your draft stays in the composer. This action is disabled during a task or approval. AGY may report the new conversation only after the first message.
+Hold a blank area or a tool call row in Chat for about 500 ms. Scrolling cancels the gesture. Tap outside to dismiss the menu. New chat sends `/new` to Codex or `/clear` to Claude Code and AGY in the current pane and directory. Your draft stays in the composer. This action is disabled during a task or approval. AGY may report the new conversation only after the first message.
 
 After your first Codex message, hold a blank area and choose **Side chat**. Hold again and choose **Back to main chat**. You can switch in either direction while replies continue in the background. Each chat keeps its own text draft. Send or remove attachments and handle pending approvals before switching.
 
 The gateway uses `/side` to open a side chat and prefers `Ctrl+/` to switch focus between existing chats. It never sends `Ctrl+C` for this action. If several side chats are open, the gateway remembers the last one you left in memory and verifies the parent thread after each step. Switching stops if the prompt, shortcut or destination cannot be verified.
+
+For Claude Code, **Side chat** is its own `/btw`, shown on a separate page on the phone. Claude can see the main chat, but these questions and answers stay out of it, and you can ask while the main chat is running. Ask a follow-up or tap **New** to start over. Sending `/btw <question>` from Chat does the same. Nothing is sent if the prompt on the computer holds unsent text.
+
+After sending, the gateway returns the keyboard focus to the main chat. With several side chats open, the focus stays in the one that is answering. Before it sends a message or stops a task from Chat, the gateway always switches back to the main chat, so messages don't end up in a side chat. Answers appear in full once they are in the transcript. While the main chat is running, they are written only when that turn ends. Until then the phone shows what it can read from the terminal, which may be only part of a long answer. In a very narrow pane Claude covers the prompt with an overlay, which closes when you close the page on the phone.
 
 Model and effort shows what the last reply used. You can switch while the agent is idle or done, and the change applies from the next message. The gateway types the agent's own commands into the pane and confirms the result on screen. Codex gets `/model <model> --reasoning=<level>`, which affects only the current session. Claude Code gets `/model` and `/effort` and AGY gets `/model`; both also save the choice as the default for new sessions. Claude sometimes asks again because a new model must re-read the whole conversation. Answer on the approval card as usual. The model list comes from the local Codex cache and `agy models`. Claude uses its official aliases, which follow the latest version of each family.
 

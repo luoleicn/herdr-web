@@ -1,0 +1,39 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 with medium effort · Claude Pro
+ ▝▝   ▝▝   /home/user/demo
+
+
+❯ Reply with exactly: READY
+
+● READY
+
+✻ Worked for 1s · done 8:36 AM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────
+  Haiku 5.5 medium | /home/user/…
+  ⏵⏵ auto mode on (shift+tab to cycle)

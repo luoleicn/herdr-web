@@ -1,0 +1,44 @@
+                                                                                │                                                             ✕
+ ▐▛███▛█   Claude Code v2.1.358                                                 │
+▝▜██████▀  Haiku 5.5 with medium effort · Claude Pro                           │ ❯ Say hi.
+ ▝▝   ▝▝   /home/user/demo                                                      │
+                                                                                │ ● Hi! I can't run touch made-by-test.txt from this side
+                                                                                │   question, since it only allows read-only shell commands.
+❯ Use the Bash tool to run exactly: touch made-by-test.txt                      │   Ask in the main conversation and it can create the file
+                                                                                │   there.
+  Ran 1 shell command                                                           │
+                                                                                │
+● I ran touch made-by-test.txt and it completed with no output, so the file     │
+  should now exist in the working directory. I didn't verify that by listing the│
+  directory.                                                                    │
+                                                                                │
+✻ Worked for 4s · done 8:46 AM                                                  │
+                                                                                │
+❯ Think about it for a while, write 150 words about tides, then use the Bash    │
+  tool to run exactly: rm made-by-test.txt                                      │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │───────────────────────────────────────────────────────────────
+                                                                                │ ❯ Ask a side question
+✶ Garnishing… (2s · ↓ 38 tokens · thinking)                                     │───────────────────────────────────────────────────────────────
+  ⎿  Tip: Use /theme to change the color theme                                  │   ctrl+x tab to type here · /btw to hide
+                                                                                │
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Haiku 5.5 medium | /home/user/demo
+  ⏸ manual mode on · esc to interrupt

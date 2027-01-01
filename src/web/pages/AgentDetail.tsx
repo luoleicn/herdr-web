@@ -15,6 +15,7 @@ import { ChatView } from '../components/ChatView';
 import { Composer } from '../components/Composer';
 import { PendingInputBar } from '../components/PendingInputBar';
 import { ChangesSheet } from '../components/ChangesSheet';
+import { SideChat } from '../components/SideChat';
 import { PromptIndexSheet } from '../components/PromptIndexSheet';
 import { editCounts } from '../changes';
 import { ConfirmSheet } from '../components/ConfirmSheet';
@@ -39,6 +40,7 @@ export function AgentDetail(props: AgentContext) {
   // 草稿只用一次：输入框会随审批框、命令面板卸载再挂载，不能让已经发过的草稿再出现
   const [draft, setDraft] = useState(handoff?.draft ?? null);
   const [changesOpen, setChangesOpen] = useState(false);
+  const [sideOpen, setSideOpen] = useState(false);
   const [indexOpen, setIndexOpen] = useState(false);
   const [activePromptId, setActivePromptId] = useState<string | null>(null);
   const [jumpTarget, setJumpTarget] = useState<{ id: string; seq: number } | null>(null);
@@ -84,13 +86,15 @@ export function AgentDetail(props: AgentContext) {
   }, [sentFor, id, reason]);
   const ready = !awaitingChat && (agent?.status === 'idle' || agent?.status === 'done');
   const side = thread === 'side';
-  const switchHint = hasAttachments ? t('sideAttachments') : reason === 'noConversation' ? t('sideNeedsChat')
+  // Claude 的侧边对话在主对话旁边打开，不用离开主对话，也就没有这些限制
+  const switchHint = kind === 'claude' ? undefined : hasAttachments ? t('sideAttachments') : reason === 'noConversation' ? t('sideNeedsChat')
     : reason || awaitingChat || (!working && !ready) ? t('sideUnverified') : undefined;
   const press = useChatPress(view === 'chat' && loadState === 'ready' && isLaunchKind(kind)
-    && !review && !question?.current && !needsInput && !changesOpen && !indexOpen && !command && !dialog && !sendingAction && !switching ? id : null);
+    && !review && !question?.current && !needsInput && !changesOpen && !sideOpen && !indexOpen && !command && !dialog && !sendingAction && !switching ? id : null);
   const canOpenIndex = !reason && !review && !awaitingChat && loadState === 'ready';
 
   useEffect(() => {
+    setSideOpen(false);
     setIndexOpen(false);
     setJumpTarget(null);
     setJumping(false);
@@ -122,7 +126,23 @@ export function AgentDetail(props: AgentContext) {
     }
   }
 
+  async function send(text: string, attachments?: string[]) {
+    const question = kind === 'claude' && !attachments?.length ? /^\/btw(?:\s+([\s\S]*))?$/.exec(text.trim()) : null;
+    if (question) {
+      if (question[1]) await api.askSide(paneId, question[1], target());
+      setSideOpen(true);
+    } else {
+      await sendInput(text, false, attachments);
+    }
+    reset();
+  }
+
   async function switchChat() {
+    if (kind === 'claude') {
+      press.close();
+      setSideOpen(true);
+      return;
+    }
     if (kind !== 'codex' || !id || switchHint || switching || sendingAction) return;
     const next = side ? 'main' : 'side';
     press.close();
@@ -387,10 +407,10 @@ export function AgentDetail(props: AgentContext) {
                 placeholder={thread === 'side' ? t('sideMessage') : t('messageAgent', { name })}
                 working={working}
                 disabled={loadState === 'loading' || sendingAction || !!switching || !!question?.current}
-                onSend={async (text, attachments) => { await sendInput(text, false, attachments); reset(); }}
+                onSend={send}
                 onUpload={(blob, opts) => api.upload(blob, { ...opts, machine: machineOf(paneId) })}
                 onAttachmentsChange={setHasAttachments}
-                onInterrupt={async () => sendKey('Esc')}
+                onInterrupt={async () => void (await (kind === 'claude' ? api.interrupt(paneId, target()) : sendKey('Esc')))}
                 onReconfirm={reconfirm}
                 initialText={draft ?? undefined}
                 onInitialTextUsed={() => setDraft(null)}
@@ -418,6 +438,11 @@ export function AgentDetail(props: AgentContext) {
             setInsert((prev) => ({ text, n: (prev?.n ?? 0) + 1 }));
           }}
         />
+      )}
+      {sideOpen && id && (
+        <SideChat key={id} paneId={paneId} agentId={id} status={agent?.status}
+          onClose={() => setSideOpen(false)}
+          onReconfirm={() => { setSideOpen(false); reconfirm(); }} />
       )}
       {indexOpen && (
         <PromptIndexSheet
