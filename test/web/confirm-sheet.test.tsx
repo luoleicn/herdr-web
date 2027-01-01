@@ -17,7 +17,7 @@ const claudeDialog: Dialog = {
   detail: 'rm -rf dist\nRemove build output',
   options: [
     { key: '1', label: 'Yes', labelZh: '允许', role: 'allow' },
-    { key: '2', label: "Yes, and don't ask again for rm commands in /repo", labelZh: '本会话都允许', role: 'allow_session' },
+    { key: '2', label: "Yes, and don't ask again for rm commands in /repo", labelZh: '允许，以后不再问', role: 'allow_session' },
     { key: '3', label: 'No, and tell Claude what to do differently', labelZh: '拒绝', role: 'deny' },
   ],
 };
@@ -30,7 +30,8 @@ describe('ConfirmSheet', () => {
     const { container, getByText } = render(
       <ConfirmSheet dialog={claudeDialog} agentKind="claude" onChoose={async (k) => void chosen.push(k)} onRejectWithMessage={noop} onManual={() => {}} />,
     );
-    expect([...container.querySelectorAll('.btns .btn')].map((b) => b.textContent)).toEqual(['允许', '本会话都允许', '拒绝']);
+    // 长期授权要写明管到哪些操作
+    expect([...container.querySelectorAll('.btns .btn')].map((b) => b.textContent)).toEqual(['允许', '允许，以后不再问rm commands in /repo', '拒绝']);
     expect(getByText('需要你确认')).toBeTruthy();
     expect(container.querySelector('.cmd')!.textContent).toContain('rm -rf dist');
     fireEvent.click(getByText('拒绝'));

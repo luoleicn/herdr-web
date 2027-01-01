@@ -12,7 +12,7 @@ describe('parseDialog', () => {
     expect(d.detail.startsWith('rm -rf dist')).toBe(true);
     expect(d.options.map((o) => o.key)).toEqual(['1', '2', '3']);
     expect(d.options.map((o) => o.role)).toEqual(['allow', 'allow_session', 'deny']);
-    expect(d.options.map((o) => o.labelZh)).toEqual(['允许', '本会话都允许', '拒绝']);
+    expect(d.options.map((o) => o.labelZh)).toEqual(['允许', '允许，以后不再问', '拒绝']);
     expect(d.options[2]!.label).toBe('No, and tell Claude what to do differently');
   });
 
@@ -30,6 +30,11 @@ describe('parseDialog', () => {
     expect(d.detail).toBe('rm -rf dist');
     expect(d.options[0]!.label).toBe('Yes, proceed');
     expect(d.options.map((o) => o.role)).toEqual(['allow', 'allow_session', 'deny']);
+  });
+
+  it('calls a grant session-only when the option says so', () => {
+    const d = parseDialog(' Do you want to make this edit?\n ❯ 1. Yes\n   2. Yes, allow all edits during this session\n   3. No\n')!;
+    expect(d.options[1]).toMatchObject({ role: 'allow_session', labelZh: '本会话都允许' });
   });
 
   it('generic question', () => {

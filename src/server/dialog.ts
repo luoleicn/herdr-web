@@ -30,7 +30,8 @@ function matchOption(line: string): { num: number; text: string; focused: boolea
 
 function classify(label: string): Pick<DialogOption, 'role' | 'labelZh'> {
   if (/^Yes, (and don't ask again|allow all|and always)/i.test(label)) {
-    return { role: 'allow_session', labelZh: '本会话都允许' };
+    // 只有原文写明是本会话时才这么说；「don't ask again for …」会存成长期规则
+    return { role: 'allow_session', labelZh: /\bsession\b/i.test(label) ? '本会话都允许' : '允许，以后不再问' };
   }
   if (/^Yes\b/i.test(label)) return { role: 'allow', labelZh: '允许' };
   if (/^No\b/i.test(label)) return { role: 'deny', labelZh: '拒绝' };

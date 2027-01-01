@@ -14,9 +14,15 @@ function optionLabel(option: DialogOption): string {
   return option.label;
 }
 
+/** 长期授权管到哪些操作，取自选项原文；英文按钮已经是原文，不重复。 */
+function grantScope(option: DialogOption): string {
+  if (option.role !== 'allow_session' || language.value !== 'zh' || option.checked !== undefined || !option.labelZh) return '';
+  return option.label.replace(/^Yes, (and )?(don['’]t ask again( for)?)?\s*/i, '');
+}
+
 const ROLE_CLASS: Record<DialogOption['role'], string> = {
   allow: 'btn pri',
-  allow_session: 'btn sec',
+  allow_session: 'btn line',
   deny: 'btn dan',
   input: 'btn sec',
   other: 'btn sec',
@@ -134,6 +140,7 @@ export function ConfirmSheet(props: {
               }}
             >
               {optionLabel(o)}
+              {grantScope(o) && <small>{grantScope(o)}</small>}
             </button>
           ))}
           {multi && (
