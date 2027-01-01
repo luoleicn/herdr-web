@@ -1,10 +1,11 @@
-// 「改动」页：这一轮 agent 用编辑工具改了什么、最后一次测试和构建的结果、哪些改动值得留意。
+// 「改动」页的「本轮」：这一轮 agent 用编辑工具改了什么、最后一次测试和构建的结果、哪些改动值得留意。
 // 只读对话记录（往回最多 8 MiB），不读磁盘上的项目文件。
-import { basename, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { ChangeGroup, ChangeRisk, CheckRun, FileDiff, TurnChanges } from '../../shared/types.js';
 import { CHANGE_RISKS } from '../../shared/types.js';
-import { claudeFileDiff, clipDiffs, codexFileChanges } from './diffs.js';
+import { agyToolEvents } from './agy.js';
+import { agyFileDiff, claudeFileDiff, clipDiffs, codexFileChanges } from './diffs.js';
 import { openTranscript, type TranscriptFile } from './file.js';
 import { FORMATS, scanBackward } from './paging.js';
 
@@ -48,6 +49,12 @@ const TEST_FILE = /(^|\/)(test|tests|__tests__|spec)\/|\.(test|spec)\.[cm]?[jt]s
 const TEST_DECL = /^\s*((it|test|describe)(\.\w+)?\s*\(|def test_|func Test)/;
 const TEST_SKIP = /\b(it|test|describe)\.(skip|only|todo)\s*\(|\bx(it|describe|test)\s*\(|@pytest\.mark\.skip|\bt\.Skip\(|#\[ignore\]/;
 
+/** 名字像密钥或凭证的文件；示例文件不算。 */
+export function isSecretFile(path: string): boolean {
+  const name = basename(path);
+  return SECRET_FILE.test(name) && !SAMPLE.test(name);
+}
+
 /** 值得多看一眼的改动，按 CHANGE_RISKS 的顺序。 */
 export function risksOf(diff: FileDiff, scope: ChangeScope): ChangeRisk[] {
   const found = new Set<ChangeRisk>();
@@ -59,11 +66,11 @@ export function risksOf(diff: FileDiff, scope: ChangeScope): ChangeRisk[] {
   for (const path of paths) {
     const name = basename(path);
     const resolved = isAbsolute(path) ? path : isAbsolute(scope.cwd) ? resolve(scope.cwd, path) : null;
-    const ownNotes = resolved !== null && ['.claude', '.codex'].some((d) => inside(`${scope.home}/${d}`, resolved));
+    const ownNotes = resolved !== null && ['.claude', '.codex', '.gemini'].some((d) => inside(`${scope.home}/${d}`, resolved));
     const scratch = resolved !== null && ['/tmp', tmpdir()].some((d) => inside(d, resolved));
     if (resolved !== null && isAbsolute(scope.cwd) && !inside(scope.cwd, resolved) && !ownNotes && !scratch) found.add('outside');
     if (DEPS.has(name) || /^requirements.*\.txt$/.test(name)) found.add('deps');
-    if (SECRET_FILE.test(name) && !SAMPLE.test(name)) found.add('secretFile');
+    if (isSecretFile(path)) found.add('secretFile');
     if (OPS_PATH.test(path) || OPS_FILE.test(name)) found.add('ops');
     if (TEST_FILE.test(path)) {
       const decls = (ls: string[]) => ls.filter((l) => TEST_DECL.test(l)).length;
@@ -179,7 +186,33 @@ function codexEvents(rec: unknown): Events {
   return ev;
 }
 
-export async function readChanges(source: TranscriptFile, format: 'claude' | 'codex', scope: ChangeScope): Promise<TurnChanges> {
+const AGY_EXIT = /\bCommand exited with code (\d+)/;
+
+/** Antigravity 的调用和结果分两条记录，改动要等结果出来才算数。 */
+function agyReader(): (rec: unknown) => Events {
+  const calls = new Map<string, { name: string; args: Obj }>();
+  return (rec) => {
+    const ev: Events = { texts: [], edits: [], calls: [], results: [], runs: [] };
+    const step = agyToolEvents(rec);
+    if (step.text.trim()) ev.texts.push(step.text);
+    for (const c of step.calls) if (isObj(c.args)) calls.set(c.id, { name: c.name, args: c.args });
+    const call = step.result && calls.get(step.result.id);
+    if (!call || !step.result || step.result.status !== 'DONE') return ev;
+    const output = step.result.content;
+    const diff = agyFileDiff(call.name, call.args, output);
+    if (diff) ev.edits.push(diff);
+    const exit = AGY_EXIT.exec(output);
+    if (exit && typeof call.args.CommandLine === 'string') ev.runs.push({ command: call.args.CommandLine, ok: exit[1] === '0', output });
+    return ev;
+  };
+}
+
+/** 对话用的 transcript.jsonl 会截断长参数。同一目录里还有一份完整的，改动从那里读。 */
+export function agyFullTranscript<T extends { path: string }>(source: T): T {
+  return { ...source, path: join(dirname(source.path), 'transcript_full.jsonl') };
+}
+
+export async function readChanges(source: TranscriptFile, format: keyof typeof FORMATS, scope: ChangeScope): Promise<TurnChanges> {
   const fmt = FORMATS[format];
   const { file, size } = await openTranscript(source);
   let records: unknown[];
@@ -205,8 +238,9 @@ export async function readChanges(source: TranscriptFile, format: 'claude' | 'co
   const record = (command: string, ok: boolean, output: string) => {
     for (const kind of checkKinds(command)) checks.set(kind, check(kind, command, ok, output));
   };
+  const eventsOf = { claude: claudeEvents, codex: codexEvents, agy: agyReader() }[format];
   for (const rec of records) {
-    const ev = format === 'claude' ? claudeEvents(rec) : codexEvents(rec);
+    const ev = eventsOf(rec);
     for (const text of ev.texts) why = firstSentence(text);
     for (const c of ev.calls) pending.set(c.id, c.command);
     for (const r of ev.results) {

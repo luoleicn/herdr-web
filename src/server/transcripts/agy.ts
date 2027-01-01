@@ -54,6 +54,22 @@ function calls(row: Row): Array<{ id: string; name: string; args: unknown }> {
   });
 }
 
+/** 一条记录里的说明、工具调用和工具结果，给「改动」页用。 */
+export function agyToolEvents(value: unknown): {
+  text: string;
+  calls: Array<{ id: string; name: string; args: unknown }>;
+  result: { id: string; status: string; content: string } | null;
+} {
+  const row = asRow(value);
+  if (!row) return { text: '', calls: [], result: null };
+  const index = step(row);
+  return {
+    text: isPlanner(row) && typeof row.content === 'string' ? row.content : '',
+    calls: calls(row),
+    result: index !== null && isResult(row) ? { id: toolId(index), status: row.status as string, content: typeof row.content === 'string' ? row.content : '' } : null,
+  };
+}
+
 export function isAgyPromptRecord(value: unknown): boolean {
   const row = asRow(value);
   return Boolean(row && prompt(row));

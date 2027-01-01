@@ -3,6 +3,7 @@ import type {
   AgentsSnapshot,
   AgentPage,
   ChangesResponse,
+  UncommittedResponse,
   ChatCursor,
   ClientKey,
   CreatedWorkspace,
@@ -269,6 +270,7 @@ export const api = {
   },
   prompts: (paneId: string) => apiFetch<PromptsResponse>(`${pane(paneId)}/prompts`),
   changes: (paneId: string) => apiFetch<ChangesResponse>(`${pane(paneId)}/changes`),
+  uncommitted: (paneId: string) => apiFetch<UncommittedResponse>(`${pane(paneId)}/uncommitted`),
   switchCodexChat: (paneId: string, target: 'side' | 'main', agentId: string) =>
     post<Ok>(`${pane(paneId)}/side-chat`, { target }, agentId),
   sideQuestions: (paneId: string, agentId: string, known?: string) =>

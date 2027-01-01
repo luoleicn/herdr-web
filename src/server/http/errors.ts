@@ -1,6 +1,7 @@
 import { HerdrError, HerdrUnavailableError } from '../herdr/client.js';
 import { PolicyError } from '../policy.js';
 import { TranscriptChangedError } from '../transcripts/paging.js';
+import { GitReadError } from '../uncommitted.js';
 import { UploadExpired } from '../uploads/files.js';
 import { OperationError } from './operations.js';
 
@@ -12,6 +13,7 @@ export function knownError(err: unknown): OperationError | null {
   }
   if (err instanceof UploadExpired) return new OperationError('attachment_expired', 410);
   if (err instanceof TranscriptChangedError) return new OperationError('transcript_changed', 409);
+  if (err instanceof GitReadError) return new OperationError('git_unavailable', 503);
   if (err instanceof HerdrUnavailableError) return new OperationError('herdr_unavailable', 503);
   if (err instanceof HerdrError) {
     if (err.code === 'agent_blocked' || err.code === 'agent_not_ready') return new OperationError(err.code, 409);

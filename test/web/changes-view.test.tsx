@@ -105,7 +105,7 @@ describe('ChangesSheet', () => {
     // 没有说明的那件事用文件名当标题
     expect(view.getAllByText('Composer.tsx').length).toBeGreaterThan(0);
     expect(view.container.querySelectorAll('.chg[data-open="true"]')).toHaveLength(2);
-    expect(view.getByText('只包含 agent 用编辑工具做的改动；用命令改的文件不在这里。')).toBeTruthy();
+    expect(view.getByText('只包含 agent 用编辑工具做的改动；用命令改的文件在「未提交」里看。')).toBeTruthy();
   });
 
   it('opens only the risky part of a large change, jumps to a risk and steps to the next change', async () => {
@@ -172,5 +172,52 @@ describe('ChangesSheet', () => {
     await waitFor(() => expect(view.getByText('1 件事 · 1 个文件 +1 −0')).toBeTruthy());
     fireEvent.click(view.getByRole('button', { name: '关闭改动' }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('reads uncommitted changes only when that tab is opened, and only once', async () => {
+    const edits = [
+      { ...diff(`${ROOT}/src/gen.ts`, ['+made by a command']), risks: [] },
+      { ...diff(`${ROOT}/.env`, [], { op: 'add' }), hunks: [], risks: ['secretFile'], hidden: 'secret' },
+    ];
+    const f = vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith('/uncommitted')
+      ? { mode: 'uncommitted', root: ROOT, branch: 'main', edits, files: 2, added: 1, removed: 0, cut: false, more: false }
+      : changes([group('一件', diff(`${ROOT}/a.ts`, ['+a']))])), { headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', f);
+    const onQuote = vi.fn();
+    const view = open(onQuote);
+    await view.findByText('1 件事 · 1 个文件 +1 −0');
+    expect(f).toHaveBeenCalledTimes(1);
+    fireEvent.click(view.getByRole('button', { name: '未提交' }));
+    expect(await view.findByText('main · 2 个文件 +1 −0')).toBeTruthy();
+    expect(f.mock.calls[1]![0]).toBe('/herdr/api/agents/w1%3Ap1/uncommitted');
+    expect(view.getByText('made by a command')).toBeTruthy();
+    expect(view.getByText('src/gen.ts')).toBeTruthy();
+    expect(view.getByText('可能是密钥文件，没有显示内容')).toBeTruthy();
+    // 没给内容的文件不显示「+0 −0」，根目录里的文件不重复写一遍名字
+    expect([...view.container.querySelectorAll('.chg')].map((el) => [el.querySelector('.chg-n')?.textContent ?? null, el.querySelector('.chg-files')!.textContent]))
+      .toEqual([['+1 −0', 'src/gen.ts'], [null, '']]);
+    expect(view.getByRole('button', { name: '下一个文件 ↓' })).toBeTruthy();
+    expect(view.getByRole('button', { name: '⚠ 改了密钥或凭证文件 · .env' })).toBeTruthy();
+    fireEvent.click(view.getByRole('button', { name: '问这些改动' }));
+    expect(onQuote).toHaveBeenLastCalledWith('关于未提交的改动：');
+    fireEvent.click(view.getByRole('button', { name: '本轮' }));
+    fireEvent.click(view.getByRole('button', { name: '未提交' }));
+    expect(view.getByText('main · 2 个文件 +1 −0')).toBeTruthy();
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+
+  it('says when nothing is uncommitted, the folder is not a repository or there are too many files', async () => {
+    const empty = { mode: 'uncommitted', root: ROOT, branch: 'main', edits: [], files: 0, added: 0, removed: 0, cut: false, more: false };
+    const openTab = async (body: object) => {
+      cleanup();
+      serve(body);
+      return render(<ChangesSheet paneId="w1:p1" cwd={ROOT} initial="uncommitted" onClose={vi.fn()} onQuote={vi.fn()} />);
+    };
+    const none = await openTab(empty);
+    expect(await none.findByText('没有未提交的改动。')).toBeTruthy();
+    expect(none.queryByRole('button', { name: '问这些改动' })).toBeNull();
+    expect(await (await openTab({ mode: 'none' })).findByText('agent 所在的目录不在 git 仓库里，看不了未提交的改动。')).toBeTruthy();
+    const many = { ...empty, files: 900, added: 1, more: true, edits: [{ ...diff(`${ROOT}/a.ts`, ['+a']), risks: [] }] };
+    expect(await (await openTab(many)).findByText('文件太多，只列出了前 1 个。')).toBeTruthy();
   });
 });

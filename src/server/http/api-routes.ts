@@ -26,7 +26,8 @@ import { openImage } from '../transcripts/image-files.js';
 import { imageMime } from '../transcripts/images.js';
 import { readToolDetails } from '../transcripts/tool-details.js';
 import { readMessageText } from '../transcripts/message-details.js';
-import { readChanges } from '../transcripts/changes.js';
+import { agyFullTranscript, readChanges } from '../transcripts/changes.js';
+import { readUncommitted } from '../uncommitted.js';
 import { isIdentity } from '../identity.js';
 import { requireSameOrigin, requireSession, type SessionDeps } from './guard.js';
 import { knownError, limitConcurrency } from './errors.js';
@@ -73,7 +74,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
     const limited = {
       chat: limitConcurrency(8, 'chat'), changes: limitConcurrency(4, 'changes'), prompts: limitConcurrency(4, 'prompts'),
       tool: limitConcurrency(4, 'tool'), image: limitConcurrency(4, 'image'), usage: limitConcurrency(4, 'usage'),
-      model: limitConcurrency(4, 'model'), side: limitConcurrency(4, 'side'),
+      model: limitConcurrency(4, 'model'), side: limitConcurrency(4, 'side'), git: limitConcurrency(2, 'git'),
     };
     const usage = d.usage ?? new UsageService(
       d.config.usage.runner === 'systemd-user' ? queryUserTask : undefined, undefined, undefined, usageStore(),
@@ -185,8 +186,19 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
       const r = await d.agents.resolve(req.params.paneId);
       if (!r) throw new PolicyError('not_agent_pane');
       const { transcript } = r;
-      if (transcript.format !== 'claude' && transcript.format !== 'codex') return { mode: 'unsupported' };
-      return await readChanges(transcript, transcript.format, { cwd: r.raw.cwd, home: homedir() });
+      if (!transcript.format) return { mode: 'unsupported' };
+      const source = transcript.format === 'agy' ? agyFullTranscript(transcript) : transcript;
+      return await readChanges(source, transcript.format, { cwd: r.raw.cwd, home: homedir() }).catch((err: NodeJS.ErrnoException) => {
+        if (transcript.format === 'agy' && err.code === 'ENOENT') return { mode: 'unsupported' };
+        throw err;
+      });
+    }));
+
+    // agent 所在的 git 仓库里还没提交的改动：只在点开时读，目录取自窗格
+    app.get<PaneParams>('/api/agents/:paneId/uncommitted', (req) => limited.git(async () => {
+      const r = await d.agents.resolve(req.params.paneId);
+      if (!r) throw new PolicyError('not_agent_pane');
+      return await readUncommitted(r.raw.cwd, homedir());
     }));
 
     app.get<{ Params: { paneId: string; imageId: string }; Querystring: { preview?: string } }>('/api/agents/:paneId/images/:imageId', (req, reply) => limited.image(async () => {

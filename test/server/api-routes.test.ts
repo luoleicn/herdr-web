@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { appendFileSync, utimesSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, utimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -718,6 +719,33 @@ describe('agent api', () => {
     const missing = await app.inject({ url: '/herdr/api/agents/w9%3Ap9/changes', headers: W(cookie) });
     expect(missing.statusCode).toBe((await app.inject({ url: '/herdr/api/agents/w9%3Ap9/chat', headers: W(cookie) })).statusCode);
     expect((await app.inject({ url: `${P}/changes`, headers: ORIGIN })).statusCode).toBe(401);
+  });
+
+  it('shows what is uncommitted in the folder the agent works in, and nowhere else', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'hw-repo-')));
+    execFileSync('git', ['init', '-q', '-b', 'main', root]);
+    writeFileSync(join(root, 'new.txt'), 'hello\n');
+    const { app, cookie } = await setup([agent({ pane_id: 'w1:p1', cwd: root }), agent({ pane_id: 'w1:p2', cwd: '/nonexistent/fixture' })]);
+    const r = await app.inject({ url: `${P}/uncommitted?cwd=/etc`, headers: W(cookie) });
+    expect(r.json()).toMatchObject({ mode: 'uncommitted', root, branch: 'main', files: 1, added: 1, edits: [{ path: join(root, 'new.txt'), op: 'add' }] });
+    expect((await app.inject({ url: '/herdr/api/agents/w1%3Ap2/uncommitted', headers: W(cookie) })).json()).toEqual({ mode: 'none' });
+    expect((await app.inject({ url: '/herdr/api/agents/w9%3Ap9/uncommitted', headers: W(cookie) })).statusCode).toBe(409);
+    expect((await app.inject({ url: `${P}/uncommitted`, headers: ORIGIN })).statusCode).toBe(401);
+  });
+
+  it('lists Antigravity edits from its complete log, and nothing when there is none', async () => {
+    const id = '11111111-2222-4333-8444-555555555555';
+    const { app, cookie, config } = await setup([agent({ pane_id: 'w1:p1', agent: 'agy', agent_session: { agent: 'agy', kind: 'id', value: id } })]);
+    const path = agyLog(config.paths.agyBrain, id, agyReply(0, '合成回复'));
+    expect((await app.inject({ url: `${P}/changes`, headers: W(cookie) })).json()).toEqual({ mode: 'unsupported' });
+    writeFileSync(join(path, '..', 'transcript_full.jsonl'), [
+      { step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '改一下' },
+      { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: '新建文件。', tool_calls: [{ name: 'write_file', args: { Path: '/repo/p/a.ts', Content: 'x\n' } }] },
+      { step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'DONE', content: 'Created file.' },
+    ].map((r) => `${JSON.stringify(r)}\n`).join(''));
+    expect((await app.inject({ url: `${P}/changes`, headers: W(cookie) })).json()).toMatchObject({
+      mode: 'changes', complete: true, files: 1, groups: [{ why: '新建文件。', edits: [{ path: '/repo/p/a.ts', op: 'add', added: 1 }] }],
+    });
   });
 
   it('returns a readable chat page when a single record exceeds the response budget', async () => {

@@ -196,11 +196,10 @@ export function AgentDetail(props: AgentContext) {
     && (!currentPendingMsg.transcriptId || !currentTranscriptId || currentPendingMsg.transcriptId === currentTranscriptId)
     ? currentPendingMsg.pending
     : null;
-  // 「改动」入口：这一轮用编辑工具改过文件，或这一轮的开头还没加载、不知道有没有改
-  const counts = editCounts(store.items.value, store.before.value, store.trimmed.value, store.tailDropped.value);
-  const canShowChanges = (agent?.kind === 'claude' || agent?.kind === 'codex') && !reason && !review && !awaitingChat && loadState === 'ready';
-  const showChanges = canShowChanges && (counts === null || counts.files > 0);
-  const edited = showChanges && counts ? counts : null;
+  // 「改动」入口一直在。这一轮用编辑工具改过文件时带上行数；这一轮的开头还没加载，或 Antigravity 的记录里没有改动内容时，不知道有没有改
+  const counts = kind === 'agy' ? null : editCounts(store.items.value, store.before.value, store.trimmed.value, store.tailDropped.value);
+  const showChanges = isLaunchKind(kind) && !reason && !review && !awaitingChat && loadState === 'ready';
+  const edited = showChanges && counts?.files ? counts : null;
   const footer = useMemo(() => {
     if (working) return <WorkingBubble activity={details} />;
     if (!edited) return null;
@@ -279,12 +278,12 @@ export function AgentDetail(props: AgentContext) {
             <button
               type="button"
               class="index-btn changes-entry"
-              aria-label={counts ? `${t('changesEntry', { files: counts.files })} +${counts.added} −${counts.removed}` : t('changesEntryUnknown')}
+              aria-label={edited ? `${t('changesEntry', { files: edited.files })} +${edited.added} −${edited.removed}` : t('changesEntryUnknown')}
               aria-haspopup="dialog"
               onClick={() => setChangesOpen(true)}
             >
-              <span class={counts ? 'word' : undefined}>{t('changesShort')}</span>
-              {counts && <span class="mono"><span class="add">{`+${counts.added}`}</span><span class="del">{`−${counts.removed}`}</span></span>}
+              <span class={edited ? 'word' : undefined}>{t('changesShort')}</span>
+              {edited && <span class="mono"><span class="add">{`+${edited.added}`}</span><span class="del">{`−${edited.removed}`}</span></span>}
             </button>
           )}
           {canOpenIndex && (
@@ -432,6 +431,7 @@ export function AgentDetail(props: AgentContext) {
         <ChangesSheet
           paneId={paneId}
           cwd={agent?.cwd ?? ''}
+          initial={counts?.files === 0 ? 'uncommitted' : 'turn'}
           onClose={() => setChangesOpen(false)}
           onQuote={(text) => {
             setChangesOpen(false);

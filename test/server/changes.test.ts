@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkKinds, readChanges, risksOf, testCounts } from '../../src/server/transcripts/changes.js';
+import { agyFullTranscript, checkKinds, readChanges, risksOf, testCounts } from '../../src/server/transcripts/changes.js';
 import { edit, hidden, prompt, reply, toolResult, toolUse } from '../helpers/claudeGen.js';
 import type { FileDiff } from '../../src/shared/types.js';
 
@@ -176,5 +176,48 @@ describe('command recognition', () => {
     expect(testCounts('==== 2 failed, 10 passed in 1.20s ====')).toEqual({ passed: 10, failed: 2 });
     expect(testCounts('test result: ok. 7 passed; 0 failed; 0 ignored')).toEqual({ passed: 7, failed: 0 });
     expect(testCounts('ok  example.com/pkg 0.01s')).toEqual({ passed: null, failed: null });
+  });
+});
+
+describe('a turn of Antigravity edits', () => {
+  const at = (step: number, row: object) => JSON.stringify({ step_index: step, source: 'MODEL', status: 'DONE', ...row });
+  const ask = (step: number, text: string) => JSON.stringify({ step_index: step, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` });
+  const plan = (step: number, content: string, ...calls: Array<[string, object]>) =>
+    at(step, { type: 'PLANNER_RESPONSE', content, tool_calls: calls.map(([name, args]) => ({ name, args })) });
+  const done = (step: number, content: string, status = 'DONE') => at(step, { type: 'GENERIC', status, content: `Created At: 2027-01-01\nCompleted At: 2027-01-01\n${content}` });
+
+  it('pairs each edit with its result and leaves out the ones that failed', async () => {
+    const path = `${ROOT}/src/a.ts`;
+    const f = file(
+      ask(0, '上一轮'),
+      plan(1, '', ['write_file', { Path: `${ROOT}/old.ts`, Content: 'x\n' }]), done(2, 'Created file.'),
+      ask(3, '这一轮'),
+      plan(4, '先改解析。', ['edit_file', { Path: path, Target: 'k\na\nb\nc\nd\nold\ne\n', Replacement: 'k\na\nb\nc\nd\nnew\nmore\ne\n' }], ['write_file', { Path: `${ROOT}/src/b.ts`, Content: 'one\ntwo\n', Overwrite: true }]),
+      done(5, `Made 1 replacement in ${path} starting at line 10 (+2/-1 lines).`),
+      done(6, 'Created file.'),
+      plan(7, '再改两处。', ['edit_file', { Path: path, Edits: [{ Target: 'p', Replacement: 'q' }, { Target: 'gone\n', Replacement: '' }, { Target: 'a\nkeep\nb\n', Replacement: 'A\nkeep\nB\n' }] }]),
+      done(8, `Applied 3 edits (4 replacements) in ${path} (+3/-5 lines).`),
+      plan(9, '', ['edit_file', { Path: path, Target: 'missing', Replacement: 'x' }]),
+      done(10, 'target content not found', 'ERROR'),
+      plan(11, '', ['run_command', { CommandLine: 'npm test' }], ['run_command', { CommandLine: 'npm run build' }]),
+      done(12, 'Command exited with code 0.\nOutput:\n Tests  12 passed (12)'),
+      done(13, 'Command exited with code 2.\nOutput:\nerror'),
+    );
+    const r = await readChanges(f, 'agy', scope);
+    expect(r).toMatchObject({ complete: true, files: 2, added: 7, removed: 6, cut: false });
+    expect(r.groups.map((g) => [g.why, g.edits.map((e) => [e.path.slice(ROOT.length + 1), e.op, e.added, e.removed])])).toEqual([
+      ['先改解析。', [['src/a.ts', 'edit', 2, 1], ['src/b.ts', 'add', 2, 0]]],
+      ['再改两处。', [['src/a.ts', 'edit', 3, 5]]],
+    ]);
+    // 原文里相同的部分当上下文，行号跟着挪
+    expect(r.groups[0]!.edits[0]!.hunks).toEqual([{ oldStart: 12, newStart: 12, lines: [' b', ' c', ' d', '-old', '+new', '+more', ' e'] }]);
+    expect(r.groups[1]!.edits[0]!.hunks).toEqual([{ oldStart: null, newStart: null, lines: ['-p', '+q'] }, { oldStart: null, newStart: null, lines: ['-gone'] },
+      { oldStart: null, newStart: null, lines: ['-a', '+A', ' keep', '-b', '+B'] }]);
+    expect(r.checks.map((c) => [c.kind, c.ok, c.passed])).toEqual([['test', true, 12], ['build', false, null]]);
+  });
+
+  it('reads the complete log that sits next to the one the chat uses', () => {
+    expect(agyFullTranscript({ path: '/brain/id/.system_generated/logs/transcript.jsonl', root: '/brain/id' }))
+      .toEqual({ path: '/brain/id/.system_generated/logs/transcript_full.jsonl', root: '/brain/id' });
   });
 });

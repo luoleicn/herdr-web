@@ -239,6 +239,27 @@ export interface TurnChanges {
 
 export type ChangesResponse = TurnChanges | { mode: 'unsupported' };
 
+/** 仓库里还没提交的一个文件，路径是绝对路径。hidden 说明为什么没有给内容。 */
+export type UncommittedFile = ChangeGroup['edits'][number] & { hidden?: 'secret' | 'binary' | 'large' | 'mode' };
+
+export interface Uncommitted {
+  mode: 'uncommitted';
+  /** 仓库目录。 */
+  root: string;
+  /** 当前分支；不在分支上时为 null。 */
+  branch: string | null;
+  edits: UncommittedFile[];
+  files: number;
+  added: number;
+  removed: number;
+  cut: boolean;
+  /** 文件太多，没有全部列出。 */
+  more: boolean;
+}
+
+/** none：agent 的目录不在 git 仓库里。 */
+export type UncommittedResponse = Uncommitted | { mode: 'none' };
+
 export interface ToolDetails {
   input: string;
   output: string | null;

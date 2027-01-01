@@ -718,19 +718,24 @@ describe('AgentDetail', () => {
     expect(page.container.querySelector('.changes-card')?.textContent).toContain('本轮改动 · 1 个文件');
     fireEvent.click(entry);
     fireEvent.click(await page.findByRole('button', { name: '问 agent' }));
-    expect(page.queryByRole('dialog', { name: '本轮改动' })).toBeNull();
+    expect(page.queryByRole('dialog', { name: '改动' })).toBeNull();
     expect(((await page.findByRole('textbox')) as HTMLTextAreaElement).value).toBe('关于 src/a.ts 第 3 行的这处改动：\n```diff\n-b\n+B\n+C\n```\n');
   });
 
-  it('hides the changes entry when this turn edited nothing', async () => {
+  it.each(['claude', 'codex', 'agy'] as const)('opens the uncommitted changes when a %s turn has no known edits', async (kind) => {
     const paneId = 'w1:p1';
     vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith('/chat')
       ? { mode: 'chat', before: null, end: 42, transcriptId: 'fixture', agentId: 'agent', items: [{ kind: 'user', id: 'u1', ts: null, text: '问个问题' }, { kind: 'assistant', id: 'a1', ts: null, markdown: '合成回答' }] }
-      : { ok: true }), { headers: { 'content-type': 'application/json' } })));
-    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId, status: 'idle' })} live={liveStub()} />);
+      : url.endsWith('/uncommitted') ? { mode: 'none' } : url.endsWith('/changes') ? { mode: 'unsupported' } : { ok: true }), { headers: { 'content-type': 'application/json' } })));
+    const page = render(<AgentDetail paneId={paneId} agent={summary({ paneId, kind, status: 'idle' })} live={liveStub()} />);
     await page.findByText('合成回答');
-    expect(page.container.querySelector('.changes-entry')).toBeNull();
     expect(page.container.querySelector('.changes-card')).toBeNull();
+    const entry = page.getByRole('button', { name: '查看改动' });
+    expect(entry.textContent).toBe('改动');
+    fireEvent.click(entry);
+    // Antigravity 的对话里看不出这一轮改没改，先看「本轮」
+    const tab = kind === 'agy' ? '本轮' : '未提交';
+    expect((await page.findByRole('button', { name: tab })).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('brings back the text you were typing after an approval card', async () => {
