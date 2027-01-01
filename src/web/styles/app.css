@@ -194,7 +194,7 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .tool-body pre { margin: 0; background: var(--code); color: var(--code-fg); border-radius: 8px; padding: 8px 10px; font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow: auto; }
 .spin { width: 11px; height: 11px; margin: 0 1.5px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--blue); animation: spin 0.8s linear infinite; flex-shrink: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.comp-wrap { background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
+.comp-wrap { position: relative; background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
 .pending-bar {
   margin: 4px 12px 2px;
   padding: 7px 10px;
@@ -270,7 +270,22 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .attach-remove { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 50%; background: rgba(0, 0, 0, 0.45); color: #fff; font-size: 14px; line-height: 22px; text-align: center; }
 .field-in { flex: 1; min-width: 0; background: var(--card); border: none; border-radius: 22px; padding: 11px 14px; font-size: 16px; line-height: 1.35; box-shadow: var(--edge); resize: none; outline: none; max-height: 160px; }
 .send { width: 44px; height: 44px; border-radius: 50%; background: var(--accent-solid); color: var(--accent-fg); display: grid; place-items: center; flex-shrink: 0; }
-.send:disabled { background: var(--card2); color: var(--muted); }
+.send:disabled { background: var(--card2); color: var(--muted); pointer-events: none; }
+.send-hold { flex-shrink: 0; border-radius: 50%; touch-action: manipulation; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.phrase-back { position: fixed; inset: 0; z-index: 14; background: rgb(0 0 0 / 12%); }
+.phrase-menu { position: absolute; right: 12px; bottom: calc(100% + 2px); z-index: 15; display: flex; flex-direction: column; min-width: 190px; max-width: min(320px, 100vw - 24px); overflow: hidden; background: var(--sheet); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 8px 30px rgba(0, 0, 0, .16); -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.phrase-list { max-height: min(50dvh, 322px); overflow-y: auto; overscroll-behavior: contain; }
+.phrase-menu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 46px; padding: 8px 16px; text-align: left; font-size: 15px; line-height: 1.4; }
+.phrase-menu button:active { background: var(--card2); }
+.phrase-list button + button { border-top: 1px solid var(--line); }
+.phrase-list span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.phrase-menu .phrase-edit { border-top: 1px solid var(--line); background: var(--bg); color: var(--muted); font-size: 14px; }
+.phrase-row input { flex: 1; min-width: 0; align-self: stretch; border: 0; background: none; color: var(--text); font-size: 16px; outline: none; }
+.phrase-row .order-grip { width: 44px; }
+.phrase-del { flex-shrink: 0; width: 40px; height: 48px; font-size: 20px; line-height: 1; color: var(--muted); }
+.phrase-add { display: flex; gap: 8px; }
+.phrase-add .btn { width: auto; flex-shrink: 0; padding: 0 18px; }
+.phrase-add .btn:disabled { opacity: .5; }
 .stop { height: 44px; padding: 0 14px; border-radius: 22px; background: var(--card2); color: var(--red); font-size: 13px; font-weight: 600; flex-shrink: 0; white-space: nowrap; }
 
 /* ---------- 确认卡片 ---------- */

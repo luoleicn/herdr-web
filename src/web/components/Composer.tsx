@@ -4,6 +4,7 @@ import { agentTargetError, ApiError, AuthError, isStaleAgentError, type UploadOp
 import { slashCommand } from '../../shared/slash-command';
 import { AttachmentEmpty, AttachmentTooLarge, MAX_ATTACHMENTS, prepareAttachment, type PreparedAttachment } from '../attachments';
 import { loadDraft, saveDraft } from '../drafts';
+import { SendButton } from './SendButton';
 
 // 网关同时只收两个上传，多出来的在手机上排队
 const PARALLEL_UPLOADS = 2;
@@ -76,13 +77,17 @@ export function Composer(props: {
   useEffect(() => {
     const add = props.insert?.text;
     if (!add) return;
-    setText((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')}\n\n${add}` : add));
+    append(add);
     props.onInserted?.();
     setTimeout(() => {
       grow();
       ref.current?.focus();
     }, 0);
   }, [props.insert?.n]);
+  /** 接在已输入的内容后面。 */
+  function append(add: string) {
+    setText((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')}\n\n${add}` : add));
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
@@ -345,16 +350,15 @@ export function Composer(props: {
             }
           }}
         />
-        <button
-          class="send"
-          aria-label={t('send')}
-          disabled={busy || props.disabled || uploading || (!text.trim() && !items.length)}
-          onClick={() => void send()}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
-            <path d="M12 19V5M5 12l7-7 7 7" />
-          </svg>
-        </button>
+        <SendButton
+          disabled={busy || props.disabled === true || uploading || (!text.trim() && !items.length)}
+          onSend={() => void send()}
+          onPhrase={(phrase) => {
+            append(phrase);
+            // 不主动聚焦：手机上会弹出键盘，而接下来多半是直接点发送
+            setTimeout(grow, 0);
+          }}
+        />
       </div>
     </div>
   );
