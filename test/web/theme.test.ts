@@ -63,25 +63,6 @@ describe('theme', () => {
     }
   });
 
-  it('replaces the retired GitHub preference with iOS and keeps the independent color mode', () => {
-    const system = Object.assign(new EventTarget(), { matches: false });
-    vi.stubGlobal('matchMedia', () => system);
-    localStorage.setItem('herdr-web:skin', 'github');
-    localStorage.setItem('herdr-web:theme', 'dark');
-    const stop = initTheme();
-    try {
-      expect(document.documentElement.dataset.skin).toBe('ios');
-      expect(localStorage.getItem('herdr-web:skin')).toBe('ios');
-      expect(document.documentElement.dataset.theme).toBe('dark');
-      expect(localStorage.getItem('herdr-web:theme')).toBe('dark');
-      setThemePreference('system');
-      expect(document.documentElement.dataset.theme).toBe('light');
-      expect(skinPreference.value).toBe('ios');
-    } finally {
-      stop();
-    }
-  });
-
   it('falls back to classic for unrecognized skins without losing the saved dark mode', () => {
     vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
     localStorage.setItem('herdr-web:skin', 'unknown-skin');
@@ -108,8 +89,8 @@ describe('theme', () => {
     const stop = initTheme();
     try {
       expect(document.documentElement.dataset.skin).toBe('classic');
-      setSkinPreference('ios');
-      expect(document.documentElement.dataset.skin).toBe('ios');
+      setSkinPreference('github');
+      expect(document.documentElement.dataset.skin).toBe('github');
     } finally {
       stop();
     }
