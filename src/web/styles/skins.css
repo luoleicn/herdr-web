@@ -50,7 +50,7 @@
 [data-theme="dark"] .sample-classic { --sample-bg: #0b0b0f; }
 [data-theme="dark"] .sample-classic i { background: #16161c; box-shadow: 0 0 0 1px #27272f; }
 [data-theme="dark"] .sample-classic i:first-child { background: #2a2112; }
-[data-theme="dark"] .sample-linear { --sample-bg: #111215; }
+[data-theme="dark"] .sample-linear { --sample-bg: #060709; }
 [data-theme="dark"] .sample-gruvbox { --sample-bg: #282828; }
 [data-theme="dark"] .sample-gruvbox i { color: #fe8019; }
 [data-theme="dark"] .sample-gruvbox i:nth-child(2) { color: #83a598; }
@@ -62,7 +62,7 @@
 
 /* 每套皮肤的两个背景色也供 theme.ts 设置浏览器顶栏。 */
 :root[data-skin="linear"] {
-  --bg-light: #ffffff; --bg-dark: #111215;
+  --bg-light: #ffffff; --bg-dark: #060709;
   --text: #191a20; --muted: #626673; --card2: #f3f4f7; --line: #e5e7ec;
   --accent: #5458c2; --accent-solid: #585ccc; --me: #f3f3fe; --me-fg: var(--text);
   --code: #f7f8fb; --code-fg: #363944; --blue: #1d5dbf; --green: #117350;
@@ -70,11 +70,11 @@
   --section: var(--card2); --outline: #dbdde5; --control-radius: 8px;
 }
 :root[data-skin="linear"][data-theme="dark"] {
-  --text: #f0f1f3; --muted: #a2a6b2; --card: #1b1c21; --card2: #22242c; --line: #2c2e36;
-  --accent: #abaeff; --accent-solid: #585ccc; --me: #1d1e2d;
-  --code: #17181d; --code-fg: #d6d8e1; --sheet: #1b1c21; --blue: #81b7ff; --green: #53c19c;
-  --amber: #f8b85d; --amber-bg: #281f16; --red: #ff8a94;
-  --section: var(--card); --outline: #393b46;
+  --text: #f0f1f3; --muted: #a2a6b2; --card: #111318; --card2: #191c23; --line: #23262d;
+  --accent: #abaeff; --accent-solid: #585ccc; --me: #141628;
+  --code: #0d0f13; --code-fg: #d6d8e1; --sheet: var(--card); --blue: #81b7ff; --green: #53c19c;
+  --amber: #f8b85d; --amber-bg: #21190f; --red: #ff8a94;
+  --section: var(--card); --outline: #30343e; --seg-on: #282b35;
 }
 :root[data-skin="gruvbox"] {
   --bg-light: #fbf1c7; --bg-dark: #282828;
