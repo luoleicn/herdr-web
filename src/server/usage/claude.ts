@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { open, readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { RawAgent } from '../herdr/types.js';
 import type { QuotaGroup, UsageSnapshot } from '../../shared/types.js';
 import { claudeGroups, record } from './parse.js';
+
+const RECENT_SLOTS = 8;
 
 // 每个工作站用户的临时运行目录。固定 256 个小文件，槽位冲突时核对完整摘要，绝不串用。
 function slot(session: string, runtime: string) {
@@ -49,6 +51,22 @@ export async function readClaudeUsage(raw: RawAgent, runtime = runtimeDir()): Pr
   const s = raw.agent_session;
   if (s?.agent !== 'claude' || !s.value) return null;
   const { key, path } = slot(s.kind === 'path' ? basename(s.value, '.jsonl') : s.value, runtime);
+  return readSlot(path, key);
+}
+
+/** 这台电脑上最近存下的几份，不分对话。是不是同一个账号由调用方核对。 */
+export async function readRecentClaudeUsage(runtime = runtimeDir()): Promise<UsageSnapshot[]> {
+  const names = (await readdir(runtime)).filter((name) => /^herdr-web-usage-[0-9a-f]{2}$/.test(name));
+  const files = await Promise.all(names.map(async (name) => {
+    const path = join(runtime, name);
+    return { path, at: (await stat(path).catch(() => null))?.mtimeMs ?? 0 };
+  }));
+  files.sort((a, b) => b.at - a.at);
+  const found = await Promise.all(files.slice(0, RECENT_SLOTS).map(({ path }) => readSlot(path)));
+  return found.filter((s) => s !== null);
+}
+
+async function readSlot(path: string, key?: string): Promise<UsageSnapshot | null> {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null);
   if (!file) return null;
   try {
@@ -56,7 +74,7 @@ export async function readClaudeUsage(raw: RawAgent, runtime = runtimeDir()): Pr
     if (!info.isFile() || info.size > 1024 || info.uid !== process.getuid?.() || (info.mode & 0o077)) return null;
     const { buffer, bytesRead } = await file.read(Buffer.alloc(1024));
     const data = record(JSON.parse(buffer.toString('utf8', 0, bytesRead)));
-    if (data.key !== key) return null;
+    if (key && data.key !== key) return null;
     return { groups: claudeGroups(data), updatedAt: Math.floor(info.mtimeMs) };
   } catch {
     return null;

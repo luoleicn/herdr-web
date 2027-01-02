@@ -13,8 +13,11 @@ export function isLaunchKind(kind: string): kind is LaunchKind {
 
 /** 只把额度和时间传给手机。时间戳均为毫秒，缺失的窗口不计为用完。 */
 export interface QuotaWindow {
-  remaining: number;
+  /** 已过重置时间、新的数还没查到时为 null。 */
+  remaining: number | null;
   resetsAt: number | null;
+  /** 不是最近几分钟的数，用量可能已经变了 */
+  stale?: true;
 }
 
 export interface QuotaGroup {

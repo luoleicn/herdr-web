@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RawAgent } from '../../src/server/herdr/types.js';
 import { agyGroups, claudeAccountGroups, claudeGroups, codexGroups } from '../../src/server/usage/parse.js';
-import { readClaudeUsage, runtimeDir, saveClaudeUsage } from '../../src/server/usage/claude.js';
+import { readClaudeUsage, readRecentClaudeUsage, runtimeDir, saveClaudeUsage } from '../../src/server/usage/claude.js';
 import { usageStore } from '../../src/server/usage/last.js';
+import { readCodexLogs, recentUsage } from '../../src/server/usage/recent.js';
 import { UsageService } from '../../src/server/usage/service.js';
+import type { UsageSnapshot } from '../../src/shared/types.js';
 import { queryCli } from '../../src/server/usage/cli.js';
 import { readTaskResult, usageTaskArgs } from '../../src/server/usage/user-task.js';
 
@@ -133,7 +135,7 @@ describe('account limits', () => {
     expect(first).toEqual(second);
     expect(query).toHaveBeenCalledTimes(1);
     now += 4000;
-    expect((await read(true)).groups[0]!.fiveHour).toBeUndefined();
+    expect((await read(true)).groups[0]!.fiveHour).toEqual({ remaining: null, resetsAt: null });
     expect(query).toHaveBeenCalledTimes(1);
     now += 1000;
     await read();
@@ -145,7 +147,9 @@ describe('account limits', () => {
     now += 30_000;
     // 查不到时留着上次的数并说明，不当成新的
     query.mockRejectedValueOnce(new Error('private error'));
-    expect(await read(true)).toEqual({ groups: [{ label: '', weekly: { remaining: 52, resetsAt: null } }], updatedAt: 6000, state: 'failed' });
+    expect(await read(true)).toEqual({
+      groups: [{ label: '', weekly: { remaining: 52, resetsAt: null }, fiveHour: { remaining: null, resetsAt: null } }], updatedAt: 6000, state: 'failed',
+    });
     await read(true);
     expect(query).toHaveBeenCalledTimes(4);
   });
@@ -205,7 +209,9 @@ describe('account limits', () => {
     await service.read(agent('codex'), false);
     query.mockResolvedValue([]);
     now += 6 * 3600_000;
-    expect(await service.read(agent('codex'), true)).toMatchObject({ groups: [{ fiveHour: undefined, weekly: { remaining: 9 } }], state: 'failed' });
+    expect(await service.read(agent('codex'), true)).toMatchObject({
+      groups: [{ fiveHour: { remaining: null }, weekly: { remaining: 9, stale: true } }], state: 'failed',
+    });
     now += 7 * 24 * 3600_000;
     expect(await service.read(agent('codex'), true)).toEqual({ groups: [], updatedAt: null });
   });
@@ -243,12 +249,95 @@ describe('account limits', () => {
     reader.mockRejectedValueOnce(new Error('no snapshot'));
     expect((await read()).groups).toEqual(live);
     expect(query).toHaveBeenCalledExactlyOnceWith('claude');
-    // 查不到时，状态栏的数更新就用状态栏的
     query.mockResolvedValue([]);
     now = 20_000;
     expect(await read(true)).toEqual({ groups: live, updatedAt: 2000, state: 'failed' });
-    updatedAt = 19_000;
-    expect(await read()).toMatchObject({ groups: [{ weekly: { remaining: 60 } }], updatedAt: 19_000, source: 'statusline' });
+  });
+
+  it('opens with the newest numbers already on the machine and marks the rest as old', async () => {
+    const hour = 3600_000;
+    const day = 24 * hour;
+    let now = 10 * hour;
+    const week = 5 * day;
+    const main = (five: number | null, weekly: number, updatedAt: number, resetsAt = week) => ({
+      groups: [{ label: '', ...(five !== null && { fiveHour: { remaining: five, resetsAt: 14 * hour } }), weekly: { remaining: weekly, resetsAt } }], updatedAt,
+    });
+    const last = {
+      groups: [
+        { label: '', fiveHour: { remaining: 96, resetsAt: 9 * hour }, weekly: { remaining: 45, resetsAt: week } },
+        { label: 'Fable', weekly: { remaining: 7, resetsAt: week } },
+      ], updatedAt: 6 * hour,
+    };
+    const store = { load: async () => last, save: async () => {} };
+    let own = main(97, 46, 8 * hour);
+    let recent = [main(95, 43, now - 2000), main(12, 3, now - 1000, 3 * day)];
+    const query = vi.fn(async () => [] as UsageSnapshot['groups']);
+    const service = new UsageService(query, () => now, async () => own, store, async () => recent);
+    const read = (refresh = false) => service.read(agent('claude'), refresh);
+    // 同一账号里别的对话刚存下的数最新；另一个账号的不用；Fable 只有上次查到的
+    expect(await read()).toEqual({
+      groups: [
+        { label: '', fiveHour: { remaining: 95, resetsAt: 14 * hour }, weekly: { remaining: 43, resetsAt: week } },
+        { label: 'Fable', weekly: { remaining: 7, resetsAt: week, stale: true } },
+      ], updatedAt: now - 2000, state: 'updating',
+    });
+    // 状态栏重画时把旧数又存了一遍：时间新，但剩余更多，不采用
+    await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(1));
+    own = main(97, 48, now - 500);
+    recent = [];
+    expect((await read()).groups[0]).toEqual({
+      label: '', fiveHour: { remaining: 97, resetsAt: 14 * hour }, weekly: { remaining: 45, resetsAt: week, stale: true },
+    });
+    // 只差取整的 1 个点，说明之前的数仍然对
+    own = main(97, 46, now - 500);
+    expect((await read()).groups[0]!.weekly).toEqual({ remaining: 45, resetsAt: week });
+    // 没有更新的数：过了重置时间的那项不再给旧数
+    own = main(null, 46, 5 * hour);
+    expect((await read()).groups[0]).toEqual({
+      label: '', fiveHour: { remaining: null, resetsAt: null }, weekly: { remaining: 45, resetsAt: week, stale: true },
+    });
+    // 刚查到的最准，哪怕剩余变多了
+    now += 6000;
+    query.mockResolvedValue(main(99, 80, 0).groups);
+    own = main(95, 43, now - 1);
+    expect(await read(true)).toEqual({ groups: main(99, 80, 0).groups, updatedAt: now });
+  });
+
+  it('reads the limits Codex left in its most recent logs', async () => {
+    const dir = temp();
+    const event = (timestamp: string, rate_limits: unknown) => JSON.stringify({ timestamp, type: 'event_msg', payload: { type: 'token_count', rate_limits } });
+    const limits = (used_percent: number, limit_id = 'codex') => ({ limit_id, primary: { used_percent, window_minutes: 10080, resets_at: 2_000_000_000 }, secondary: null });
+    const log = (name: string, lines: string[], age: number) => {
+      const path = join(dir, name);
+      writeFileSync(path, lines.join('\n') + '\n');
+      utimesSync(path, 1_900_000_000 - age, 1_900_000_000 - age);
+      return path;
+    };
+    const time = '2027-01-01T00:00:00.000Z';
+    const paths = [
+      log('old.jsonl', [event(time, limits(1))], 30),
+      log('new.jsonl', [event('2026-12-31T00:00:00.000Z', limits(10)), event(time, limits(15)), event(time, limits(90, 'other')), event(time, null), '{"type":"other"}'], 10),
+      log('none.jsonl', ['{"type":"other"}'], 20),
+      join(dir, 'missing.jsonl'),
+    ];
+    const found = [{ groups: [{ label: '', weekly: { remaining: 85, resetsAt: 2_000_000_000_000 } }], updatedAt: Date.parse(time) }];
+    expect(await readCodexLogs(paths)).toEqual(found);
+    const running = new Map([...paths, join(temp(), 'outside.jsonl')].map((path) => [path, 'w1:p1']));
+    const recent = recentUsage(dir, async () => ({ running }));
+    expect(await recent('codex')).toEqual(found);
+    expect(await recent('agy')).toEqual([]);
+  });
+
+  it('lists the latest Claude status line numbers without their sessions', async () => {
+    const dir = temp();
+    for (const [i, used] of [30, 40].entries()) {
+      await saveClaudeUsage({ session_id: `fixture-${i}`, rate_limits: { seven_day: { used_percentage: used, resets_at: 2_000_000_000 } } }, dir);
+    }
+    writeFileSync(join(dir, 'herdr-web-usage-last-claude'), '{}', { mode: 0o600 });
+    writeFileSync(join(dir, 'herdr-web-usage-zz'), '{}', { mode: 0o600 });
+    const found = await readRecentClaudeUsage(dir);
+    expect(found.map((s) => s.groups[0]!.weekly!.remaining).sort()).toEqual([60, 70]);
+    expect(JSON.stringify(found)).not.toContain('fixture');
   });
 
   it('initializes the Codex client before requesting limits and ignores notifications', async () => {
@@ -273,6 +362,7 @@ echo '{"id":2,"result":{"rateLimits":{"primary":{"windowDurationMins":300,"usedP
     const shell = join(dir, 'mock-shell');
     const script = (reply: string) => writeFileSync(shell, `#!/bin/sh
 case "$2" in 'exec claude -p --safe-mode '*'--no-session-persistence '*) ;; *) exit 1 ;; esac
+[ "$DISABLE_TELEMETRY" = 1 ] || exit 3
 read -r query
 echo "$query" | grep -q '"subtype":"get_usage"' || exit 2
 echo 'login shell noise'

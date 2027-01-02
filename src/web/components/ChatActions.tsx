@@ -28,17 +28,22 @@ function dateLabel(time: number) {
   });
 }
 
-function Limit({ label, value }: { label: string; value?: QuotaWindow }) {
+function Limit({ label, value, loading }: { label: string; value?: QuotaWindow; loading: boolean }) {
+  const percent = value?.remaining ?? null;
+  // 占住进度条和重置时间的位置，查到后下面的内容不会跳动
+  const waiting = loading && !!value && percent === null;
   return (
     <div class="limit">
       <div class="limit-row">
         <span>{label}</span>
-        {value ? <strong>{t('usageRemaining', { percent: value.remaining })}</strong> : <span class="muted">{t('usageMissing')}</span>}
+        {percent === null ? <span class="muted">{t(waiting ? 'usageWaiting' : 'usageMissing')}</span>
+          : value?.stale ? <strong class="old">{t('usageLast', { percent })}</strong>
+            : <strong>{t('usageRemaining', { percent })}</strong>}
       </div>
-      {value && (
+      {(percent !== null || waiting) && (
         <>
-          <progress max="100" value={value.remaining} aria-label={label} class={value.remaining <= 10 ? 'low' : ''} />
-          {value.resetsAt && <small>{t('usageReset', { time: dateLabel(value.resetsAt) })}</small>}
+          <progress max="100" value={percent ?? 0} aria-label={label} class={value?.stale ? 'old' : percent !== null && percent <= 10 ? 'low' : ''} />
+          {value?.resetsAt ? <small>{t('usageReset', { time: dateLabel(value.resetsAt) })}</small> : waiting && <small>&nbsp;</small>}
         </>
       )}
     </div>
@@ -69,6 +74,7 @@ function Usage(props: Props) {
 
   const name = kind === 'agy' ? 'Antigravity' : kindName(kind);
   const title = t('usageTitle', { name });
+  const old = !!data?.groups.some((g) => [g.fiveHour, g.weekly].some((w) => w && (w.stale || w.remaining === null)));
   return (
     <div class="usage-body">
       <header tabIndex={-1}>
@@ -83,10 +89,10 @@ function Usage(props: Props) {
           <section key={i}>
             {group.label && <h3>{group.label}</h3>}
             {/* Claude 单独计算的模型额度只有每周一项 */}
-            {!(kind === 'claude' && group.label) && <Limit label={t('usageFive')} value={group.fiveHour} />}
+            {!(kind === 'claude' && group.label) && <Limit label={t('usageFive')} value={group.fiveHour} loading={loading} />}
             {group.notIncluded
               ? <div class="limit limit-row"><span>{t('usageWeek')}</span><span class="muted">{t('usageNotIncluded')}</span></div>
-              : <Limit label={t('usageWeek')} value={group.weekly} />}
+              : <Limit label={t('usageWeek')} value={group.weekly} loading={loading} />}
           </section>
         )) : (
           <p>{t(loading ? 'loading' : error ?? 'usageEmpty', { name })}</p>
@@ -95,7 +101,7 @@ function Usage(props: Props) {
       </div>
       {error !== 'changed' && (
         <footer>
-          <small>{data?.updatedAt && t('usageUpdated', { time: dateLabel(data.updatedAt) })}</small>
+          <small>{loading && old ? t('usageUpdating') : data?.updatedAt && t('usageUpdated', { time: dateLabel(data.updatedAt) })}</small>
           <button type="button" disabled={loading} onClick={() => {
             setError(null);
             setLoading(true);
@@ -103,7 +109,8 @@ function Usage(props: Props) {
           }}>{loading ? t('refreshing') : t('usageRefresh')}</button>
         </footer>
       )}
-      {error !== 'changed' && !loading && (!data?.groups.length || kind === 'claude') && (
+      {/* 有数时一开始就放上，免得查完后面板变高、内容跳动 */}
+      {error !== 'changed' && (data?.groups.length ? kind === 'claude' : !loading) && (
         <button type="button" class="btn sec" disabled={!props.ready} onClick={() => props.onNative(native)}>
           {props.ready ? t('usageNative', { command: native }) : t('usageNativeWait')}
         </button>

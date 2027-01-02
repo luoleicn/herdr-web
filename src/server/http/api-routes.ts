@@ -6,6 +6,7 @@ import { DIALOG_KEYS, isLaunchKind, type PendingAttachment } from '../../shared/
 import type { ModelCatalog } from '../models/catalog.js';
 import { UsageService } from '../usage/service.js';
 import { usageStore } from '../usage/last.js';
+import { recentUsage } from '../usage/recent.js';
 import { queryUserTask } from '../usage/user-task.js';
 import { slashCommand } from '../../shared/slash-command.js';
 import type { Config } from '../config.js';
@@ -86,6 +87,7 @@ export function apiRoutes(d: ApiDeps): FastifyPluginAsync {
     };
     const usage = d.usage ?? new UsageService(
       d.config.usage.runner === 'systemd-user' ? queryUserTask : undefined, undefined, undefined, usageStore(),
+      recentUsage(d.config.paths.codexSessions, () => d.agents.liveTranscripts()),
     );
     app.addHook('preHandler', requireSession(d));
     app.addHook('preHandler', requireSameOrigin(d.config));

@@ -77,6 +77,16 @@ export function codexGroups(result: unknown): QuotaGroup[] {
   return groups(group);
 }
 
+/** Codex 对话记录里随每次回复写下的额度，字段名和 app-server 的不同。 */
+export function codexLogGroups(value: unknown): QuotaGroup[] {
+  const limits = record(value);
+  const [primary, secondary] = [limits.primary, limits.secondary].map((w) => {
+    const { used_percent, window_minutes, resets_at } = record(w);
+    return { usedPercent: used_percent, windowDurationMins: window_minutes, resetsAt: resets_at };
+  });
+  return codexGroups({ rateLimits: { limitId: limits.limit_id, primary, secondary } });
+}
+
 export function agyGroups(result: unknown): QuotaGroup[] {
   const models = record(record(record(result).command).data).groups;
   if (!Array.isArray(models)) return [];

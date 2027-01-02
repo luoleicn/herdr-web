@@ -191,7 +191,7 @@ node dist/server/cli.js enroll
 
 Claude 额度不用配置：打开额度面板时，网关让 Claude Code 自己查一次当前账号，不发消息，也不消耗额度。
 
-下面的 `statusLine` 是可选的后备。Claude Code 版本较旧查不到，或某个窗格登录的账号和登录 shell 的默认账号不同时，网关改用该会话状态栏存下的 5 小时和每周额度（没有分模型的额度）。把它合并到工作站的 `~/.claude/settings.json`，并将示例路径换成构建后的实际路径。已有状态栏的用户可以在原命令前加上 `node /path/to/herdr-web/dist/server/usage/statusline.js --pipe | `，把输入继续交给原命令。
+下面的 `statusLine` 是可选的。设了之后，打开额度面板就能先看到各个会话刚存下的数，不用等几秒的查询；Claude Code 版本较旧查不到，或某个窗格登录的账号和登录 shell 的默认账号不同时，网关改用该会话状态栏存下的 5 小时和每周额度（没有分模型的额度）。把它合并到工作站的 `~/.claude/settings.json`，并将示例路径换成构建后的实际路径。已有状态栏的用户可以在原命令前加上 `node /path/to/herdr-web/dist/server/usage/statusline.js --pipe | `，把输入继续交给原命令。
 
 ```json
 {
@@ -202,7 +202,7 @@ Claude 额度不用配置：打开额度面板时，网关让 Claude Code 自己
 }
 ```
 
-[Claude Code 状态栏](https://code.claude.com/docs/en/statusline)在支持的订阅上通常从首次模型回复开始提供额度。辅助脚本只把会话摘要标识和额度数值写到工作站用户的临时运行目录，最多 256 个小文件，每个不超过 1 KiB。网关只用当前会话最近 24 小时内的快照，已到重置时间的窗口不显示。都没有时，仍可在空闲时从额度面板打开 `/usage`。
+[Claude Code 状态栏](https://code.claude.com/docs/en/statusline)在支持的订阅上通常从首次模型回复开始提供额度。辅助脚本只把会话摘要标识和额度数值写到工作站用户的临时运行目录，最多 256 个小文件，每个不超过 1 KiB。网关只用最近 24 小时内的快照；其他会话的快照，每周重置时间一致（同一个账号）才用。已到重置时间的数不显示。都没有时，仍可在空闲时从额度面板打开 `/usage`。
 
 ### Codex
 
@@ -314,7 +314,7 @@ Claude Code 的「侧边对话」就是它的 `/btw`，在手机上单独打开�
 
 「模型与 effort」显示最近一次回复用的模型，空闲或已完成时可以切换，下一条消息生效。网关向窗格发送 agent 自己的指令，并从画面确认结果：Codex 发送 `/model <模型> --reasoning=<级别>`，只影响当前会话；Claude Code 发送 `/model` 和 `/effort`，AGY 发送 `/model`，两者都会同时存为新会话的默认。Claude 有时会再确认一次，因为换模型要重新读取整个对话，这时照常在确认卡片上选择。模型列表来自 Codex 的本机缓存和 `agy models`，Claude 用官方别名，指向各系列的最新版本。
 
-「使用额度」只在打开或刷新时读取。Codex 通过 [App Server](https://developers.openai.com/codex/app-server/) 查询，AGY 通过 [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) 按模型组展示。Claude 由 Claude Code 自己的 `get_usage` 查询，账号有单独计算每周额度的模型（如 Fable）时各列一行；Pro 套餐[不含 Fable](https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan)，这一行会标明「套餐不含」。三者使用工作站登录 shell 的默认账号，可能与单个窗格单独配置的账号不同；Claude 的每周重置时间和该会话的状态栏快照对不上时，改用快照。
+「使用额度」只在打开或刷新时读取。查一次要几秒，所以先显示电脑上现成的数：上次查到的、Claude 状态栏存下的、Codex 对话记录里的，取最新的；超过 5 分钟的显示成灰色并标明「上次」，查到后自动换掉。Codex 通过 [App Server](https://developers.openai.com/codex/app-server/) 查询，AGY 通过 [`agy usage --json`](https://antigravity.google/docs/cli/commands/usage/) 按模型组展示。Claude 由 Claude Code 自己的 `get_usage` 查询，账号有单独计算每周额度的模型（如 Fable）时各列一行；Pro 套餐[不含 Fable](https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan)，这一行会标明「套餐不含」。三者使用工作站登录 shell 的默认账号，可能与单个窗格单独配置的账号不同；Claude 的每周重置时间和该会话的状态栏快照对不上时，改用快照。
 
 查一次要几秒，所以面板先显示上次的数和更新时间，查到新的自动换上。30 秒内不重复查询，手动刷新最短间隔 5 秒。没查到时保留上次的数并提示，已到重置时间的不显示。上次的结果在用户的运行目录里各存一个小文件，只含百分比、重置时间和模型名称。缺少某个周期时显示「暂不可用」。
 

@@ -396,6 +396,39 @@ describe('mobile chat actions', () => {
     expect(page.getByText('剩余 55%')).toBeTruthy();
   });
 
+  it('marks old numbers and windows that have just reset until the new ones arrive', async () => {
+    const { page, box, query } = await open('claude');
+    const resetsAt = 2_000_000_000_000;
+    const fable = (w: object) => ({ label: 'Fable', weekly: { remaining: 7, resetsAt, ...w } });
+    const old: UsageSnapshot = {
+      groups: [{ label: '', fiveHour: { remaining: null, resetsAt: null }, weekly: { remaining: 43, resetsAt } }, fable({ stale: true })],
+      updatedAt: 1_900_000_000_000, state: 'updating',
+    };
+    let finish = (_: UsageSnapshot) => {};
+    query.mockResolvedValueOnce(old);
+    query.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    hold(box);
+    fireEvent.click(page.getByRole('button', { name: '使用额度' }));
+    await page.findByText('正在查询…');
+    expect(page.getByText('剩余 43%')).toBeTruthy();
+    expect(page.getByText('上次剩余 7%').className).toBe('old');
+    expect(page.getByText('灰色是上次的数，正在更新')).toBeTruthy();
+    expect(page.queryByText('暂不可用')).toBeNull();
+    const rows = () => page.container.querySelectorAll('.limit progress').length + page.container.querySelectorAll('.limit small').length;
+    expect(rows()).toBe(6);
+    await act(async () => { finish({ ...old, groups: [{ ...old.groups[0]!, fiveHour: { remaining: 95, resetsAt } }, fable({ remaining: 5 })], state: undefined }); });
+    expect(page.getByText('剩余 95%')).toBeTruthy();
+    expect(page.getByText('剩余 5%').className).toBe('');
+    expect(page.getByText(/^更新于/)).toBeTruthy();
+    expect(rows()).toBe(6);
+    // 没查到：不再说正在查询
+    query.mockResolvedValueOnce({ ...old, state: 'failed' });
+    fireEvent.click(await page.findByRole('button', { name: '刷新' }));
+    await page.findByRole('alert');
+    expect(page.getByText('暂不可用')).toBeTruthy();
+    expect(page.getByText('上次剩余 7%')).toBeTruthy();
+  });
+
   it('distinguishes a connection failure and retries without sending a prompt', async () => {
     const { page, box, query, prompt } = await open('agy');
     query.mockRejectedValueOnce(new OfflineError('network'));

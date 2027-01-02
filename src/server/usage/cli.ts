@@ -19,7 +19,8 @@ export function queryCli(kind: UsageKind, shell = defaultUserShell(), timeoutMs 
   return new Promise((resolve) => {
     const child = spawn(shell, ['-lic', COMMANDS[kind]], {
       cwd: homedir(), detached: true, stdio: ['pipe', 'pipe', 'ignore'],
-      env: { ...process.env, SHELL: shell, TERM: 'dumb' },
+      // 关掉它启动时的附加联网，少等一秒多；只影响这一次查询
+      env: { ...process.env, SHELL: shell, TERM: 'dumb', ...(kind === 'claude' && { DISABLE_TELEMETRY: '1' }) },
     });
     let bytes = 0;
     let pending = '';
