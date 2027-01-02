@@ -295,7 +295,9 @@ The gateway connects to a remote machine only while a phone is in use. After 3 m
 
 Tap the gear at the top right of the home screen to change the language, skin or color mode, or to sign out. The defaults are Simplified Chinese, the Classic skin and the system color mode. Preferences stay in the current browser.
 
-Tap a thumbnail under **Skin** to switch instantly. **Classic** keeps the original look. **Linear** uses compact lists and a timeline of tool calls. **Gruvbox** highlights commands with warm colors and monospace type. **Kindle** uses a paper background and the device’s serif fonts for reading. **GitHub** emphasizes file changes. **Notion** uses a document layout with status labels. Each skin supports System, Light and Dark. Switching skins preserves workspace order, machine labels and approval options.
+Tap a thumbnail under **Skin** to switch instantly. **Classic** keeps the original look. **Linear** uses compact lists and a timeline of tool calls. **Gruvbox** highlights commands with warm colors and monospace type. **Kindle** uses a paper background and the device’s serif fonts for reading. **iOS** uses grouped lists, blue message bubbles and a pill-shaped composer. **Notion** uses a document layout with status labels. Each skin supports System, Light and Dark. Switching skins preserves workspace order, machine labels and approval options.
+
+Browsers that previously used the GitHub skin switch to iOS automatically and keep their color mode. The iOS skin uses frosted glass on navigation bars, floating menus and the composer where supported. These surfaces use solid backgrounds when the browser reports a preference for reduced transparency.
 
 ### Chat actions
 

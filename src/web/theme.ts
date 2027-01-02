@@ -2,7 +2,7 @@ import { effect, signal } from '@preact/signals';
 
 const THEMES = ['system', 'light', 'dark'] as const;
 export type ThemePreference = typeof THEMES[number];
-export const SKINS = ['classic', 'linear', 'gruvbox', 'kindle', 'github', 'notion'] as const;
+export const SKINS = ['classic', 'linear', 'gruvbox', 'kindle', 'ios', 'notion'] as const;
 export type Skin = typeof SKINS[number];
 
 const THEME_KEY = 'herdr-web:theme';
@@ -42,7 +42,10 @@ export function setSkinPreference(skin: Skin): void {
 
 export function initTheme(): () => void {
   themePreference.value = saved(THEME_KEY, THEMES);
-  skinPreference.value = saved(SKIN_KEY, SKINS);
+  // 旧版选过 GitHub 的浏览器沿用这个位置的新皮肤，不改动明暗偏好。
+  const skin = saved(SKIN_KEY, [...SKINS, 'github'] as const);
+  if (skin === 'github') setSkinPreference('ios');
+  else skinPreference.value = skin;
   const system = matchMedia('(prefers-color-scheme: dark)');
   function applyTheme() {
     const preference = themePreference.value;
