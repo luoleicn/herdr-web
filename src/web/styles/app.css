@@ -314,7 +314,7 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .approval-target code { display: block; margin-top: 3px; font-size: 12px; white-space: pre-wrap; }
 .grant-review {
   color: var(--text); background: var(--sheet); padding: 0; width: min(400px, calc(100% - 28px));
-  max-height: min(85dvh, var(--visible-height, 85dvh)); border: 1px solid var(--line); border-radius: 22px;
+  max-height: 85dvh; border: 1px solid var(--line); border-radius: 22px;
   box-shadow: 0 15px 60px #0003; overflow: auto; overscroll-behavior: contain;
 }
 .grant-review::backdrop { background: rgb(0 0 0 / 42%); }

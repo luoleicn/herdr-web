@@ -4,7 +4,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import type { Dialog, DialogOption } from '../../shared/types';
 import { kindName } from '../agents-view';
 import { agentTargetError, ApiError, isStaleAgentError } from '../api';
-import { skinPreference } from '../theme';
 
 function optionLabel(option: DialogOption): string {
   if (option.checked !== undefined) return `${option.checked ? '☑' : '☐'} ${option.label}`;
@@ -39,10 +38,10 @@ interface ApprovalTarget {
   cwd?: string;
 }
 
-function Target({ agentKind, machine, cwd, action }: ApprovalTarget & { action?: string }) {
+function Target({ agentKind, machine, cwd }: ApprovalTarget) {
   return (
     <div class="approval-target">
-      <div><b>{machine}</b>{machine && agentKind && ' · '}{kindName(agentKind)}{action && ` · ${action}`}</div>
+      <div><b>{machine}</b>{machine && agentKind && ' · '}{kindName(agentKind)}</div>
       {cwd && <code>{cwd}</code>}
     </div>
   );
@@ -102,9 +101,6 @@ export function ConfirmSheet(props: ApprovalTarget & {
   const [incomplete, setIncomplete] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const d = props.dialog;
-  const ios = skinPreference.value === 'ios';
-  const title = d.title === DEFAULT_DIALOG_TITLE ? '' : d.title;
-  const shortTitle = ios && /^[\w.-]{1,16}$/.test(title);
   // 只复核明确的扩大授权。原请求或目标改变后，不能把确认转交给新请求。
   const [grant, setGrant] = useState<{ option: DialogOption; scope: string } | null>(null);
   const scope = useMemo(() => JSON.stringify([props.agentId, props.agentKind, props.machine, props.cwd, d.id, d.title, d.detail]),
@@ -119,8 +115,6 @@ export function ConfirmSheet(props: ApprovalTarget & {
   const shown = d.multiSelect ? d.options.filter((o) => o.role !== 'input') : d.options;
   const multi = d.multiSelect && props.onSubmit ? props.onSubmit : undefined;
   const multiInput = Boolean(multi && d.options.some((o) => o.role === 'input' && o.checked !== undefined));
-  const placeholder = multi ? t('extraAnswer') : typed ? t('typeAnswer')
-    : ios ? t('suggestAlternative') : t('askAlternative', { name: kindName(props.agentKind || 'agent') });
   // 选择题的输入框只有一行：换行和制表符并成空格
   const oneLine = () => text.replace(/\s+/g, ' ').trim();
   function submitMulti() {
@@ -173,7 +167,7 @@ export function ConfirmSheet(props: ApprovalTarget & {
   }
 
   return (
-    <div class="sheet approval">
+    <div class="sheet">
       <div class="grab" />
       <div class="ask-h">
         <span class="dot-a">!</span>{t('reviewRequired')}
@@ -181,8 +175,7 @@ export function ConfirmSheet(props: ApprovalTarget & {
           <button type="button" class="adjust-choice" disabled={busy} onClick={props.onManual}>{t('adjustChoice')}</button>
         )}
       </div>
-      {ios && <Target {...props} action={shortTitle ? title : undefined} />}
-      {title && !shortTitle && <div class="ask-s">{title}</div>}
+      {d.title !== DEFAULT_DIALOG_TITLE && <div class="ask-s">{d.title}</div>}
       {d.detail && <pre class="cmd">{d.detail}</pre>}
       {d.options.length > 0 ? (
         <div class="btns">
@@ -249,7 +242,7 @@ export function ConfirmSheet(props: ApprovalTarget & {
             ref={input}
             class="field-in"
             rows={1}
-            placeholder={placeholder}
+            placeholder={multi ? t('extraAnswer') : typed ? t('typeAnswer') : t('askAlternative', { name: kindName(props.agentKind || 'agent') })}
             value={text}
             onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
           />
