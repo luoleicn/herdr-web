@@ -63,14 +63,14 @@ describe('theme', () => {
     }
   });
 
-  it('migrates the old GitHub selection once and keeps the chosen color mode', () => {
+  it('restores GitHub for the retired skin and keeps the chosen color mode', () => {
     vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
-    localStorage.setItem('herdr-web:skin', 'github');
+    localStorage.setItem('herdr-web:skin', 'ios');
     localStorage.setItem('herdr-web:theme', 'dark');
     const stop = initTheme();
     try {
-      expect(document.documentElement.dataset.skin).toBe('ios');
-      expect(localStorage.getItem('herdr-web:skin')).toBe('ios');
+      expect(document.documentElement.dataset.skin).toBe('github');
+      expect(localStorage.getItem('herdr-web:skin')).toBe('github');
       expect(document.documentElement.dataset.theme).toBe('dark');
       expect(localStorage.getItem('herdr-web:theme')).toBe('dark');
     } finally {
@@ -104,8 +104,8 @@ describe('theme', () => {
     const stop = initTheme();
     try {
       expect(document.documentElement.dataset.skin).toBe('classic');
-      setSkinPreference('ios');
-      expect(document.documentElement.dataset.skin).toBe('ios');
+      setSkinPreference('github');
+      expect(document.documentElement.dataset.skin).toBe('github');
     } finally {
       stop();
     }

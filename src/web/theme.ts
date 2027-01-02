@@ -2,7 +2,7 @@ import { effect, signal } from '@preact/signals';
 
 const THEMES = ['system', 'light', 'dark'] as const;
 export type ThemePreference = typeof THEMES[number];
-export const SKINS = ['classic', 'linear', 'gruvbox', 'kindle', 'ios', 'notion'] as const;
+export const SKINS = ['classic', 'linear', 'gruvbox', 'kindle', 'github', 'notion'] as const;
 export type Skin = typeof SKINS[number];
 
 const THEME_KEY = 'herdr-web:theme';
@@ -43,8 +43,8 @@ export function setSkinPreference(skin: Skin): void {
 export function initTheme(): () => void {
   themePreference.value = saved(THEME_KEY, THEMES);
   // 旧值只在读取时识别，迁移不影响独立保存的明暗模式。
-  const skin = saved(SKIN_KEY, [...SKINS, 'github'] as const);
-  if (skin === 'github') setSkinPreference('ios');
+  const skin = saved(SKIN_KEY, [...SKINS, 'ios'] as const);
+  if (skin === 'ios') setSkinPreference('github');
   else skinPreference.value = skin;
   const system = matchMedia('(prefers-color-scheme: dark)');
   function applyTheme() {

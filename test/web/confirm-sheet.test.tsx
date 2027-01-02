@@ -27,7 +27,7 @@ const claudeDialog: Dialog = {
 const noop = async () => {};
 
 describe('ConfirmSheet', () => {
-  it.each(['ios', 'classic'] as const)('reviews the original scope before extended approval with %s', async (skin) => {
+  it.each(['github', 'classic'] as const)('reviews the original scope before extended approval with %s', async (skin) => {
     setSkinPreference(skin);
     const chosen: string[] = [];
     const page = render(<ConfirmSheet dialog={{ ...claudeDialog, id: 'example' }} agentKind="claude" agentId="agent"

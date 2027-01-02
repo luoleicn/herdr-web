@@ -5,7 +5,6 @@ import { slashCommand } from '../../shared/slash-command';
 import { AttachmentEmpty, AttachmentTooLarge, MAX_ATTACHMENTS, prepareAttachment, type PreparedAttachment } from '../attachments';
 import { loadDraft, saveDraft } from '../drafts';
 import { SendButton } from './SendButton';
-import { skinPreference } from '../theme';
 
 // 网关同时只收两个上传，多出来的在手机上排队
 const PARALLEL_UPLOADS = 2;
@@ -113,31 +112,6 @@ export function Composer(props: {
   const mounted = useRef(true);
   const uploading = preparing || items.some((item) => item.status !== 'done');
   const offer = text || hasAttachments || busy || props.working || props.disabled || props.suggestion === passed ? undefined : props.suggestion;
-  const detached = skinPreference.value === 'ios';
-  const inlineOffer = detached ? undefined : offer;
-
-  // 恢复长草稿或横竖屏切换后重新量行高，不让自己的高度变化反复触发测量。
-  useLayoutEffect(() => {
-    const field = ref.current;
-    if (!detached || !field) return;
-    if (field.value) grow();
-    if (typeof ResizeObserver === 'undefined') return;
-    let width = field.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (!field.clientWidth || width === field.clientWidth) return;
-      width = field.clientWidth;
-      grow();
-    });
-    observer.observe(field);
-    return () => observer.disconnect();
-  }, [detached]);
-
-  function fillSuggestion() {
-    if (!offer) return;
-    filledAt.current = performance.now();
-    setText(offer);
-    setTimeout(grow, 0);
-  }
 
   useLayoutEffect(() => () => {
     mounted.current = false;
@@ -323,14 +297,6 @@ export function Composer(props: {
           ))}
         </div>
       )}
-      {detached && offer && (
-        <button type="button" class="suggestion-chip" onClick={fillSuggestion} aria-label={t('useSuggestion', { text: offer })}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M18 18 6 6M6 16V6h10" />
-          </svg>
-          <span>{offer}</span>
-        </button>
-      )}
       <div key="comp-input" class="comp">
         {props.onUpload && (
           <>
@@ -371,9 +337,9 @@ export function Composer(props: {
         <div class="field-box">
           <textarea
             ref={ref}
-            class={`field-in${inlineOffer ? ' offered' : ''}`}
+            class={`field-in${offer ? ' offered' : ''}`}
             rows={1}
-            placeholder={inlineOffer ?? props.placeholder}
+            placeholder={offer ?? props.placeholder}
             autoCapitalize={slash ? 'off' : undefined}
             autoCorrect={slash ? 'off' : undefined}
             value={text}
@@ -395,12 +361,16 @@ export function Composer(props: {
             }}
           />
           {/* 多行输入框的提示文字过长时不能显示省略号，所以建议另放一层；提示文字仍留给读屏 */}
-          {inlineOffer && <span class="offer" aria-hidden="true">{inlineOffer}</span>}
+          {offer && <span class="offer" aria-hidden="true">{offer}</span>}
         </div>
         <SendButton
           disabled={busy || props.disabled === true || uploading || (!text.trim() && !items.length)}
-          suggestion={inlineOffer}
-          onSuggestion={fillSuggestion}
+          suggestion={offer}
+          onSuggestion={() => {
+            filledAt.current = performance.now();
+            setText(offer!);
+            setTimeout(grow, 0);
+          }}
           onSend={() => {
             // 填入建议时不小心连点两下，第二下不算发送
             if (performance.now() - filledAt.current > DOUBLE_TAP_MS) void send();
