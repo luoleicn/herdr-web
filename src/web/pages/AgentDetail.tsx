@@ -56,6 +56,7 @@ export function AgentDetail(props: AgentContext) {
   const [sentFor, setSentFor] = useState<string | null>(null);
   const [insert, setInsert] = useState<{ text: string; n: number } | null>(null);
   const { paneId, agent } = props;
+  const machine = machineOf(paneId);
   const terminal = useAgentTerminal(props);
   const { chat, scr, dialog, command, commandNotice, modelMenu, target, openView, sendInput, sendKey, sendMenuKey, closeCommand } = terminal;
   const { page: { view, reason, load: loadState }, live, store, reload, loadOlder, jumpTo } = chat;
@@ -223,9 +224,10 @@ export function AgentDetail(props: AgentContext) {
         </button>
         <div class="mid">
           <div class="t">{agent?.title ?? paneId}</div>
-          <div class={thread ? 'p thread-subtitle' : 'p'}>
+          <div class="p detail-subtitle">
             {thread && <CodexThreadLabel mode={thread} />}
-            <span>{agent ? [name, agent.cwdName, machineOf(paneId)].filter(Boolean).join(' · ') : t('agentGone')}</span>
+            <span class="detail-location">{agent ? [name, agent.cwdName].filter(Boolean).join(' · ') : t('agentGone')}</span>
+            {machine && <span class="ws-machine">{machine}</span>}
           </div>
         </div>
         {agent && (
@@ -409,7 +411,7 @@ export function AgentDetail(props: AgentContext) {
                 working={working}
                 disabled={loadState === 'loading' || sendingAction || !!switching || !!question?.current}
                 onSend={send}
-                onUpload={(blob, opts) => api.upload(blob, { ...opts, machine: machineOf(paneId) })}
+                onUpload={(blob, opts) => api.upload(blob, { ...opts, machine })}
                 onAttachmentsChange={setHasAttachments}
                 onInterrupt={async () => void (await (kind === 'claude' ? api.interrupt(paneId, target()) : sendKey('Esc')))}
                 onReconfirm={reconfirm}

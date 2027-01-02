@@ -46,7 +46,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 - **Remote machines.** Agents on other machines connected to herdr appear on the home screen. Read their chats, send messages, and answer their prompts like local ones.
 - **Images.** View screenshots and generated images from agent replies and tool results.
 - **Images and files from your phone.** Send a screenshot, photo, or log to an agent.
-- **Chinese or English interface, with themes.**
+- **Chinese or English interface, six skins and independent light and dark modes.**
 
 ## How it works and security
 
@@ -293,7 +293,9 @@ The gateway connects to a remote machine only while a phone is in use. After 3 m
 
 ### Settings
 
-The gear at the top right of the home screen opens settings, where you can choose 简体中文 or English, switch themes, or sign out. The interface defaults to Simplified Chinese, and your language and theme are saved in the current browser.
+Tap the gear at the top right of the home screen to change the language, skin or color mode, or to sign out. The defaults are Simplified Chinese, the Classic skin and the system color mode. Preferences stay in the current browser.
+
+Tap a thumbnail under **Skin** to switch instantly. **Classic** keeps the original look. **Linear** uses compact lists and a timeline of tool calls. **Gruvbox** highlights commands with warm colors and monospace type. **Kindle** uses a paper background and the device’s serif fonts for reading. **GitHub** emphasizes file changes. **Notion** uses a document layout with status labels. Each skin supports System, Light and Dark. Switching skins preserves workspace order, machine labels and approval options.
 
 ### Chat actions
 

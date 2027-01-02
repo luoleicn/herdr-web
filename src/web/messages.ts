@@ -4,7 +4,9 @@ import { CHAT_EXCERPT_SUFFIX, DEFAULT_DIALOG_TITLE, TOOL_IMAGE_LABEL, UNTITLED_S
 export const messages = {
   settings: ['设置', 'Settings'],
   language: ['语言', 'Language'],
-  theme: ['主题', 'Theme'],
+  skin: ['界面皮肤', 'Skin'],
+  classicSkin: ['经典', 'Classic'],
+  theme: ['明暗模式', 'Color mode'],
   themeSystem: ['跟随系统', 'System'],
   themeLight: ['浅色', 'Light'],
   themeDark: ['深色', 'Dark'],

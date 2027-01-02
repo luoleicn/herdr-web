@@ -330,15 +330,15 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .auth-actions { position: absolute; top: calc(env(safe-area-inset-top) + 16px); right: 20px; }
 .settings-dialog {
   position: fixed; inset: calc(env(safe-area-inset-top) + 62px) 14px auto auto; margin: 0;
-  width: min(224px, calc(100% - 28px)); max-width: none;
+  width: min(360px, calc(100% - 28px)); max-width: none;
   max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 76px);
   padding: 0; overflow: auto; overscroll-behavior: contain;
   color: var(--text); background: var(--sheet); border: 1px solid var(--line); border-radius: 16px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.2);
 }
 .settings-dialog::backdrop { background: rgba(0, 0, 0, 0.18); }
-.settings-content { display: grid; gap: 14px; padding: 12px 14px 14px; text-align: left; }
-.settings-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.settings-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 0 14px 14px; text-align: left; }
+.settings-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; position: sticky; top: 0; z-index: 1; background: var(--sheet); padding: 10px 0 4px; }
 .settings-head h2 { font-size: 18px; font-weight: 700; margin: 0; }
 .settings-close { margin: -4px -12px -4px 0; display: grid; place-items: center; min-width: 44px; min-height: 44px; color: var(--muted); }
 .settings-content h3 { color: var(--muted); font-size: 13px; font-weight: 600; margin: 0 0 6px; }
@@ -590,16 +590,17 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .limit progress::-webkit-progress-value { background: var(--bar); border-radius: 6px; }
 .limit progress::-moz-progress-bar { background: var(--bar); border-radius: 6px; }
 
-/* 同一窗格中的侧边对话、自动审批。主对话保持原来的两行布局。 */
+/* 同一窗格中的侧边对话、自动审批。窄屏允许机器名另起一行，避免确认时看不清目标。 */
 .thread-label { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 12px; font-weight: 600; line-height: 16px; color: var(--accent); }
 .thread-label.review { color: var(--muted); }
 .thread-label svg { width: 14px; height: 14px; }
 .tr.has-thread { align-items: center; }
 .has-thread .t { flex: 0 1 auto; min-width: 0; }
 .has-thread .thread-label { margin-right: auto; }
-.thread-subtitle { display: flex; align-items: center; gap: 7px; }
-.thread-subtitle > span:last-child { overflow: hidden; text-overflow: ellipsis; }
-.thread-subtitle .thread-label::after { content: ""; width: 1px; height: 11px; background: var(--line); margin-left: 3px; }
+.detail-subtitle { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 7px; }
+.detail-location { overflow: hidden; text-overflow: ellipsis; }
+.detail-subtitle .ws-machine { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.detail-subtitle .thread-label::after { content: ""; width: 1px; height: 11px; background: var(--line); margin-left: 3px; }
 .review-status { flex: 1; min-height: 0; display: grid; align-content: center; justify-items: center; text-align: center; overflow: auto; }
 .review-status svg { width: 56px; height: 56px; padding: 13px; border-radius: 16px; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .review-status h2 { font-size: 18px; margin: 16px 0 6px; }

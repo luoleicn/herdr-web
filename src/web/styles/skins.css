@@ -1,0 +1,274 @@
+/* 经典沿用 tokens.css 和 app.css。皮肤只改变呈现，不影响工作区顺序、工具展开或授权操作。 */
+
+/* 设置里的缩略图只用 CSS，颜色跟随明暗模式，选中时同时显示勾和轮廓。 */
+.skin-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 9px; }
+.skin-choice { padding: 0; font-size: 13px; font-weight: 500; line-height: 20px; border-radius: 10px; }
+.skin-choice[aria-pressed="true"] { color: var(--accent); font-weight: 700; }
+.skin-sample {
+  display: flex; flex-direction: column; justify-content: center; gap: 4px; position: relative;
+  background: var(--sample-bg, #f7f7f9); border: 1px solid var(--line); border-radius: 10px;
+  height: 60px; margin: 2px 0 5px; padding: 8px 10px; overflow: hidden;
+}
+.skin-choice[aria-pressed="true"] .skin-sample { box-shadow: 0 0 0 2px var(--accent); }
+.skin-choice[aria-pressed="true"] .skin-sample::after {
+  content: "✓"; position: absolute; bottom: 4px; right: 4px; border-radius: 50%;
+  width: 17px; line-height: 17px; font-size: 12px; color: var(--accent-fg); background: var(--accent-solid);
+}
+.skin-sample i { display: flex; align-items: center; gap: 6px; padding-left: 4px; border-radius: 3px; min-height: 11px; }
+.skin-sample i::before, .skin-sample i::after { content: ""; border-radius: 2px; }
+.skin-sample i::before { width: 7px; height: 7px; background: #7879e2; }
+.skin-sample i::after { width: 54%; height: 3px; background: var(--sample-ink, #888996); }
+.skin-sample i:nth-child(2)::after { width: 41%; }
+:where(.skin-sample) i:first-child::before { background: #c68839; }
+:where(.skin-sample) i:last-child::before { background: #43946a; }
+.sample-classic i { background: #fff; box-shadow: 0 0 0 1px #e5e5ea; }
+.sample-classic i:first-child { background: #fff1d6; }
+.sample-linear { gap: 0; --sample-bg: #fff; }
+.sample-linear i { border-bottom: 1px solid #8d8e9938; height: 14px; border-radius: 0; }
+.sample-linear i::before { border-radius: 50%; width: 5px; height: 5px; }
+.sample-linear i:first-child { background: #7979eb24; }
+.sample-gruvbox { --sample-bg: #fbf1c7; }
+.sample-gruvbox i { padding-left: 0; color: #974710; }
+.sample-gruvbox i:nth-child(2) { color: #076678; }
+.sample-gruvbox i:last-child { color: #676600; }
+.sample-gruvbox i::before { content: ">"; background: none; height: auto; font: 700 13px/1 monospace; }
+.sample-gruvbox i::after { background: currentColor; border-radius: 0; height: 4px; }
+.sample-kindle { --sample-bg: #faf6eb; color: #392e22; align-items: center; }
+.sample-kindle::before { content: "Aa"; font: 23px/1 Georgia, serif; }
+.sample-kindle i { padding: 0; height: 2px; min-height: 0; width: 82%; background: currentColor; opacity: .45; }
+.sample-kindle i:last-child { width: 51%; }
+.sample-kindle i::before, .sample-kindle i::after { display: none; }
+.sample-github { --sample-bg: #f6f8fa; --sample-ink: #0969da; gap: 2px; }
+.sample-github i { border: 1px solid #8998aa66; height: 13px; }
+.sample-github i::before { border: 1px solid #26954c; background: none; border-radius: 50%; width: 5px; height: 5px; }
+.sample-github i:last-child::before { border-color: #9865db; }
+.sample-notion { --sample-bg: #fff; --sample-ink: #8c8b88; }
+.sample-notion i::before { width: 16px; height: 8px; opacity: .55; }
+.sample-notion i:first-child { margin-bottom: 3px; }
+.sample-notion i:first-child::before { border: 1px solid #92918d; width: 8px; height: 10px; background: none; }
+.sample-notion i:first-child::after { height: 5px; background: #37352f; }
+[data-theme="dark"] .sample-classic { --sample-bg: #0b0b0f; }
+[data-theme="dark"] .sample-classic i { background: #16161c; box-shadow: 0 0 0 1px #27272f; }
+[data-theme="dark"] .sample-classic i:first-child { background: #2a2112; }
+[data-theme="dark"] .sample-linear { --sample-bg: #111215; }
+[data-theme="dark"] .sample-gruvbox { --sample-bg: #282828; }
+[data-theme="dark"] .sample-gruvbox i { color: #fe8019; }
+[data-theme="dark"] .sample-gruvbox i:nth-child(2) { color: #83a598; }
+[data-theme="dark"] .sample-gruvbox i:last-child { color: #b8bb26; }
+[data-theme="dark"] .sample-kindle { --sample-bg: #262420; color: #eee8d9; }
+[data-theme="dark"] .sample-github { --sample-bg: #0d1117; --sample-ink: #58a6ff; }
+[data-theme="dark"] .sample-notion { --sample-bg: #191919; }
+[data-theme="dark"] .sample-notion i:first-child::after { background: #efefee; }
+
+/* 每套皮肤的两个背景色也供 theme.ts 设置浏览器顶栏。 */
+:root[data-skin="linear"] {
+  --bg-light: #ffffff; --bg-dark: #111215;
+  --text: #191a20; --muted: #626673; --card2: #f3f4f7; --line: #e5e7ec;
+  --accent: #5458c2; --accent-solid: #585ccc; --me: #f2f2fc; --me-fg: var(--text);
+  --code: #f6f7fa; --code-fg: #414552; --blue: #515bc4; --green: #117350;
+  --control-radius: 10px;
+}
+:root[data-skin="linear"][data-theme="dark"] {
+  --text: #f0f1f3; --muted: #a2a6b2; --card: #191a1f; --card2: #22242c; --line: #2c2e36;
+  --accent: #abaeff; --accent-solid: #585ccc; --me: #222436;
+  --code: #191b22; --code-fg: #c4c7d1; --sheet: #191a20; --blue: #a0a6ff; --green: #53c19c;
+}
+:root[data-skin="gruvbox"] {
+  --bg-light: #fbf1c7; --bg-dark: #282828;
+  --text: #3c3836; --muted: #65563f; --line: #d5c4a1; --card: #fbf1c7; --card2: #ebdbb2;
+  --sheet: #f9efc8; --seg-on: #fff6d6; --accent: #854000; --accent-solid: #914308;
+  --me: #f2e5bc; --me-fg: var(--text); --code: #f2e5bc; --code-fg: #504435;
+  --amber: #8b3007; --amber-bg: #f6d9a2; --green: #565c00; --blue: #076678;
+  --gray: #928374; --red: #9d1717; --term-bg: #1d2021; --term-fg: #ebdbb2;
+  --control-radius: 5px;
+}
+:root[data-skin="gruvbox"][data-theme="dark"] {
+  --text: #ebdbb2; --muted: #c2b294; --line: #504945; --card: #282828; --card2: #3c3836;
+  --sheet: #302e2c; --seg-on: #504945; --accent: #fe9a4c; --accent-solid: #fe8019; --accent-fg: #282828;
+  --me: #32302f; --code: #32302f; --code-fg: #e3d5ba;
+  --amber: #ffb961; --amber-bg: #473520; --green: #b8bb26; --blue: #83c0bd;
+  --gray: #928374; --red: #ff8472; --term-bg: #1d2021; --term-fg: #ebdbb2;
+}
+:root[data-skin="kindle"] {
+  --bg-light: #faf6eb; --bg-dark: #262420;
+  --text: #302b21; --muted: #6b6051; --line: #d9d0be; --card: #fdfaf2; --card2: #eee8d9;
+  --sheet: #faf6eb; --seg-on: #fffdf6; --accent: #6f4c29; --accent-solid: #3a3025;
+  --me: transparent; --me-fg: var(--text); --code: #f0eadc; --code-fg: #544939;
+  --amber: #8a4a0a; --green: #326647; --blue: #355c7a;
+  --book: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", SimSun, Georgia, serif;
+  --control-radius: 8px;
+}
+:root[data-skin="kindle"][data-theme="dark"] {
+  --text: #eee8d9; --muted: #beb5a3; --line: #484339; --card: #2f2c26; --card2: #39362f;
+  --sheet: #2b2925; --seg-on: #504b42; --accent: #e4c69e; --accent-solid: #e7deca; --accent-fg: #28251e;
+  --code: #332f29; --code-fg: #d4c9b6; --amber: #ffbe71; --green: #8ec49e; --blue: #9cbfe1;
+}
+:root[data-skin="github"] {
+  --bg-light: #ffffff; --bg-dark: #0d1117;
+  --text: #1f2328; --muted: #59636e; --line: #d1d9e0; --card2: #eaeef2; --sheet: #fff;
+  --accent: #0969da; --accent-solid: #1f7f37; --me: #eff8ff; --me-fg: var(--text);
+  --code: #f6f8fa; --code-fg: #24292f; --amber: #834a08; --amber-bg: #fff1c2;
+  --green: #1a7f37; --blue: #0969da; --red: #cf222e; --control-radius: 7px;
+}
+:root[data-skin="github"][data-theme="dark"] {
+  --text: #e6edf3; --muted: #a3aeb9; --line: #333b45; --card: #0d1117; --card2: #212830;
+  --sheet: #161b22; --seg-on: #343d48; --accent: #79c0ff; --accent-solid: #1f7f37; --me: #102035;
+  --code: #161b22; --code-fg: #d7e0ea; --amber: #ffcd75; --amber-bg: #3b2c16;
+  --green: #56d364; --blue: #79c0ff; --red: #ff8182;
+}
+:root[data-skin="notion"] {
+  --bg-light: #ffffff; --bg-dark: #191919;
+  --text: #37352f; --muted: #6b6965; --line: #e6e5e2; --card2: #efefed;
+  --accent: #1865a8; --accent-solid: #37352f; --me: transparent; --me-fg: var(--text);
+  --code: #f5f5f3; --code-fg: #4d4a45; --amber: #854823; --amber-bg: #fae3cf;
+  --green: #28624a; --blue: #235a88; --red: #b74443; --control-radius: 6px;
+}
+:root[data-skin="notion"][data-theme="dark"] {
+  --text: #eeedeb; --muted: #b6b3ad; --line: #363636; --card: #191919; --card2: #2d2d2d;
+  --sheet: #202020; --seg-on: #404040; --accent: #84c4fd; --accent-solid: #eeedeb; --accent-fg: #191919;
+  --code: #252525; --code-fg: #d4d2cd; --amber: #ffc195; --amber-bg: #563829;
+  --green: #9fdfbd; --blue: #acd7ff; --red: #ff9191;
+}
+
+/* 通用控件沿用各自的点击区域。 */
+:where(:root[data-skin]:not([data-skin="classic"])) :is(.field, .btn, .cmd, .field-in, .attach-btn, .send, .send-hold, .stop,
+  .seg, .seg button, .index-btn, .changes-card, .tool.open, .ai pre, .prompt-row, .chg, .hunk, .achip, .order-machine, .chat-menu) {
+  border-radius: var(--control-radius);
+}
+:root[data-skin]:not([data-skin="classic"]) .sheet {
+  border-radius: calc(var(--control-radius) + 5px) calc(var(--control-radius) + 5px) 0 0;
+}
+:is([data-skin="linear"], [data-skin="kindle"], [data-skin="notion"]) .agent-home > section > .list {
+  background: none; border: 0; border-radius: 0;
+}
+:is([data-skin="linear"], [data-skin="gruvbox"], [data-skin="kindle"], [data-skin="notion"]) :is(.me, .me-group, .me-more) {
+  align-self: flex-start; max-width: 100%;
+}
+:is([data-skin="linear"], [data-skin="gruvbox"], [data-skin="kindle"], [data-skin="notion"]) .me {
+  border-left: 3px solid var(--accent); border-radius: 0;
+}
+:is([data-skin="linear"], [data-skin="github"], [data-skin="notion"]) .chips {
+  padding-bottom: 0; border-bottom: 1px solid var(--line);
+}
+:is([data-skin="linear"], [data-skin="github"], [data-skin="notion"]) .chip {
+  min-height: 44px; padding: 0 10px; border: 0; border-radius: 0;
+}
+:is([data-skin="linear"], [data-skin="github"], [data-skin="notion"]) .chip.on {
+  color: var(--text); background: none; font-weight: 600; box-shadow: inset 0 -2px var(--tab-mark, var(--accent));
+}
+:is([data-skin="linear"], [data-skin="github"], [data-skin="notion"]) .item .sd { display: none; }
+:is([data-skin="github"], [data-skin="notion"]) .st {
+  display: inline-block; font-size: 12px; line-height: 20px; padding: 0 7px; border-radius: 12px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+:is([data-skin="github"], [data-skin="notion"]) .st.blocked { background: var(--amber-bg); }
+:is([data-skin="github"], [data-skin="notion"]) .item.blocked:not(:active) { background: none; }
+
+/* Linear：紧凑分区、扁平标签和工具时间线。 */
+[data-skin="linear"] .lh h2 { font-size: 25px; letter-spacing: -.75px; }
+[data-skin="linear"] .agent-home > section > .list { margin: 0; }
+[data-skin="linear"] .ws { padding-block: 9px; background: var(--code); border-bottom: 1px solid var(--line); color: var(--text); }
+[data-skin="linear"] .agent-home > section + section .ws { border-top: 1px solid var(--line); }
+[data-skin="linear"] .ws-empty { padding-block: 12px; }
+[data-skin="linear"] .item { padding: 10px 20px; align-items: center; gap: 12px; }
+[data-skin="linear"] .item .ic { width: 25px; height: 25px; border-radius: 7px; }
+[data-skin="linear"] .item.blocked { box-shadow: inset 3px 0 var(--amber); }
+[data-skin="linear"] .item.blocked:not(:active) { background: var(--bg); }
+[data-skin="linear"] .item .p { font-size: 12px; }
+[data-skin="linear"] .seg-row { padding-bottom: 0; }
+[data-skin="linear"] .seg-row .seg { padding: 0; background: none; }
+[data-skin="linear"] .seg-row .seg button { border-radius: 0; min-height: 40px; }
+[data-skin="linear"] .seg-row .seg button.on { background: none; box-shadow: inset 0 -2px var(--accent); }
+[data-skin="linear"] .index-btn { border: none; padding: 4px 6px; }
+[data-skin="linear"] .tool:not(.open) .tool-mark.ok {
+  border-radius: 50%; background: color-mix(in srgb, var(--green) 12%, var(--bg)); line-height: 16px; width: 16px;
+}
+[data-skin="linear"] .tool.ok:not(.open, .with-images) + .tool.ok:not(.open) .tool-mark.ok { position: relative; }
+[data-skin="linear"] .tool.ok:not(.open, .with-images) + .tool.ok:not(.open) .tool-mark.ok::before {
+  content: ""; position: absolute; left: 50%; bottom: calc(100% + 3px); height: 18px; border-left: 1px solid var(--line);
+}
+[data-skin="linear"] .tool-sum { font-size: 12px; }
+
+/* Gruvbox：暖色终端、等宽命令和带状态色的日志行。 */
+[data-skin="gruvbox"] :is(.lh h2, .ws, .time, .agent-preview, .dh .p, .turn-end) {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+[data-skin="gruvbox"] .lh h2::before { content: "> "; color: var(--accent); }
+[data-skin="gruvbox"] .chip { border-radius: 4px / 8px; }
+[data-skin="gruvbox"] .ws { padding-inline: 16px 20px; color: var(--text); }
+[data-skin="gruvbox"] .ws-machine { background: var(--text); color: var(--bg); border-radius: 3px; }
+[data-skin="gruvbox"] .agent-home > section > .list { border-radius: 0; border: 0; }
+[data-skin="gruvbox"] .item { border-left: 3px solid var(--gray); padding: 10px; }
+[data-skin="gruvbox"] .item + .item { border-top-style: dashed; }
+[data-skin="gruvbox"] .item.blocked { border-left-color: var(--amber); }
+[data-skin="gruvbox"] .item.working { border-left-color: var(--blue); }
+[data-skin="gruvbox"] .item.done { border-left-color: var(--green); }
+[data-skin="gruvbox"] .item .ic { width: 23px; height: 23px; border-radius: 4px; }
+[data-skin="gruvbox"] .item .sd { display: none; }
+[data-skin="gruvbox"] .item .p { font-size: 12px; }
+[data-skin="gruvbox"] .msgs > .ai { padding-left: 11px; border-left: 3px solid var(--blue); }
+[data-skin="gruvbox"] .tool-sum { color: var(--blue); }
+[data-skin="gruvbox"] .tool.error .tool-sum { color: var(--red); }
+[data-skin="gruvbox"] .tool.pending .tool-sum { color: var(--amber); }
+[data-skin="gruvbox"] .field-box::before {
+  content: "❯"; position: absolute; left: 10px; top: 11px; color: var(--accent); pointer-events: none;
+}
+[data-skin="gruvbox"] .field-box :is(.field-in, .offer) { padding-left: 28px; font-family: ui-monospace, monospace; }
+
+/* Kindle：纸色底、无框列表、系统自带的衬线正文，命令和终端保留等宽字体。 */
+[data-skin="kindle"] :is(.lh h2, .ws, .item .t, .dh .t, .me, .ai) { font-family: var(--book); }
+[data-skin="kindle"] .ws { color: var(--text); font-size: 15px; }
+[data-skin="kindle"] .ws-machine { font-family: system-ui, sans-serif; }
+[data-skin="kindle"] .item { padding: 14px 4px; border-top: 1px solid var(--line); }
+[data-skin="kindle"] .item .ic { width: 24px; height: 24px; border-radius: 5px; }
+[data-skin="kindle"] .item .ic img { filter: grayscale(.8); }
+[data-skin="kindle"] .item .t { font-size: 16px; line-height: 1.5; }
+[data-skin="kindle"] .item.blocked { padding-inline: 8px; }
+[data-skin="kindle"] .msgs { padding-inline: 20px; }
+[data-skin="kindle"] .me { font-size: 16px; border-left-color: var(--muted); }
+[data-skin="kindle"] .msgs > .ai { font-size: 17px; line-height: 1.9; }
+[data-skin="kindle"] .msgs > .ai p:not(:last-child) { margin-bottom: 13px; }
+[data-skin="kindle"] .ai :is(h1, h2) { font-size: 19px; }
+[data-skin="kindle"] .ai pre { line-height: 1.55; }
+[data-skin="kindle"] .ai a { text-decoration: underline; text-underline-offset: 3px; }
+
+/* GitHub：工作区标题和任务共用边框，文件改动在工具内容中高亮。 */
+[data-skin="github"] .chips { --tab-mark: #f78166; }
+[data-skin="github"] .chip em { background: var(--card2); font-size: 12px; padding: 1px 6px; border-radius: 12px; }
+[data-skin="github"] .agent-home > section { margin: 14px 16px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+[data-skin="github"] .ws { background: var(--code); color: var(--accent); padding: 11px 16px 11px 12px; font-size: 14px; }
+[data-skin="github"] .ws-count { color: var(--muted); }
+[data-skin="github"] .ws-machine { border: 1px solid var(--line); background: none; border-radius: 14px; color: var(--muted); }
+[data-skin="github"] .ws-empty { padding: 12px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+[data-skin="github"] .agent-home > section > .list { margin: 0; border-radius: 0; border: 0; border-top: 1px solid var(--line); }
+[data-skin="github"] .item .ic { width: 24px; height: 24px; border-radius: 50%; }
+[data-skin="github"] .item .p { margin-top: 5px; }
+[data-skin="github"] .me { border-radius: 7px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent); }
+[data-skin="github"] .tool.open .tool-head { background: var(--code); margin-inline: -10px; padding-inline: 10px; width: calc(100% + 20px); border-radius: 7px 7px 0 0; border-bottom: 1px solid var(--line); }
+[data-skin="github"] .tool.open .tool-body { padding-top: 8px; }
+[data-skin="github"] .tool-diffn { color: var(--text); }
+[data-skin="github"] .hunk { box-shadow: var(--edge); }
+[data-skin="github"] .dl.add { color: var(--green); }
+[data-skin="github"] .dl.del { color: var(--red); }
+
+/* Notion：文档式标题、数据库状态标签、引用和行内代码。 */
+[data-skin="notion"] .chips { --tab-mark: var(--text); }
+[data-skin="notion"] .ws { color: var(--text); font-weight: 700; font-size: 19px; letter-spacing: -.4px; padding-top: 16px; }
+[data-skin="notion"] .ws:has(.ws-count) > span:first-child::before {
+  content: ""; flex: none; width: 19px; height: 16px; background: var(--muted);
+  clip-path: polygon(0 0, 40% 0, 55% 20%, 100% 20%, 100% 100%, 0 100%);
+}
+[data-skin="notion"] .ws-count { font-size: 13px; font-weight: 400; color: var(--muted); }
+[data-skin="notion"] .item { padding: 13px 4px; border-top: 1px solid var(--line); }
+[data-skin="notion"] .item .ic { width: 20px; height: 20px; border-radius: 5px; margin-top: 2px; }
+[data-skin="notion"] .st { border-radius: 4px; padding-inline: 6px; font-weight: 500; }
+[data-skin="notion"] .st::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 5px 2px 0; border-radius: 50%; background: currentColor; }
+[data-skin="notion"] .item .p { margin-top: 5px; }
+[data-skin="notion"] .item.blocked .agent-preview,
+[data-skin="notion"] .ai :not(pre) > code {
+  padding: 2px 4px; border-radius: 4px; background: var(--code); color: var(--red);
+  font: 12px/1.6 ui-monospace, Menlo, monospace;
+}
+[data-skin="notion"] .me { border-left-color: var(--text); padding-block: 4px; }
+[data-skin="notion"] .msgs > .ai { line-height: 1.75; }
+[data-skin="notion"] .tool-body pre { border-radius: 5px; }

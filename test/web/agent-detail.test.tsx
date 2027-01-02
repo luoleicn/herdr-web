@@ -45,6 +45,16 @@ function slashFetch(paneId: string) {
 const liveStub = () => ({ watch: vi.fn<LiveHandle['watch']>(), touch: vi.fn(), resume: vi.fn(), close: vi.fn() });
 
 describe('AgentDetail', () => {
+  it('keeps the remote machine label separate from the truncated workspace path', async () => {
+    stubFetch();
+    const paneId = 'build-box~w1:p1';
+    const agent = summary({ paneId, cwdName: 'a-long-synthetic-workspace-name' });
+    const page = render(<AgentDetail paneId={paneId} live={liveStub()} agent={agent} />);
+    await page.findByRole('textbox');
+    expect(page.container.querySelector('.dh .ws-machine')?.textContent).toBe('build-box');
+    expect(page.container.querySelector('.detail-location')?.textContent).toContain(agent.cwdName);
+  });
+
   it('shows readable messages and the older-page control when a chat page is limited', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
       mode: 'chat', items: [{ kind: 'assistant', id: 'preview', ts: null, markdown: '可读取的合成回复' }],

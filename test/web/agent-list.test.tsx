@@ -5,7 +5,8 @@ import antigravityIcon from '../../src/web/assets/antigravity.svg';
 import { AgentCard } from '../../src/web/components/AgentCard.js';
 import { ConnectionBanner } from '../../src/web/components/ConnectionBanner.js';
 import { AgentList } from '../../src/web/pages/AgentList.js';
-import { initTheme, setThemePreference } from '../../src/web/theme.js';
+import { initTheme, setSkinPreference, setThemePreference } from '../../src/web/theme.js';
+import { loadDraft, saveDraft } from '../../src/web/drafts.js';
 import { initLanguage, language, setLanguage } from '../../src/web/locale.js';
 import { summary, snapshot } from './fixtures.js';
 
@@ -155,6 +156,50 @@ describe('agent list ui', () => {
       stopTheme();
       setThemePreference('system');
       delete root.dataset.theme;
+      delete root.dataset.skin;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('offers six skins, applies them in place, and keeps the current filter, draft and color mode', () => {
+    vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+    const stop = initTheme();
+    const root = document.documentElement;
+    try {
+      saveDraft('w1:p1', '合成草稿');
+      const { getByRole, container } = render(
+        <AgentList snapshot={snapshot()} live="open" displayName="workstation" onResume={() => {}} onLogout={() => {}} />,
+      );
+      fireEvent.click(getByRole('button', { name: /^等你/ }));
+      const card = container.querySelector('.item.blocked');
+      expect(card).toBeTruthy();
+      fireEvent.click(getByRole('button', { name: '设置' }));
+      fireEvent.click(getByRole('button', { name: '深色' }));
+      const picker = within(getByRole('group', { name: '界面皮肤' }));
+      const options = picker.getAllByRole('button');
+      expect(options.map((button) => button.textContent)).toEqual(['经典', 'Linear', 'Gruvbox', 'Kindle', 'GitHub', 'Notion']);
+      expect(picker.getByRole('button', { pressed: true })).toBe(options[0]);
+      for (const button of options.slice(1)) {
+        fireEvent.click(button);
+        expect(picker.getByRole('button', { pressed: true })).toBe(button);
+        expect(root.dataset.skin).toBe(button.textContent!.toLowerCase());
+        expect(root.dataset.theme).toBe('dark');
+      }
+      fireEvent.click(getByRole('button', { name: 'English' }));
+      expect(getByRole('group', { name: 'Skin' })).toBeTruthy();
+      expect(picker.getByRole('button', { name: 'Classic', pressed: false })).toBeTruthy();
+      expect(picker.getByRole('button', { name: 'Notion', pressed: true })).toBeTruthy();
+      fireEvent.click(getByRole('button', { name: 'Close' }));
+      expect(container.querySelectorAll('.item')).toHaveLength(1);
+      expect(container.querySelector('.item.blocked')).toBe(card);
+      expect(loadDraft('w1:p1')).toBe('合成草稿');
+    } finally {
+      saveDraft('w1:p1', '');
+      stop();
+      setSkinPreference('classic');
+      setThemePreference('system');
+      delete root.dataset.theme;
+      delete root.dataset.skin;
       vi.unstubAllGlobals();
     }
   });

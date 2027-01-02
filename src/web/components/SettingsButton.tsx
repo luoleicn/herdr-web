@@ -1,6 +1,25 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { language, setLanguage, t, type MessageKey } from '../locale';
-import { setThemePreference, themePreference, type ThemePreference } from '../theme';
+import { SKINS, setSkinPreference, setThemePreference, skinPreference, themePreference, type ThemePreference } from '../theme';
+
+function SkinPicker() {
+  return (
+    <section>
+      <h3 id="settings-skin">{t('skin')}</h3>
+      <div class="skin-options" role="group" aria-labelledby="settings-skin">
+        {SKINS.map((id) => (
+          <button key={id} type="button" class="skin-choice" aria-pressed={skinPreference.value === id}
+            onClick={() => setSkinPreference(id)}>
+            <span class={`skin-sample sample-${id}`} aria-hidden="true"><i /><i /><i /></span>
+            {id === 'classic' ? t('classicSkin') : SKIN_LABELS[id]}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+const SKIN_LABELS = { linear: 'Linear', gruvbox: 'Gruvbox', kindle: 'Kindle', github: 'GitHub', notion: 'Notion' };
 
 const themeOptions: [ThemePreference, MessageKey, string][] = [
   ['system', 'themeSystem', 'M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 21h8m-4-4v4'],
@@ -92,6 +111,7 @@ export function SettingsButton(props: {
                 </button>
               </div>
             </section>
+            <SkinPicker />
             <section>
               <h3 id="settings-theme">{t('theme')}</h3>
               <div class="seg settings-options" role="group" aria-labelledby="settings-theme">

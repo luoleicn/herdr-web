@@ -1,6 +1,8 @@
 /* 设计变量，取自 docs/superpowers/specs/assets/2026-12-05-herdr-web-ui-mockup.html */
 :root {
-  --bg: #f7f7f9;
+  --bg-light: #f7f7f9;
+  --bg-dark: #0b0b0f;
+  --bg: var(--bg-light);
   --card: #fff;
   --card2: #ececf0;
   --seg-on: #fff;
@@ -31,7 +33,7 @@
 }
 
 :root[data-theme="dark"] {
-  --bg: #0b0b0f;
+  --bg: var(--bg-dark);
   --card: #16161c;
   --card2: #202028;
   --seg-on: #34343f;
@@ -62,7 +64,7 @@
    内容必须和上面的 [data-theme="dark"] 完全一致（有测试检查）。 */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0b0b0f;
+    --bg: var(--bg-dark);
     --card: #16161c;
     --card2: #202028;
     --seg-on: #34343f;

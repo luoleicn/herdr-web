@@ -2,7 +2,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { initTheme, setThemePreference } from '../../src/web/theme.js';
+import { initTheme, setSkinPreference, setThemePreference, skinPreference } from '../../src/web/theme.js';
 
 const web = resolve(import.meta.dirname, '../../src/web');
 const LIGHT = '#f7f7f9';
@@ -19,13 +19,83 @@ function declarations(css: string, selector: string): string[] {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   setThemePreference('system');
+  setSkinPreference('classic');
   delete document.documentElement.dataset.theme;
+  delete document.documentElement.dataset.skin;
   document.head.innerHTML = '';
   vi.unstubAllGlobals();
 });
 
 describe('theme', () => {
+  it('loads an existing skin independently of color mode and follows the system with its browser colors', () => {
+    document.head.innerHTML =
+      '<meta name="theme-color" media="(prefers-color-scheme: light)">' +
+      '<meta name="theme-color" media="(prefers-color-scheme: dark)">';
+    const css = document.createElement('style');
+    css.textContent = readFileSync(resolve(web, 'styles/skins.css'), 'utf8');
+    document.head.append(css);
+    const colors = () => [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')].map((m) => m.content);
+    localStorage.setItem('herdr-web:skin', 'gruvbox');
+    localStorage.setItem('herdr-web:theme', 'light');
+    const system = Object.assign(new EventTarget(), { matches: true });
+    vi.stubGlobal('matchMedia', () => system);
+    const stop = initTheme();
+    try {
+      const root = document.documentElement;
+      expect(root.dataset.skin).toBe('gruvbox');
+      expect(root.dataset.theme).toBe('light');
+      expect(colors()).toEqual(['#fbf1c7', '#fbf1c7']);
+      setThemePreference('system');
+      expect(root.dataset.theme).toBe('dark');
+      expect(colors()).toEqual(['#fbf1c7', '#282828']);
+      setSkinPreference('kindle');
+      expect(colors()).toEqual(['#faf6eb', '#262420']);
+      expect(localStorage.getItem('herdr-web:skin')).toBe('kindle');
+      expect(localStorage.getItem('herdr-web:theme')).toBeNull();
+      system.matches = false;
+      system.dispatchEvent(new Event('change'));
+      expect(root.dataset.theme).toBe('light');
+      expect(root.dataset.skin).toBe('kindle');
+    } finally {
+      stop();
+    }
+  });
+
+  it('falls back to classic for unrecognized skins without losing the saved dark mode', () => {
+    vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+    localStorage.setItem('herdr-web:skin', 'unknown-skin');
+    localStorage.setItem('herdr-web:theme', 'dark');
+    const stop = initTheme();
+    try {
+      expect(skinPreference.value).toBe('classic');
+      expect(document.documentElement.dataset.skin).toBe('classic');
+      expect(document.documentElement.dataset.theme).toBe('dark');
+      setSkinPreference('notion');
+      setSkinPreference('classic');
+      expect(localStorage.getItem('herdr-web:skin')).toBeNull();
+      expect(localStorage.getItem('herdr-web:theme')).toBe('dark');
+    } finally {
+      stop();
+    }
+  });
+
+  it('can still switch skins when the browser blocks storage', () => {
+    vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
+    const denied = () => { throw new DOMException('synthetic restriction', 'SecurityError'); };
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(denied);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(denied);
+    const stop = initTheme();
+    try {
+      expect(document.documentElement.dataset.skin).toBe('classic');
+      setSkinPreference('github');
+      expect(document.documentElement.dataset.skin).toBe('github');
+    } finally {
+      stop();
+    }
+  });
+
   it('dark tokens apply before the theme script runs', () => {
     const css = readFileSync(resolve(web, 'styles/tokens.css'), 'utf8');
     const manual = declarations(css, ':root[data-theme="dark"]');

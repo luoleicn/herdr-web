@@ -5,6 +5,7 @@ import { initLanguage } from './locale';
 import { initTheme } from './theme';
 import './styles/tokens.css';
 import './styles/app.css';
+import './styles/skins.css';
 
 openListOnColdStart();
 initLanguage();

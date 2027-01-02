@@ -1,43 +1,62 @@
 import { effect, signal } from '@preact/signals';
 
-export type ThemePreference = 'system' | 'light' | 'dark';
+const THEMES = ['system', 'light', 'dark'] as const;
+export type ThemePreference = typeof THEMES[number];
+export const SKINS = ['classic', 'linear', 'gruvbox', 'kindle', 'github', 'notion'] as const;
+export type Skin = typeof SKINS[number];
 
-const STORAGE_KEY = 'herdr-web:theme';
+const THEME_KEY = 'herdr-web:theme';
+const SKIN_KEY = 'herdr-web:skin';
 const LIGHT = '#f7f7f9';
 const DARK = '#0b0b0f';
 export const themePreference = signal<ThemePreference>('system');
+export const skinPreference = signal<Skin>('classic');
 
-function savedTheme(): ThemePreference {
+function saved<T extends string>(key: string, choices: readonly [T, ...T[]]): T {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === 'light' || saved === 'dark') return saved;
+    const value = localStorage.getItem(key);
+    return choices.find((choice) => choice === value) ?? choices[0];
   } catch {
-    // The theme can still change when browser storage is unavailable.
+    return choices[0];
   }
-  return 'system';
 }
 
-export function setThemePreference(preference: ThemePreference): void {
-  themePreference.value = preference;
+function save(key: string, value: string, fallback: string): void {
   try {
-    if (preference === 'system') localStorage.removeItem(STORAGE_KEY);
-    else localStorage.setItem(STORAGE_KEY, preference);
+    if (value === fallback) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
   } catch {
     // Keep the current page's choice in memory.
   }
 }
 
+export function setThemePreference(preference: ThemePreference): void {
+  themePreference.value = preference;
+  save(THEME_KEY, preference, THEMES[0]);
+}
+
+export function setSkinPreference(skin: Skin): void {
+  skinPreference.value = skin;
+  save(SKIN_KEY, skin, SKINS[0]);
+}
+
 export function initTheme(): () => void {
-  themePreference.value = savedTheme();
+  themePreference.value = saved(THEME_KEY, THEMES);
+  skinPreference.value = saved(SKIN_KEY, SKINS);
   const system = matchMedia('(prefers-color-scheme: dark)');
   function applyTheme() {
     const preference = themePreference.value;
     const dark = preference === 'system' ? system.matches : preference === 'dark';
-    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    const root = document.documentElement;
+    root.dataset.skin = skinPreference.value;
+    root.dataset.theme = dark ? 'dark' : 'light';
+    const colors = getComputedStyle(root);
+    const lightBg = colors.getPropertyValue('--bg-light').trim() || LIGHT;
+    const darkBg = colors.getPropertyValue('--bg-dark').trim() || DARK;
     // index.html 里按系统明暗各有一个 theme-color（脚本运行前生效）；手动选了主题时两个都改成所选颜色
     for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
       const forDark = (meta.getAttribute('media') ?? '').includes('dark');
-      meta.content = preference === 'system' ? (forDark ? DARK : LIGHT) : dark ? DARK : LIGHT;
+      meta.content = (preference === 'system' ? forDark : dark) ? darkBg : lightBg;
     }
   }
 
