@@ -26,7 +26,7 @@
 .sample-linear { gap: 0; --sample-bg: #fff; }
 .sample-linear i { border-bottom: 1px solid #8d8e9938; height: 14px; border-radius: 0; }
 .sample-linear i::before { border-radius: 50%; width: 5px; height: 5px; }
-.sample-linear i:first-child { background: #7979eb24; }
+.sample-linear i:first-child { background: #e9a4391c; box-shadow: inset 2px 0 #d8993a; }
 .sample-gruvbox { --sample-bg: #fbf1c7; }
 .sample-gruvbox i { padding-left: 0; color: #974710; }
 .sample-gruvbox i:nth-child(2) { color: #076678; }
@@ -64,14 +64,17 @@
 :root[data-skin="linear"] {
   --bg-light: #ffffff; --bg-dark: #111215;
   --text: #191a20; --muted: #626673; --card2: #f3f4f7; --line: #e5e7ec;
-  --accent: #5458c2; --accent-solid: #585ccc; --me: #f2f2fc; --me-fg: var(--text);
-  --code: #f6f7fa; --code-fg: #414552; --blue: #515bc4; --green: #117350;
-  --control-radius: 10px;
+  --accent: #5458c2; --accent-solid: #585ccc; --me: #f3f3fe; --me-fg: var(--text);
+  --code: #f7f8fb; --code-fg: #363944; --blue: #1d5dbf; --green: #117350;
+  --amber: #8a4d00; --amber-bg: #fff7e9; --red: #b62c37;
+  --section: var(--card2); --outline: #dbdde5; --control-radius: 8px;
 }
 :root[data-skin="linear"][data-theme="dark"] {
-  --text: #f0f1f3; --muted: #a2a6b2; --card: #191a1f; --card2: #22242c; --line: #2c2e36;
-  --accent: #abaeff; --accent-solid: #585ccc; --me: #222436;
-  --code: #191b22; --code-fg: #c4c7d1; --sheet: #191a20; --blue: #a0a6ff; --green: #53c19c;
+  --text: #f0f1f3; --muted: #a2a6b2; --card: #1b1c21; --card2: #22242c; --line: #2c2e36;
+  --accent: #abaeff; --accent-solid: #585ccc; --me: #1d1e2d;
+  --code: #17181d; --code-fg: #d6d8e1; --sheet: #1b1c21; --blue: #81b7ff; --green: #53c19c;
+  --amber: #f8b85d; --amber-bg: #281f16; --red: #ff8a94;
+  --section: var(--card); --outline: #393b46;
 }
 :root[data-skin="gruvbox"] {
   --bg-light: #fbf1c7; --bg-dark: #282828;
@@ -163,31 +166,6 @@
 }
 :is([data-skin="github"], [data-skin="notion"]) .st.blocked { background: var(--amber-bg); }
 :is([data-skin="github"], [data-skin="notion"]) .item.blocked:not(:active) { background: none; }
-
-/* Linear：紧凑分区、扁平标签和工具时间线。 */
-[data-skin="linear"] .lh h2 { font-size: 25px; letter-spacing: -.75px; }
-[data-skin="linear"] .agent-home > section > .list { margin: 0; }
-[data-skin="linear"] .ws { padding-block: 9px; background: var(--code); border-bottom: 1px solid var(--line); color: var(--text); }
-[data-skin="linear"] .agent-home > section + section .ws { border-top: 1px solid var(--line); }
-[data-skin="linear"] .ws-empty { padding-block: 12px; }
-[data-skin="linear"] .item { padding: 10px 20px; align-items: center; gap: 12px; }
-[data-skin="linear"] .item .ic { width: 25px; height: 25px; border-radius: 7px; }
-[data-skin="linear"] .item.blocked { box-shadow: inset 3px 0 var(--amber); }
-[data-skin="linear"] .item.blocked:not(:active) { background: var(--bg); }
-[data-skin="linear"] .item .p { font-size: 12px; }
-[data-skin="linear"] .seg-row { padding-bottom: 0; }
-[data-skin="linear"] .seg-row .seg { padding: 0; background: none; }
-[data-skin="linear"] .seg-row .seg button { border-radius: 0; min-height: 40px; }
-[data-skin="linear"] .seg-row .seg button.on { background: none; box-shadow: inset 0 -2px var(--accent); }
-[data-skin="linear"] .index-btn { border: none; padding: 4px 6px; }
-[data-skin="linear"] .tool:not(.open) .tool-mark.ok {
-  border-radius: 50%; background: color-mix(in srgb, var(--green) 12%, var(--bg)); line-height: 16px; width: 16px;
-}
-[data-skin="linear"] .tool.ok:not(.open, .with-images) + .tool.ok:not(.open) .tool-mark.ok { position: relative; }
-[data-skin="linear"] .tool.ok:not(.open, .with-images) + .tool.ok:not(.open) .tool-mark.ok::before {
-  content: ""; position: absolute; left: 50%; bottom: calc(100% + 3px); height: 18px; border-left: 1px solid var(--line);
-}
-[data-skin="linear"] .tool-sum { font-size: 12px; }
 
 /* Gruvbox：暖色终端、等宽命令和带状态色的日志行。 */
 [data-skin="gruvbox"] :is(.lh h2, .ws, .time, .agent-preview, .dh .p, .turn-end) {

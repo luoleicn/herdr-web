@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, fireEvent, cleanup, waitFor } from '@testing-library/preact';
 import { ConfirmSheet } from '../../src/web/components/ConfirmSheet.js';
 import { setLanguage } from '../../src/web/locale.js';
@@ -9,6 +9,7 @@ import type { Dialog } from '../../src/shared/types.js';
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   setLanguage('zh');
   setSkinPreference('classic');
   localStorage.removeItem('herdr-web:language');
@@ -27,7 +28,25 @@ const claudeDialog: Dialog = {
 const noop = async () => {};
 
 describe('ConfirmSheet', () => {
-  it.each(['github', 'classic'] as const)('reviews the original scope before extended approval with %s', async (skin) => {
+  it('shows the target and terminal keys and copies only the original detail in Linear', async () => {
+    setSkinPreference('linear');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const choose = vi.fn(noop);
+    const dialog = { ...claudeDialog, detail: 'npm test -- checkout\n  test scope',
+      options: claudeDialog.options.map((o, i) => ({ ...o, key: String(i + 3) })) };
+    const page = render(<ConfirmSheet dialog={dialog} machine="build-box" cwd="/demo/shop" agentKind="claude"
+      onChoose={choose} onRejectWithMessage={noop} onManual={() => {}} />);
+    expect(page.container.querySelector('.approval-target')?.textContent).toContain('build-box');
+    expect(page.getByText('/demo/shop')).toBeTruthy();
+    expect([...page.container.querySelectorAll('kbd')].map(k => k.textContent)).toEqual(['3', '4', '5']);
+    fireEvent.click(page.getByRole('button', { name: '复制原文' }));
+    await page.findByText('已复制');
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(dialog.detail);
+    expect(choose).not.toHaveBeenCalled();
+  });
+
+  it.each(['github', 'classic', 'linear'] as const)('reviews the original scope before extended approval with %s', async (skin) => {
     setSkinPreference(skin);
     const chosen: string[] = [];
     const page = render(<ConfirmSheet dialog={{ ...claudeDialog, id: 'example' }} agentKind="claude" agentId="agent"

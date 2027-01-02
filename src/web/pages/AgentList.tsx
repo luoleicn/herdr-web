@@ -3,6 +3,7 @@ import type { AgentsSnapshot } from '../../shared/types';
 import { applyFilter, counts, type Filter } from '../agents-view';
 import type { LiveState } from '../live';
 import { AgentCard } from '../components/AgentCard';
+import { MachineLabel } from '../components/ActivityLabels';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { FilterChips } from '../components/FilterChips';
 import { OrderSheet } from '../components/OrderSheet';
@@ -64,7 +65,7 @@ export function AgentList(props: {
       {machines.flatMap((m) => [...applyFilter(m.groups, filter).map((g) => (
         <section key={g.workspaceId}>
           <div class="ws">
-            <span>{g.label}{g.machine && <span class="ws-machine">{g.machine}</span>}</span>
+            <span>{g.label}<MachineLabel machine={g.machine} local /></span>
             <span class="ws-count">
               {g.agents.length}
               <button class="ws-add" aria-label={t('newAgentIn', { workspace: g.label })} onClick={() => navigate(newAgentHash(g.workspaceId))}>+</button>
@@ -82,7 +83,7 @@ export function AgentList(props: {
         </section>
       )), m.state !== 'ok' && (
         <section key={`machine:${m.name}`}>
-          <div class="ws"><span><span class="ws-machine">{m.name}</span></span></div>
+          <div class="ws"><span><MachineLabel machine={m.name} /></span></div>
           <div class="ws-empty" role="status">{t(machineProblems[m.state], { name: m.name })}</div>
         </section>
       )])}

@@ -4,6 +4,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import type { Dialog, DialogOption } from '../../shared/types';
 import { kindName } from '../agents-view';
 import { agentTargetError, ApiError, isStaleAgentError } from '../api';
+import { linearSkin } from '../theme';
+import { StatusMark } from './ActivityLabels';
 
 function optionLabel(option: DialogOption): string {
   if (option.checked !== undefined) return `${option.checked ? '☑' : '☐'} ${option.label}`;
@@ -44,6 +46,41 @@ function Target({ agentKind, machine, cwd }: ApprovalTarget) {
       <div><b>{machine}</b>{machine && agentKind && ' · '}{kindName(agentKind)}</div>
       {cwd && <code>{cwd}</code>}
     </div>
+  );
+}
+
+function ReviewDetail({ detail }: { detail: string }) {
+  const [result, setResult] = useState<'detailCopied' | 'copyFailed' | null>(null);
+  useEffect(() => {
+    if (!result) return;
+    const timer = setTimeout(() => setResult(null), 2400);
+    return () => clearTimeout(timer);
+  }, [result]);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(detail);
+      setResult('detailCopied');
+    } catch {
+      setResult('copyFailed');
+    }
+  }
+  return (
+    <>
+      <div class="review-detail">
+        <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" aria-hidden="true">
+          <path d="m4 5 7 7-7 7M12 19h8" />
+        </svg>
+        <pre class="cmd">{detail}</pre>
+        <button type="button" aria-label={t('copyDetail')} onClick={copy}>
+          <svg width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" aria-hidden="true">
+            {result === 'detailCopied' ? <path d="m4 12 5 5 11-11" /> : <>
+              <rect x="8" y="8" width="13" height="13" rx="3" /><path d="M16 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2" />
+            </>}
+          </svg>
+        </button>
+      </div>
+      {result && <div class="copy-result" role="status">{t(result)}</div>}
+    </>
   );
 }
 
@@ -101,6 +138,7 @@ export function ConfirmSheet(props: ApprovalTarget & {
   const [incomplete, setIncomplete] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const d = props.dialog;
+  const linear = linearSkin.value;
   // 只复核明确的扩大授权。原请求或目标改变后，不能把确认转交给新请求。
   const [grant, setGrant] = useState<{ option: DialogOption; scope: string } | null>(null);
   const scope = useMemo(() => JSON.stringify([props.agentId, props.agentKind, props.machine, props.cwd, d.id, d.title, d.detail]),
@@ -167,16 +205,24 @@ export function ConfirmSheet(props: ApprovalTarget & {
   }
 
   return (
-    <div class="sheet">
+    <div class="sheet approval-sheet">
       <div class="grab" />
       <div class="ask-h">
-        <span class="dot-a">!</span>{t('reviewRequired')}
+        <span class="dot-a">{linear ? <StatusMark state="blocked" /> : '!'}</span>{t('reviewRequired')}
         {d.options.length > 0 && !incomplete && (
-          <button type="button" class="adjust-choice" disabled={busy} onClick={props.onManual}>{t('adjustChoice')}</button>
+          <button type="button" class="adjust-choice" disabled={busy} onClick={props.onManual}>
+            {linear && <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"
+              fill="none" stroke-linecap="round" aria-hidden="true">
+              <rect x="2" y="5" width="20" height="14" rx="2.5" />
+              <path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15.5h8" />
+            </svg>}
+            {t('adjustChoice')}
+          </button>
         )}
       </div>
+      {linear && <Target {...props} />}
       {d.title !== DEFAULT_DIALOG_TITLE && <div class="ask-s">{d.title}</div>}
-      {d.detail && <pre class="cmd">{d.detail}</pre>}
+      {d.detail && (linear ? <ReviewDetail key={d.detail} detail={d.detail} /> : <pre class="cmd">{d.detail}</pre>)}
       {d.options.length > 0 ? (
         <div class="btns">
           {shown.map((o) => (
@@ -201,7 +247,8 @@ export function ConfirmSheet(props: ApprovalTarget & {
                 void run(() => props.onChoose(o.key), () => setSent(true));
               }}
             >
-              {optionLabel(o)}
+              {linear && <kbd aria-hidden="true">{o.key}</kbd>}
+              {linear ? <span>{optionLabel(o)}</span> : optionLabel(o)}
               {grantScope(o) && <small>{grantScope(o)}</small>}
             </button>
           ))}

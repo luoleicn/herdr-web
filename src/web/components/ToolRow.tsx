@@ -4,10 +4,43 @@ import { api, ApiError } from '../api';
 import type { ChatItem, ToolDetails } from '../../shared/types';
 import { ChatImages } from './ChatImages';
 import { DiffView } from './DiffView';
+import { DiffCount, StatusMark } from './ActivityLabels';
+import { linearSkin } from '../theme';
 
 type Tool = Extract<ChatItem, { kind: 'tool' }>;
 
 const MARK: Record<Tool['status'], string> = { ok: '✓', error: '✗', pending: '', unavailable: '—' };
+
+// 只拆开网关生成的「工具名 · 摘要」。原样保留描述、路径和命令。
+function toolSummary(item: Tool) {
+  if (item.resultOnly) return t('toolResult');
+  const prefix = item.name + ' · ';
+  if (!linearSkin.value || !item.summary.startsWith(prefix)) return item.summary;
+  let label = item.name;
+  switch (item.name) {
+    case 'Read': label = t('toolRead'); break;
+    case 'Edit': label = t('toolEdit'); break;
+    case 'Write': label = t('toolWrite'); break;
+    case 'Bash': case 'exec': case 'exec_command': case 'shell': label = t('toolRun'); break;
+  }
+  return <><span class="tool-action">{label}</span> {item.summary.slice(prefix.length)}</>;
+}
+
+function ToolMark({ status, waiting }: { status: Tool['status']; waiting: boolean }) {
+  if (linearSkin.value) {
+    const state = waiting ? 'blocked' : status === 'pending' ? 'working' : status === 'ok' ? 'done'
+      : status === 'error' ? 'error' : 'unknown';
+    const label = status === 'ok' ? 'toolOk' : status === 'error' ? 'toolFailed' : status === 'pending' ? 'running' : 'toolUnavailable';
+    return (
+      <span class={`tool-mark ${waiting ? 'wait' : status}`} role="img" aria-hidden={waiting} aria-label={waiting ? undefined : t(label)}>
+        <StatusMark state={state} />
+      </span>
+    );
+  }
+  if (waiting) return <span class="tool-mark wait" aria-hidden="true">!</span>;
+  if (status === 'pending') return <span class="spin" aria-label={t('running')} />;
+  return <span class={`tool-mark ${status}`} aria-label={status === 'unavailable' ? t('toolUnavailable') : undefined}>{MARK[status]}</span>;
+}
 
 // 只在当前聊天视图内保留最近展开的详情，不写入本地存储。
 export class ToolDetailCache {
@@ -50,7 +83,7 @@ function ToolBody({ item, details }: { item: Tool; details: ToolDetails }) {
   const { input, output, diff } = details;
   return (
     <>
-      {diff?.map((d, i) => <DiffView key={i} diff={d} />)}
+      {diff?.map((d, i) => <DiffView key={i} diff={d} summary={item.resultOnly ? undefined : item.summary} />)}
       {item.resultOnly ? <div class="label">{t('toolEarlier')}</div> : input && (
         <>
           <div class="label">{t('toolInput')}</div>
@@ -106,13 +139,9 @@ export function ToolRow(props: ToolProps) {
   return (
     <div class={`tool ${item.status} ${open ? 'open' : ''}${item.images?.length ? ' with-images' : ''}`} data-item-id={item.id}>
       <button class="tool-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {waiting
-          ? <span class="tool-mark wait" aria-hidden="true">!</span>
-          : item.status === 'pending'
-            ? <span class="spin" aria-label={t('running')} />
-            : <span class={`tool-mark ${item.status}`} aria-label={item.status === 'unavailable' ? t('toolUnavailable') : undefined}>{MARK[item.status]}</span>}
-        <span class="tool-sum mono">{item.resultOnly ? t('toolResult') : item.summary}</span>
-        {counts && <span class="tool-diffn mono">{`+${counts.added} −${counts.removed}`}</span>}
+        <ToolMark status={item.status} waiting={!!waiting} />
+        <span class="tool-sum mono">{toolSummary(item)}</span>
+        {counts && <span class="tool-diffn mono"><DiffCount {...counts} /></span>}
         {waiting && <span class="tool-wait">{t('needsInput')}</span>}
         <svg class="tool-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
       </button>

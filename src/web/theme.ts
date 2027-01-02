@@ -1,4 +1,4 @@
-import { effect, signal } from '@preact/signals';
+import { computed, effect, signal } from '@preact/signals';
 
 const THEMES = ['system', 'light', 'dark'] as const;
 export type ThemePreference = typeof THEMES[number];
@@ -11,6 +11,7 @@ const LIGHT = '#f7f7f9';
 const DARK = '#0b0b0f';
 export const themePreference = signal<ThemePreference>('system');
 export const skinPreference = signal<Skin>('classic');
+export const linearSkin = computed(() => skinPreference.value === 'linear');
 
 function saved<T extends string>(key: string, choices: readonly [T, ...T[]]): T {
   try {

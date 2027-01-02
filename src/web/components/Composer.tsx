@@ -47,6 +47,7 @@ export function Composer(props: {
   disabled?: boolean;
   /** agent 给出的下一句建议。输入框空着时代替提示文字，点发送键先填进来，再点一次才发出。 */
   suggestion?: string;
+  sideAction?: { label: string; hint?: string; run(): void };
   /** 有附件时第二个参数是附件 id；只有附件时文字可以为空。 */
   onSend(text: string, attachments?: string[]): Promise<void>;
   onInterrupt(): Promise<void>;
@@ -363,6 +364,17 @@ export function Composer(props: {
           {/* 多行输入框的提示文字过长时不能显示省略号，所以建议另放一层；提示文字仍留给读屏 */}
           {offer && <span class="offer" aria-hidden="true">{offer}</span>}
         </div>
+        {props.sideAction && (
+          <button type="button" class="composer-side" disabled={busy || !!props.disabled || !!props.sideAction.hint}
+            title={props.sideAction.hint} onClick={props.sideAction.run}>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"
+              stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <circle cx="6" cy="5" r="2.4" /><circle cx="6" cy="19" r="2.4" /><circle cx="18" cy="7" r="2.4" />
+              <path d="M6 7.4v9.2M6 16c0-5 12-1 12-6.6" />
+            </svg>
+            {props.sideAction.label}
+          </button>
+        )}
         <SendButton
           disabled={busy || props.disabled === true || uploading || (!text.trim() && !items.length)}
           suggestion={offer}

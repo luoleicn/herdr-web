@@ -8,7 +8,9 @@ import type { AgentContext } from '../use-agent-chat';
 import { useAgentTerminal } from '../use-agent-terminal';
 import { useApproval } from '../use-approval';
 import { activity, pendingInputs, snapshot, suggestion } from '../state';
-import { kindName, statusLabel } from '../agents-view';
+import { kindName } from '../agents-view';
+import { AgentStatusLabel, DiffCount, MachineLabel } from '../components/ActivityLabels';
+import { linearSkin } from '../theme';
 import { navigate } from '../router';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { ChatView } from '../components/ChatView';
@@ -205,17 +207,21 @@ export function AgentDetail(props: AgentContext) {
   const counts = kind === 'agy' ? null : editCounts(store.items.value, store.before.value, store.trimmed.value, store.tailDropped.value);
   const showChanges = isLaunchKind(kind) && !reason && !review && !awaitingChat && loadState === 'ready';
   const edited = showChanges && counts?.files ? counts : null;
+  const linear = linearSkin.value;
   const footer = useMemo(() => {
     if (working) return <WorkingBubble activity={details} />;
     if (!edited) return null;
     return (
       <button type="button" class="changes-card" onClick={() => setChangesOpen(true)}>
-        <span>{t('changesEntry', { files: edited.files })}</span>
-        <span class="n mono">{`+${edited.added} −${edited.removed}`}</span>
+        {linear && <svg width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" aria-hidden="true">
+          <rect x="5" y="2" width="14" height="20" rx="3" /><path d="M9 8h6M12 5v6m-3 5h6" />
+        </svg>}
+        <span>{t(edited.files === 1 ? 'changesEntryOne' : 'changesEntry', { files: edited.files })}</span>
+        <span class="n mono"><DiffCount added={edited.added} removed={edited.removed} /></span>
         <span class="go">{t('changesView')}</span>
       </button>
     );
-  }, [working, details, edited?.files, edited?.added, edited?.removed]);
+  }, [working, details, edited?.files, edited?.added, edited?.removed, linear]);
 
   return (
     <div class="detail" {...press.handlers}>
@@ -242,14 +248,10 @@ export function AgentDetail(props: AgentContext) {
               ) : <span class="detail-agent">{agent ? name : t('agentGone')}</span>}
               {agent?.cwdName && <span class="detail-cwd">{` · ${agent.cwdName}`}</span>}
             </span>
-            {machine && <span class="ws-machine">{machine}</span>}
+            <MachineLabel machine={machine} />
           </div>
         </div>
-        {agent && (
-          <span class={`pill ${agent.recentlyDone ? 'done' : agent.status}`}>
-            {agent.recentlyDone ? t('recentlyDone') : statusLabel(agent.status)}
-          </span>
-        )}
+        {agent && <AgentStatusLabel variant="pill" agent={agent} />}
         {press.enabled && (
           <button type="button" class="chat-more" aria-label={t('chatActions')} aria-haspopup="dialog"
             aria-expanded={press.origin?.source === 'header'} onClick={(e) => press.open('header', e.currentTarget)}>
@@ -366,7 +368,7 @@ export function AgentDetail(props: AgentContext) {
             onRegisterActivePrompt={registerActivePrompt}
             onReload={reload}
             onAtBottom={() => store.followLive()}
-            footer={footer}
+            footer={linear && dialog ? null : footer}
             onLoadOlder={loadOlder}
           />
         ) : (
@@ -434,6 +436,9 @@ export function AgentDetail(props: AgentContext) {
                 key={draftKey}
                 placeholder={thread === 'side' ? t('sideMessage') : t('messageAgent', { name })}
                 suggestion={nextLine}
+                sideAction={linear && press.enabled && (kind === 'claude' || kind === 'codex') ? {
+                  label: t(side ? 'backToMain' : 'sideChat'), hint: switchHint, run: switchChat,
+                } : undefined}
                 working={working}
                 disabled={loadState === 'loading' || sendingAction || !!switching || !!question?.current}
                 onSend={send}

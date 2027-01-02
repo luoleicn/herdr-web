@@ -6,10 +6,12 @@ import { api, ApiError, OfflineError } from '../../src/web/api.js';
 import { handleServerMsg, screen } from '../../src/web/state.js';
 import type { AgentStatus, UsageSnapshot } from '../../src/shared/types.js';
 import { summary } from './fixtures.js';
+import { setSkinPreference } from '../../src/web/theme.js';
 
 const paneId = 'w1:p1';
 afterEach(() => {
   cleanup();
+  setSkinPreference('classic');
   window.getSelection()?.removeAllRanges();
   localStorage.clear();
   screen.value = null;
@@ -57,6 +59,25 @@ function hold(el: HTMLElement) {
 }
 
 describe('mobile chat actions', () => {
+  it('switches from the Linear composer without sending the main draft', async () => {
+    setSkinPreference('linear');
+    const { page, chat, prompt } = await open('codex');
+    const change = vi.spyOn(api, 'switchCodexChat').mockResolvedValue({ ok: true });
+    const original = await chat.mock.results[0]!.value;
+    fireEvent.input(page.getByRole('textbox'), { target: { value: 'sample draft' } });
+    chat.mockResolvedValue({ mode: 'chat', items: [], before: null, end: 50, transcriptId: 'side', codexThread: 'side', agentId: 'other' });
+    fireEvent.click(page.getByRole('button', { name: '侧边对话' }));
+    await page.findByPlaceholderText('发到侧边对话…');
+    expect(change).toHaveBeenCalledExactlyOnceWith(paneId, 'side', 'agent');
+    chat.mockResolvedValue(original);
+    fireEvent.click(page.getByRole('button', { name: '返回主对话' }));
+    await page.findByText('fixture text');
+    expect((page.getByRole('textbox') as HTMLTextAreaElement).value).toBe('sample draft');
+    expect(prompt).not.toHaveBeenCalled();
+    act(() => setSkinPreference('github'));
+    expect(page.container.querySelector('.composer-side')).toBeNull();
+  });
+
   it('offers the same actions from the header and a long press without fetching model or usage data', async () => {
     const models = vi.spyOn(api, 'models');
     const { page, box, prompt, query } = await open('codex', 'working');

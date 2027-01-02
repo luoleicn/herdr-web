@@ -1,7 +1,7 @@
 import { memo } from 'preact/compat';
 import type { AgentSummary } from '../../shared/types';
-import { relativeTime, statusLabel, turnDuration, turnLine } from '../agents-view';
-import { t } from '../locale';
+import { relativeTime, turnDuration, turnLine } from '../agents-view';
+import { AgentStatusLabel } from './ActivityLabels';
 import { agentHash, navigate } from '../router';
 import { AgentIcon } from './AgentIcon';
 import { CodexThreadLabel } from './CodexThreadLabel';
@@ -25,9 +25,7 @@ export const AgentCard = memo(function AgentCard(props: { agent: AgentSummary; n
           <span class="time">{time}</span>
         </div>
         <div class="p">
-          <span class={`st ${status}`}>
-            {a.recentlyDone ? t('recentlyDone') : statusLabel(a.status)}
-          </span>
+          <AgentStatusLabel variant="st" agent={a} />
           {detail && <> · <span class="agent-preview">{detail}</span></>}
         </div>
       </div>
