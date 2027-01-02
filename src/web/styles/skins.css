@@ -38,10 +38,6 @@
 .sample-kindle i { padding: 0; height: 2px; min-height: 0; width: 82%; background: currentColor; opacity: .45; }
 .sample-kindle i:last-child { width: 51%; }
 .sample-kindle i::before, .sample-kindle i::after { display: none; }
-.sample-github { --sample-bg: #f6f8fa; --sample-ink: #0969da; gap: 2px; }
-.sample-github i { border: 1px solid #8998aa66; height: 13px; }
-.sample-github i::before { border: 1px solid #26954c; background: none; border-radius: 50%; width: 5px; height: 5px; }
-.sample-github i:last-child::before { border-color: #9865db; }
 .sample-notion { --sample-bg: #fff; --sample-ink: #8c8b88; }
 .sample-notion i::before { width: 16px; height: 8px; opacity: .55; }
 .sample-notion i:first-child { margin-bottom: 3px; }
@@ -56,7 +52,6 @@
 [data-theme="dark"] .sample-gruvbox i:nth-child(2) { color: #83a598; }
 [data-theme="dark"] .sample-gruvbox i:last-child { color: #b8bb26; }
 [data-theme="dark"] .sample-kindle { --sample-bg: #262420; color: #eee8d9; }
-[data-theme="dark"] .sample-github { --sample-bg: #0d1117; --sample-ink: #58a6ff; }
 [data-theme="dark"] .sample-notion { --sample-bg: #191919; }
 [data-theme="dark"] .sample-notion i:first-child::after { background: #efefee; }
 
@@ -103,19 +98,6 @@
   --sheet: #2b2925; --seg-on: #504b42; --accent: #e4c69e; --accent-solid: #e7deca; --accent-fg: #28251e;
   --code: #332f29; --code-fg: #d4c9b6; --amber: #ffbe71; --green: #8ec49e; --blue: #9cbfe1;
 }
-:root[data-skin="github"] {
-  --bg-light: #ffffff; --bg-dark: #0d1117;
-  --text: #1f2328; --muted: #59636e; --line: #d1d9e0; --card2: #eaeef2; --sheet: #fff;
-  --accent: #0969da; --accent-solid: #1f7f37; --me: #eff8ff; --me-fg: var(--text);
-  --code: #f6f8fa; --code-fg: #24292f; --amber: #834a08; --amber-bg: #fff1c2;
-  --green: #1a7f37; --blue: #0969da; --red: #cf222e; --control-radius: 7px;
-}
-:root[data-skin="github"][data-theme="dark"] {
-  --text: #e6edf3; --muted: #a3aeb9; --line: #333b45; --card: #0d1117; --card2: #212830;
-  --sheet: #161b22; --seg-on: #343d48; --accent: #79c0ff; --accent-solid: #1f7f37; --me: #102035;
-  --code: #161b22; --code-fg: #d7e0ea; --amber: #ffcd75; --amber-bg: #3b2c16;
-  --green: #56d364; --blue: #79c0ff; --red: #ff8182;
-}
 :root[data-skin="notion"] {
   --bg-light: #ffffff; --bg-dark: #191919;
   --text: #37352f; --muted: #6b6965; --line: #e6e5e2; --card2: #efefed;
@@ -147,22 +129,16 @@
 :is([data-skin="linear"], [data-skin="gruvbox"], [data-skin="kindle"], [data-skin="notion"]) .me {
   border-left: 3px solid var(--accent); border-radius: 0;
 }
-:is([data-skin="linear"], [data-skin="github"], [data-skin="notion"]) .chips {
+:is([data-skin="linear"], [data-skin="notion"]) .chips {
   padding-bottom: 0; border-bottom: 1px solid var(--line);
 }
-:is([data-skin="linear"], [data-skin="github"], [data-skin="notion"]) .chip {
+:is([data-skin="linear"], [data-skin="notion"]) .chip {
   min-height: 44px; padding: 0 10px; border: 0; border-radius: 0;
 }
-:is([data-skin="linear"], [data-skin="github"], [data-skin="notion"]) .chip.on {
+:is([data-skin="linear"], [data-skin="notion"]) .chip.on {
   color: var(--text); background: none; font-weight: 600; box-shadow: inset 0 -2px var(--tab-mark, var(--accent));
 }
-:is([data-skin="linear"], [data-skin="github"], [data-skin="notion"]) .item .sd { display: none; }
-:is([data-skin="github"], [data-skin="notion"]) .st {
-  display: inline-block; font-size: 12px; line-height: 20px; padding: 0 7px; border-radius: 12px;
-  background: color-mix(in srgb, currentColor 12%, transparent);
-}
-:is([data-skin="github"], [data-skin="notion"]) .st.blocked { background: var(--amber-bg); }
-:is([data-skin="github"], [data-skin="notion"]) .item.blocked:not(:active) { background: none; }
+:is([data-skin="linear"], [data-skin="notion"]) .item .sd { display: none; }
 
 /* Linear：紧凑分区、扁平标签和工具时间线。 */
 [data-skin="linear"] .lh h2 { font-size: 25px; letter-spacing: -.75px; }
@@ -232,25 +208,6 @@
 [data-skin="kindle"] .ai pre { line-height: 1.55; }
 [data-skin="kindle"] .ai a { text-decoration: underline; text-underline-offset: 3px; }
 
-/* GitHub：工作区标题和任务共用边框，文件改动在工具内容中高亮。 */
-[data-skin="github"] .chips { --tab-mark: #f78166; }
-[data-skin="github"] .chip em { background: var(--card2); font-size: 12px; padding: 1px 6px; border-radius: 12px; }
-[data-skin="github"] .agent-home > section { margin: 14px 16px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-[data-skin="github"] .ws { background: var(--code); color: var(--accent); padding: 11px 16px 11px 12px; font-size: 14px; }
-[data-skin="github"] .ws-count { color: var(--muted); }
-[data-skin="github"] .ws-machine { border: 1px solid var(--line); background: none; border-radius: 14px; color: var(--muted); }
-[data-skin="github"] .ws-empty { padding: 12px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-[data-skin="github"] .agent-home > section > .list { margin: 0; border-radius: 0; border: 0; border-top: 1px solid var(--line); }
-[data-skin="github"] .item .ic { width: 24px; height: 24px; border-radius: 50%; }
-[data-skin="github"] .item .p { margin-top: 5px; }
-[data-skin="github"] .me { border-radius: 7px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent); }
-[data-skin="github"] .tool.open .tool-head { background: var(--code); margin-inline: -10px; padding-inline: 10px; width: calc(100% + 20px); border-radius: 7px 7px 0 0; border-bottom: 1px solid var(--line); }
-[data-skin="github"] .tool.open .tool-body { padding-top: 8px; }
-[data-skin="github"] .tool-diffn { color: var(--text); }
-[data-skin="github"] .hunk { box-shadow: var(--edge); }
-[data-skin="github"] .dl.add { color: var(--green); }
-[data-skin="github"] .dl.del { color: var(--red); }
-
 /* Notion：文档式标题、数据库状态标签、引用和行内代码。 */
 [data-skin="notion"] .chips { --tab-mark: var(--text); }
 [data-skin="notion"] .ws { color: var(--text); font-weight: 700; font-size: 19px; letter-spacing: -.4px; padding-top: 16px; }
@@ -261,7 +218,12 @@
 [data-skin="notion"] .ws-count { font-size: 13px; font-weight: 400; color: var(--muted); }
 [data-skin="notion"] .item { padding: 13px 4px; border-top: 1px solid var(--line); }
 [data-skin="notion"] .item .ic { width: 20px; height: 20px; border-radius: 5px; margin-top: 2px; }
-[data-skin="notion"] .st { border-radius: 4px; padding-inline: 6px; font-weight: 500; }
+[data-skin="notion"] .st {
+  display: inline-block; font-size: 12px; line-height: 20px; padding: 0 6px; border-radius: 4px; font-weight: 500;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+[data-skin="notion"] .st.blocked { background: var(--amber-bg); }
+[data-skin="notion"] .item.blocked:not(:active) { background: none; }
 [data-skin="notion"] .st::before { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 5px 2px 0; border-radius: 50%; background: currentColor; }
 [data-skin="notion"] .item .p { margin-top: 5px; }
 [data-skin="notion"] .item.blocked .agent-preview,

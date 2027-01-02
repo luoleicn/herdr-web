@@ -4,7 +4,7 @@ import { api, AuthError, UNAUTHORIZED_EVENT, type Me } from './api';
 import { parseRoute, navigate, type Route } from './router';
 import { Login } from './pages/Login';
 import { Enroll } from './pages/Enroll';
-import { AgentList } from './pages/AgentList';
+import { AgentList, type HomePosition } from './pages/AgentList';
 import { loadDetail } from './lazy-modules';
 import type { AgentContext } from './use-agent-chat';
 import { ensureLive, liveState, snapshot, stopLive } from './state';
@@ -76,6 +76,7 @@ function useRoute(): Route {
 
 export function App() {
   const route = useRoute();
+  const home = useRef<HomePosition>({ filter: 'all', top: 0 });
   const [me, setMe] = useState<MeState>({ status: 'loading' });
   const [logoutState, setLogoutState] = useState<'pending' | 'failed' | null>(() => pendingLogout() ? 'failed' : null);
   const meRequest = useRef(0);
@@ -83,6 +84,7 @@ export function App() {
   const signedInBefore = useRef(wasSignedIn());
 
   function setSignedIn(signedIn: boolean) {
+    if (!signedIn) home.current = { filter: 'all', top: 0 };
     signedInBefore.current = signedIn;
     rememberSignedIn(signedIn);
   }
@@ -218,6 +220,7 @@ export function App() {
   }
   return (
     <AgentList
+      position={home.current}
       snapshot={snapshot.value}
       live={liveState.value}
       displayName={me.me.displayName}

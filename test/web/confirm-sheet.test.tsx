@@ -3,12 +3,14 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { render, fireEvent, cleanup, waitFor } from '@testing-library/preact';
 import { ConfirmSheet } from '../../src/web/components/ConfirmSheet.js';
 import { setLanguage } from '../../src/web/locale.js';
+import { setSkinPreference } from '../../src/web/theme.js';
 import { KeyBar } from '../../src/web/components/KeyBar.js';
 import type { Dialog } from '../../src/shared/types.js';
 
 afterEach(() => {
   cleanup();
   setLanguage('zh');
+  setSkinPreference('classic');
   localStorage.removeItem('herdr-web:language');
 });
 
@@ -25,6 +27,51 @@ const claudeDialog: Dialog = {
 const noop = async () => {};
 
 describe('ConfirmSheet', () => {
+  it.each(['ios', 'classic'] as const)('reviews the original scope before extended approval with %s', async (skin) => {
+    setSkinPreference(skin);
+    const chosen: string[] = [];
+    const page = render(<ConfirmSheet dialog={{ ...claudeDialog, id: 'example' }} agentKind="claude" agentId="agent"
+      machine="lab" cwd="/demo" onChoose={async k => void chosen.push(k)} onRejectWithMessage={noop} onManual={() => {}} />);
+    const options = [...page.container.querySelectorAll<HTMLButtonElement>('.btns button')];
+    expect(options.map(b => b.dataset.key)).toEqual(['1', '2', '3']);
+    fireEvent.click(options[1]!);
+    expect(chosen).toEqual([]);
+    const dialog = page.getByRole('dialog');
+    expect(dialog.textContent).toContain(claudeDialog.options[1]!.label);
+    expect(dialog.textContent).toContain('lab');
+    expect(dialog.textContent).toContain('/demo');
+    fireEvent.click(page.getByText('返回'));
+    expect(chosen).toEqual([]);
+    expect(page.queryByRole('dialog')).toBeNull();
+    fireEvent.click(options[1]!);
+    fireEvent.click(page.getByText('确认授权'));
+    await page.findByText('已发送，等待 agent 继续…');
+    expect(chosen).toEqual(['2']);
+  });
+
+  it('discards the confirmation if a request, target or permission scope changes', () => {
+    const chosen: string[] = [];
+    const original = { ...claudeDialog, id: 'first' };
+    const view = (dialog: Dialog, agentId: string) => (
+      <ConfirmSheet dialog={dialog} agentId={agentId} agentKind="claude" onChoose={async k => void chosen.push(k)}
+        onRejectWithMessage={noop} onManual={() => {}} />
+    );
+    const page = render(view(original, 'a'));
+    for (const changed of [
+      view({ ...original, id: 'second' }, 'a'),
+      view(original, 'b'),
+      view({ ...original, options: original.options.map(o => ({ ...o, label: 'New scope' })) }, 'a'),
+    ]) {
+      fireEvent.click(page.getByText('允许，以后不再问'));
+      expect(page.getByRole('dialog')).toBeTruthy();
+      page.rerender(changed);
+      expect(page.queryByRole('dialog')).toBeNull();
+      page.rerender(view(original, 'a'));
+      expect(page.queryByRole('dialog')).toBeNull();
+    }
+    expect(chosen).toEqual([]);
+  });
+
   it('sheet zh labels', async () => {
     const chosen: string[] = [];
     const { container, getByText } = render(

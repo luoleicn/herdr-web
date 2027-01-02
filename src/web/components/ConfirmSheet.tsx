@@ -1,9 +1,10 @@
 import { language, t } from '../locale';
 import { DEFAULT_DIALOG_TITLE } from '../../shared/generated-copy';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Dialog, DialogOption } from '../../shared/types';
 import { kindName } from '../agents-view';
 import { agentTargetError, ApiError, isStaleAgentError } from '../api';
+import { skinPreference } from '../theme';
 
 function optionLabel(option: DialogOption): string {
   if (option.checked !== undefined) return `${option.checked ? '☑' : '☐'} ${option.label}`;
@@ -31,9 +32,56 @@ const ROLE_CLASS: Record<DialogOption['role'], string> = {
 // 已发送却迟迟等不到画面变化（例如实时连接断了）：过一会儿把选项放回来，不让卡片一直停在「已发送」
 const SENT_TIMEOUT_MS = 8000;
 
-export function ConfirmSheet(props: {
-  dialog: Dialog;
+interface ApprovalTarget {
   agentKind: string;
+  agentId?: string | null;
+  machine?: string;
+  cwd?: string;
+}
+
+function Target({ agentKind, machine, cwd, action }: ApprovalTarget & { action?: string }) {
+  return (
+    <div class="approval-target">
+      <div><b>{machine}</b>{machine && agentKind && ' · '}{kindName(agentKind)}{action && ` · ${action}`}</div>
+      {cwd && <code>{cwd}</code>}
+    </div>
+  );
+}
+
+function GrantReview(props: {
+  target: ApprovalTarget;
+  option: DialogOption;
+  onCancel(): void;
+  onConfirm(): void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    if (el.showModal) el.showModal();
+    else el.setAttribute('open', '');
+    el.querySelector('button')?.focus({ preventScroll: true });
+    return () => { el.close?.(); };
+  }, []);
+  return (
+    <dialog ref={ref} class="grant-review" aria-labelledby="grant-title" aria-describedby="grant-original"
+      onCancel={(e) => { e.preventDefault(); props.onCancel(); }}
+      onClick={(e) => { if (e.target === e.currentTarget) props.onCancel(); }}>
+      <div>
+        <h2 id="grant-title">{t('grantReview')}</h2>
+        <Target {...props.target} />
+        <div class="grant-label">{t('grantOriginal')}</div>
+        <pre class="cmd" id="grant-original">{props.option.label}</pre>
+        <div class="grant-actions">
+          <button type="button" class="btn sec" onClick={props.onCancel}>{t('back')}</button>
+          <button type="button" class="btn pri" onClick={props.onConfirm}>{t('grantConfirm')}</button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
+export function ConfirmSheet(props: ApprovalTarget & {
+  dialog: Dialog;
   onChoose(key: string): Promise<void>;
   /** 用自己的话回答（填进选择题的「Type something.」）。 */
   onAnswer?(key: string, text: string): Promise<void>;
@@ -54,11 +102,25 @@ export function ConfirmSheet(props: {
   const [incomplete, setIncomplete] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const d = props.dialog;
+  const ios = skinPreference.value === 'ios';
+  const title = d.title === DEFAULT_DIALOG_TITLE ? '' : d.title;
+  const shortTitle = ios && /^[\w.-]{1,16}$/.test(title);
+  // 只复核明确的扩大授权。原请求或目标改变后，不能把确认转交给新请求。
+  const [grant, setGrant] = useState<{ option: DialogOption; scope: string } | null>(null);
+  const scope = useMemo(() => JSON.stringify([props.agentId, props.agentKind, props.machine, props.cwd, d.id, d.title, d.detail]),
+    [props.agentId, props.agentKind, props.machine, props.cwd, d.id, d.title, d.detail]);
+  const reviewing = grant?.scope === scope && d.options.find(o =>
+    o.role === 'allow_session' && o.checked === undefined && o.key === grant.option.key && o.label === grant.option.label);
+  useLayoutEffect(() => {
+    if (grant && !reviewing) setGrant(null);
+  }, [grant, reviewing]);
   // 单选题的自填项使用回答接口，多选题的补充文字随勾选一起提交。
   const typed = !d.multiSelect && props.onAnswer ? d.options.find((o) => o.role === 'input') : undefined;
   const shown = d.multiSelect ? d.options.filter((o) => o.role !== 'input') : d.options;
   const multi = d.multiSelect && props.onSubmit ? props.onSubmit : undefined;
   const multiInput = Boolean(multi && d.options.some((o) => o.role === 'input' && o.checked !== undefined));
+  const placeholder = multi ? t('extraAnswer') : typed ? t('typeAnswer')
+    : ios ? t('suggestAlternative') : t('askAlternative', { name: kindName(props.agentKind || 'agent') });
   // 选择题的输入框只有一行：换行和制表符并成空格
   const oneLine = () => text.replace(/\s+/g, ' ').trim();
   function submitMulti() {
@@ -111,7 +173,7 @@ export function ConfirmSheet(props: {
   }
 
   return (
-    <div class="sheet">
+    <div class="sheet approval">
       <div class="grab" />
       <div class="ask-h">
         <span class="dot-a">!</span>{t('reviewRequired')}
@@ -119,7 +181,8 @@ export function ConfirmSheet(props: {
           <button type="button" class="adjust-choice" disabled={busy} onClick={props.onManual}>{t('adjustChoice')}</button>
         )}
       </div>
-      {d.title !== DEFAULT_DIALOG_TITLE && <div class="ask-s">{d.title}</div>}
+      {ios && <Target {...props} action={shortTitle ? title : undefined} />}
+      {title && !shortTitle && <div class="ask-s">{title}</div>}
       {d.detail && <pre class="cmd">{d.detail}</pre>}
       {d.options.length > 0 ? (
         <div class="btns">
@@ -128,6 +191,8 @@ export function ConfirmSheet(props: {
               class={`${ROLE_CLASS[o.role]} ${o.role === 'allow' ? 'wide' : ''}`}
               disabled={busy}
               title={o.label}
+              data-key={o.key}
+              aria-haspopup={o.role === 'allow_session' ? 'dialog' : undefined}
               onClick={() => {
                 // 「自己输入回答」：在下面的输入框里写，发出时替你选中这一项并填进去
                 if (o.role === 'input') {
@@ -136,6 +201,10 @@ export function ConfirmSheet(props: {
                 }
                 // 多选题点一下只切换勾选，选项留在卡片上，最后点「提交」
                 if (o.checked !== undefined) return void run(() => props.onChoose(o.key));
+                if (o.role === 'allow_session') {
+                  setGrant({ option: o, scope });
+                  return;
+                }
                 void run(() => props.onChoose(o.key), () => setSent(true));
               }}
             >
@@ -154,6 +223,11 @@ export function ConfirmSheet(props: {
           {t('adjustChoice')}
         </button>
       )}
+      {reviewing && <GrantReview target={props} option={reviewing} onCancel={() => setGrant(null)}
+        onConfirm={() => {
+          setGrant(null);
+          void run(() => props.onChoose(reviewing.key), () => setSent(true));
+        }} />}
       {error ? (
         <div key="sheet-error" class="comp-error" role="alert">
           <span>{error}</span>
@@ -175,7 +249,7 @@ export function ConfirmSheet(props: {
             ref={input}
             class="field-in"
             rows={1}
-            placeholder={multi ? t('extraAnswer') : typed ? t('typeAnswer') : t('askAlternative', { name: kindName(props.agentKind || 'agent') })}
+            placeholder={placeholder}
             value={text}
             onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
           />

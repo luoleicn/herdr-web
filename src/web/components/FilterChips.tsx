@@ -12,7 +12,7 @@ export function FilterChips(props: { value: Filter; counts: Record<Filter, numbe
   return (
     <div class="chips">
       {ITEMS.map(([f, label]) => (
-        <button class={`chip ${props.value === f ? 'on' : ''}`} onClick={() => props.onChange(f)}>
+        <button class={`chip ${props.value === f ? 'on' : ''}`} aria-pressed={props.value === f} onClick={() => props.onChange(f)}>
           {t(label)}
           <em>{props.counts[f]}</em>
         </button>

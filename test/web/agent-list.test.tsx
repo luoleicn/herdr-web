@@ -177,7 +177,7 @@ describe('agent list ui', () => {
       fireEvent.click(getByRole('button', { name: '深色' }));
       const picker = within(getByRole('group', { name: '界面皮肤' }));
       const options = picker.getAllByRole('button');
-      expect(options.map((button) => button.textContent)).toEqual(['经典', 'Linear', 'Gruvbox', 'Kindle', 'GitHub', 'Notion']);
+      expect(options.map((button) => button.textContent)).toEqual(['经典', 'Linear', 'Gruvbox', 'Kindle', 'iOS', 'Notion']);
       expect(picker.getByRole('button', { pressed: true })).toBe(options[0]);
       for (const button of options.slice(1)) {
         fireEvent.click(button);
@@ -185,10 +185,11 @@ describe('agent list ui', () => {
         expect(root.dataset.skin).toBe(button.textContent!.toLowerCase());
         expect(root.dataset.theme).toBe('dark');
       }
+      fireEvent.click(picker.getByRole('button', { name: 'iOS' }));
       fireEvent.click(getByRole('button', { name: 'English' }));
       expect(getByRole('group', { name: 'Skin' })).toBeTruthy();
       expect(picker.getByRole('button', { name: 'Classic', pressed: false })).toBeTruthy();
-      expect(picker.getByRole('button', { name: 'Notion', pressed: true })).toBeTruthy();
+      expect(picker.getByRole('button', { name: 'iOS', pressed: true })).toBeTruthy();
       fireEvent.click(getByRole('button', { name: 'Close' }));
       expect(container.querySelectorAll('.item')).toHaveLength(1);
       expect(container.querySelector('.item.blocked')).toBe(card);
