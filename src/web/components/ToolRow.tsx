@@ -7,6 +7,18 @@ import { DiffView } from './DiffView';
 
 type Tool = Extract<ChatItem, { kind: 'tool' }>;
 
+function toolLabel(item: Tool) {
+  if (item.resultOnly || !item.name || item.summary.startsWith(item.name)) return '';
+  switch (item.name) {
+    case 'Read': return t('readTool');
+    case 'Edit': case 'MultiEdit': return t('editTool');
+    case 'Write': return t('writeTool');
+    case 'Grep': case 'Glob': return t('findTool');
+    case 'Bash': case 'Shell': return t('runTool');
+    default: return item.name;
+  }
+}
+
 const MARK: Record<Tool['status'], string> = { ok: '✓', error: '✗', pending: '', unavailable: '—' };
 
 // 只在当前聊天视图内保留最近展开的详情，不写入本地存储。
@@ -39,6 +51,7 @@ export class ToolDetailCache {
 
 interface ToolProps {
   item: Tool;
+  timeline?: boolean;
   paneId: string;
   /** 停在确认框上，还没有执行 */
   waiting?: boolean;
@@ -101,6 +114,7 @@ export function ToolRow(props: ToolProps) {
   const [open, setOpen] = useState(false);
   const item = props.item;
   const waiting = props.waiting && item.status === 'pending';
+  const label = props.timeline && toolLabel(item);
   const diff = item.diff?.length ? item.diff : null;
   const counts = diff && { added: diff.reduce((n, d) => n + d.added, 0), removed: diff.reduce((n, d) => n + d.removed, 0) };
   return (
@@ -111,8 +125,11 @@ export function ToolRow(props: ToolProps) {
           : item.status === 'pending'
             ? <span class="spin" aria-label={t('running')} />
             : <span class={`tool-mark ${item.status}`} aria-label={item.status === 'unavailable' ? t('toolUnavailable') : undefined}>{MARK[item.status]}</span>}
+        {label && <span class="tool-label">{label}</span>}
         <span class="tool-sum mono">{item.resultOnly ? t('toolResult') : item.summary}</span>
-        {counts && <span class="tool-diffn mono">{`+${counts.added} −${counts.removed}`}</span>}
+        {counts && <span class="tool-diffn mono">{props.timeline
+          ? <><span>+{counts.added}</span> <span>−{counts.removed}</span></>
+          : `+${counts.added} −${counts.removed}`}</span>}
         {waiting && <span class="tool-wait">{t('needsInput')}</span>}
         <svg class="tool-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
       </button>

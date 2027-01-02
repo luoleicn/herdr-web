@@ -6,6 +6,7 @@ import { initTheme } from './theme';
 import './styles/tokens.css';
 import './styles/app.css';
 import './styles/skins.css';
+import './styles/ios.css';
 
 openListOnColdStart();
 initLanguage();

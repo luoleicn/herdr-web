@@ -9,6 +9,8 @@ import { renderMarkdown, renderMessageText } from '../markdown';
 import { turnEnds, type TurnEnd } from '../turn-ends';
 import { ToolDetailCache, ToolRow } from './ToolRow';
 import { ChatImages } from './ChatImages';
+import { AgentIcon } from './AgentIcon';
+import { kindName } from '../agents-view';
 
 const AssistantMessage = memo(({ id, markdown }: { id?: string; markdown: string }) => (
   <div class="ai" data-item-id={id} dangerouslySetInnerHTML={{ __html: renderMarkdown(markdown) }} />
@@ -232,6 +234,7 @@ export function waitingTool(items: ChatItem[]): string | null {
 
 export function ChatView(props: {
   paneId: string;
+  speaker?: string;
   items: ChatItem[];
   pinnedQuestion?: string;
   before: number | null;
@@ -268,6 +271,7 @@ export function ChatView(props: {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [flashId, setFlashId] = useState<string | null>(null);
+  const [away, setAway] = useState(false);
   const pending = useRef(false);
   const anchor = useRef<ScrollAnchor | null>(null);
   const stick = useRef(true);
@@ -328,7 +332,8 @@ export function ChatView(props: {
         const boxRect = el.getBoundingClientRect();
         const nodeRect = node.getBoundingClientRect();
         if (nodeRect.height > 0 || nodeRect.top !== boxRect.top) {
-          el.scrollTop = Math.max(0, el.scrollTop + (nodeRect.top - boxRect.top) - 10);
+          // iOS 工具栏下缘覆盖 16px，索引跳转后第一行也要完整露出。
+          el.scrollTop = Math.max(0, el.scrollTop + (nodeRect.top - boxRect.top) - (props.speaker ? 26 : 10));
         } else if (typeof node.scrollIntoView === 'function') {
           node.scrollIntoView({ block: 'start' });
         }
@@ -396,6 +401,7 @@ export function ChatView(props: {
     const el = box.current;
     if (!el) return;
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (props.speaker) setAway(!stick.current);
     if (stick.current) props.onAtBottom?.();
     if (anchor.current) anchor.current = captureAnchor(el, anchor.current.before);
     if (suppressTopLoad.current) {
@@ -406,6 +412,7 @@ export function ChatView(props: {
   }
 
   let lastDivider = '';
+  let showSpeaker = true;
   return (
     <div class="msgs" ref={box} onScroll={onScroll} onTouchStart={onUserInteract} onWheel={onUserInteract} onPointerDown={onUserInteract}>
       {props.before !== null && <button class="div" disabled={loading} onClick={() => void loadOlder()}>{loading ? t('loading') : t('loadEarlier')}</button>}
@@ -414,6 +421,8 @@ export function ChatView(props: {
       {props.trimmed && <button class="div" onClick={props.onReload}>{t('chatTrimmed')}</button>}
       {props.items.map((it) => {
         if (it.id === props.pinnedQuestion) return null;
+        const byline = props.speaker && showSpeaker && it.kind !== 'user' && it.kind !== 'compact';
+        if (it.kind !== 'compact') showSpeaker = it.kind === 'user';
         const label = it.kind === 'user' ? timeLabel(it.ts) : '';
         const divider = label && label !== lastDivider ? label : '';
         if (divider) lastDivider = divider;
@@ -423,6 +432,13 @@ export function ChatView(props: {
         return (
           <Fragment key={it.id}>
             {divider && <div class="div">{divider}</div>}
+            {byline && props.speaker && (
+              <div class="reply-heading">
+                <AgentIcon kind={props.speaker} />
+                <strong>{kindName(props.speaker)}</strong>
+                {it.ts !== null && <time>{clock(it.ts)}</time>}
+              </div>
+            )}
             {it.kind === 'user' && (it.images?.length || it.files?.length ? (
               <div class={isFlashing ? 'me-group prompt-flash' : 'me-group'} data-item-id={it.id} data-user-prompt={isUserPrompt ? '1' : undefined}>
                 {it.text && <UserMessage text={messageExcerpt(it.text, it.excerpt)} paneId={props.paneId} token={it.textToken} onReload={reload} />}
@@ -453,13 +469,23 @@ export function ChatView(props: {
             {it.kind === 'compact' && (
               <CompactNote id={it.id} text={messageExcerpt(it.text, it.excerpt)} paneId={props.paneId} token={it.textToken} onReload={reload} />
             )}
-            {it.kind === 'tool' && <ToolRow item={it} waiting={it.id === waitingId} paneId={props.paneId} cache={detailCache} onReload={reload} />}
+            {it.kind === 'tool' && <ToolRow item={it} timeline={!!props.speaker} waiting={it.id === waitingId} paneId={props.paneId} cache={detailCache} onReload={reload} />}
             {end && <div class="div turn-end">{endLabel(end, props.startTimesOnly === true)}</div>}
           </Fragment>
         );
       })}
       {props.items.length === 0 && <div class="div">{props.transcriptLimited ? t('emptyPage') : t('emptyChat')}</div>}
       {props.footer}
+      {props.speaker && away && !props.newer && !props.tailDropped && (
+        <button type="button" class="jump-back" aria-label={t('goToBottom')} onClick={() => {
+          const el = box.current;
+          if (el) el.scrollTop = el.scrollHeight;
+        }}>
+          <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 4v15m-7-7 7 7 7-7" />
+          </svg>
+        </button>
+      )}
       {(props.newer || props.tailDropped) && (
         <button class="div newer" onClick={props.onReload}>
           {props.newer ? t('jumpLatest') : t('backToLatest')}

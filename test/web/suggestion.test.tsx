@@ -3,12 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact';
 import { Composer } from '../../src/web/components/Composer.js';
 import { handleServerMsg, suggestion } from '../../src/web/state.js';
+import { setSkinPreference } from '../../src/web/theme.js';
 
 afterEach(() => {
   // 监听的清理在下一帧才做，等它做完再拆测试环境
   act(() => cleanup());
   vi.useRealTimers();
   suggestion.value = null;
+  setSkinPreference('classic');
   localStorage.clear();
 });
 
@@ -24,6 +26,22 @@ function open(first: { suggestion?: string; working?: boolean } = { suggestion: 
 }
 
 describe('下一句建议', () => {
+  it('iOS 将建议与草稿分开，点建议只填入，连点不会发送', () => {
+    vi.useFakeTimers();
+    setSkinPreference('ios');
+    const v = open();
+    expect(v.input.placeholder).toBe('发消息');
+    expect(v.send().disabled).toBe(true);
+    fireEvent.click(v.container.querySelector('.suggestion-chip')!);
+    expect(v.input.value).toBe('运行一下测试');
+    expect(v.container.querySelector('.suggestion-chip')).toBeNull();
+    fireEvent.click(v.send());
+    expect(v.sent).toEqual([]);
+    act(() => vi.advanceTimersByTime(500));
+    fireEvent.click(v.send());
+    expect(v.sent).toEqual(['运行一下测试']);
+  });
+
   it('点一下填进来，连点不会发出，再点一次才发', async () => {
     vi.useFakeTimers();
     const v = open();

@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { isLaunchKind, type AgentSummary, type Dialog, type PromptIndexItem } from '../../shared/types';
 import { agentTargetError, api, ApiError, isStaleAgentError, OfflineError } from '../api';
 import { useChatPress } from '../use-chat-press';
+import { useIosViewport } from '../use-ios-viewport';
+import { skinPreference } from '../theme';
 import { ChatActions } from '../components/ChatActions';
 import type { AgentContext } from '../use-agent-chat';
 import { useAgentTerminal } from '../use-agent-terminal';
@@ -56,6 +58,8 @@ export function AgentDetail(props: AgentContext) {
   const [sentFor, setSentFor] = useState<string | null>(null);
   const [insert, setInsert] = useState<{ text: string; n: number } | null>(null);
   const { paneId, agent } = props;
+  const ios = skinPreference.value === 'ios';
+  const detailRef = useIosViewport(ios);
   const machine = machineOf(paneId);
   const terminal = useAgentTerminal(props);
   const { chat, scr, dialog, command, commandNotice, modelMenu, target, openView, sendInput, sendKey, sendMenuKey, closeCommand } = terminal;
@@ -210,15 +214,18 @@ export function AgentDetail(props: AgentContext) {
     if (!edited) return null;
     return (
       <button type="button" class="changes-card" onClick={() => setChangesOpen(true)}>
+        {ios && <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 2h10l6 6v14H4ZM14 2v6h6M8 13h8M8 17h5" />
+        </svg>}
         <span>{t('changesEntry', { files: edited.files })}</span>
         <span class="n mono">{`+${edited.added} −${edited.removed}`}</span>
         <span class="go">{t('changesView')}</span>
       </button>
     );
-  }, [working, details, edited?.files, edited?.added, edited?.removed]);
+  }, [working, details, edited?.files, edited?.added, edited?.removed, ios]);
 
   return (
-    <div class="detail" {...press.handlers}>
+    <div class="detail" ref={detailRef} {...press.handlers}>
       <div class="dh">
         <button class="back" aria-label={t('back')} onClick={() => navigate('#/')}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
@@ -352,6 +359,7 @@ export function AgentDetail(props: AgentContext) {
         ) : loadState === 'ready' ? (
           <ChatView
             paneId={paneId}
+            speaker={ios ? kind : undefined}
             items={store.items.value}
             pinnedQuestion={terminal.preview?.id}
             needsInput={needsInput}
@@ -409,6 +417,9 @@ export function AgentDetail(props: AgentContext) {
             key={dialogKey(dialog)}
             dialog={dialog}
             agentKind={kind}
+            agentId={id}
+            machine={machine || snapshot.value?.displayName || t('thisComputer')}
+            cwd={agent?.cwd}
             {...actions}
             reviewOnly={review}
             onManual={() => terminal.setManualOpen(true)}

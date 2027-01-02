@@ -39,7 +39,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 - **Progress of running agents.** The home card shows this turn's step count, latest action, and elapsed time.
 - **When each turn ended.** Once the agent finishes, the end time appears under the last item of the turn. Antigravity CLI only records when the last step started, so its times read "around".
 - **Messages and interrupts.** Continue a conversation or interrupt a running agent. Unsent text is saved on the phone for each agent, so it survives a confirmation prompt, switching pages or the browser unloading the page. Signing out clears it.
-- **Suggested next message.** After a turn, Claude Code shows a grey suggestion in its terminal input box, and the phone's input box shows it too. Tap Send once to fill it in, edit it if you like, then tap again to send. The Codex and Antigravity command-line tools don't offer suggestions.
+- **Suggested next message.** After a turn, Claude Code shows a grey suggestion in its terminal input box, and the phone shows it too. Tap the suggestion above the composer in the iOS skin or tap Send in other skins to insert it. Edit it if you like, then tap Send. The Codex and Antigravity command-line tools don't offer suggestions.
 - **Phrases.** Hold the send button to pick a phrase you use often. It goes into the input box and is sent only when you tap Send. The same menu lets you add, edit, delete and reorder phrases, which are saved only in the current browser.
 - **Queued input preview.** While Claude Code, Codex, or Antigravity CLI is running, pending follow-up or steering inputs (from either phone or workstation) appear in a compact bar above the composer and update automatically as they are absorbed or dequeued.
 - **New workspaces and agents.** Start a new task, or continue a recent Claude or Codex session.
@@ -295,7 +295,11 @@ The gateway connects to a remote machine only while a phone is in use. After 3 m
 
 Tap the gear at the top right of the home screen to change the language, skin or color mode, or to sign out. The defaults are Simplified Chinese, the Classic skin and the system color mode. Preferences stay in the current browser.
 
-Tap a thumbnail under **Skin** to switch instantly. **Classic** keeps the original look. **Linear** uses compact lists and a timeline of tool calls. **Gruvbox** highlights commands with warm colors and monospace type. **Kindle** uses a paper background and the device’s serif fonts for reading. **GitHub** emphasizes file changes. **Notion** uses a document layout with status labels. Each skin supports System, Light and Dark. Switching skins preserves workspace order, machine labels and approval options.
+Tap a thumbnail under **Skin** to switch instantly. **Classic** keeps the original look. **Linear** uses compact lists and a timeline of tool calls. **Gruvbox** highlights commands with warm colors and monospace type. **Kindle** uses a paper background and the device’s serif fonts for reading. **iOS** highlights pending requests and shows tool calls on a timeline. **Notion** uses a document layout with status labels. Each skin supports System, Light and Dark. Switching skins preserves workspace order, machine labels and approval options.
+
+Browsers that used the GitHub skin switch to **iOS** automatically and keep their color mode.
+
+With **iOS** selected, All shows the oldest pending request with its machine and workspace. Tap the summary to open the chat, or tap “N more” to list pending requests. The summary waits until you stop touching the screen and return to the top before replacing a request. Returning home restores the filter and scroll position for this sign-in. In Chat, tap any tool row for details or use the down arrow to jump back to the newest message. Where supported, the skin honors system preferences for reduced motion and transparency.
 
 ### Chat actions
 
@@ -337,6 +341,8 @@ The gateway checks the current conversation and question before acting. A change
 You can edit your next message while waiting for a reply from the gateway. The previous acknowledgement preserves your edits. Leaving the chat or closing the input cancels uploads and prevents pending image conversions from starting new uploads.
 
 When you send follow-up prompts while an agent is running (or queue inputs on the workstation), a compact pending bar appears above the composer—distinguishing steering vs. queued follow-ups, collapsing long queues, and stepping aside whenever a confirmation card opens—then updates automatically as items enter the conversation.
+
+For broader permissions such as allowing all actions of a kind for the session or skipping future prompts, all skins display the original terminal option for review. Check the machine, directory and permission scope before tapping **Confirm permission**. **Back** sends nothing.
 
 When you tap an approval card, the gateway checks the question, details, option order, selection mode and checked answers. If these changed on the workstation, review the updated card. Refresh older pages after upgrading the gateway. It rejects older cards that lack the new confirmation identifier.
 
