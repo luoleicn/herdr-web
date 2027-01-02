@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, utimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, utimesSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
@@ -176,6 +176,29 @@ describe('agent api', () => {
     const r = await app.inject({ url: '/herdr/api/agents', headers: W(cookie) });
     expect(r.json().herdr).toBe('ok');
     expect(r.json().groups[0].agents[0]).toMatchObject({ paneId: 'w1:p1', chatMode: 'chat', preview: '你好！' });
+  });
+
+  it('still serves images once the transcript has grown past 100 MB', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'hw-image-long-'));
+    const session = { agent: 'claude', kind: 'id' as const, value: 'sess-1' };
+    const { app, cookie, config } = await setup([agent({ pane_id: 'w1:p1', agent_session: session, cwd })]);
+    const bytes = Buffer.from(pixelPng, 'base64');
+    writeFileSync(join(cwd, 'late.png'), bytes);
+    // 稀疏文件：前面 100 MB 不占磁盘
+    const transcript = join(config.paths.claudeProjects, '-repo-p', 'sess-1.jsonl');
+    truncateSync(transcript, 100_000_000);
+    appendFileSync(transcript, `\n${reply('![晚到的图](./late.png)')}\n`);
+
+    const page = await app.inject({ url: `${P}/chat`, headers: W(cookie) });
+    const { id } = page.json().items.at(-1).images[0] as { id: string };
+    expect(id).toMatch(/^100000001\./);
+    for (const suffix of ['', '?preview=1']) {
+      const image = await app.inject({ url: `${P}/images/${id}${suffix}`, headers: W(cookie) });
+      expect(image.statusCode).toBe(200);
+      expect(image.rawPayload).toEqual(bytes);
+    }
+    // 放宽长度不放宽校验：改动编号仍然打不开
+    expect((await app.inject({ url: `${P}/images/${id.replace(/^1/, '2')}`, headers: W(cookie) })).statusCode).toBe(404);
   });
 
   it('serves referenced local images to a signed-in phone and confines file access', async () => {

@@ -19,10 +19,19 @@ export interface BuildAppOptions {
 /** 公网 nginx 留着空闲连接重复使用（nginx-site-http.conf.tmpl），省去在隧道里重新建立的一个来回。看一会儿再点也要能用上。 */
 const KEEP_ALIVE_MS = 10 * 60_000;
 
+/**
+ * 地址里一段参数的长度上限。图片编号带着它在对话记录里的位置，记录超过 100 MB 就有 101 个字符，
+ * 按格式最长 108；框架默认只许 100，超出的直接回 414。
+ */
+const MAX_PARAM_LENGTH = 128;
+
 export async function buildApp(opts: BuildAppOptions): Promise<FastifyInstance> {
   const { config } = opts;
   const base = config.basePath;
-  const app = Fastify({ logger: false, trustProxy: false, bodyLimit: 64 * 1024, keepAliveTimeout: KEEP_ALIVE_MS });
+  const app = Fastify({
+    logger: false, trustProxy: false, bodyLimit: 64 * 1024, keepAliveTimeout: KEEP_ALIVE_MS,
+    routerOptions: { maxParamLength: MAX_PARAM_LENGTH },
+  });
 
   applySecurity(app, config);
   applyCompression(app);
