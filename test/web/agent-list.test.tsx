@@ -204,10 +204,10 @@ describe('agent list ui', () => {
     }
   });
 
-  it('account menu logs out without window.confirm', () => {
+  it('requires an explicit second action to sign out and returns focus on cancellation', () => {
     const confirmSpy = vi.spyOn(window, 'confirm');
     let out = 0;
-    const { getByLabelText, getByText, queryByText } = render(
+    const { getByLabelText, getByText, queryByText, getByRole } = render(
       <AgentList snapshot={snapshot()} live="open" displayName="my-workstation" deviceName="我的手机" onResume={() => {}} onLogout={() => out++} />,
     );
     expect(queryByText('退出登录')).toBeNull();
@@ -217,8 +217,24 @@ describe('agent list ui', () => {
     fireEvent.click(getByLabelText('关闭'));
     expect(queryByText('退出登录')).toBeNull();
     fireEvent.click(getByLabelText('设置'));
-    fireEvent.click(getByText('退出登录'));
+    const signOut = getByText('退出登录');
+    for (const dismiss of ['cancel', 'escape', 'backdrop']) {
+      fireEvent.click(signOut);
+      const dialog = getByRole('dialog', { name: '确定退出登录？' });
+      const cancel = within(dialog).getByRole('button', { name: '取消' });
+      expect(document.activeElement).toBe(cancel);
+      expect(dialog.textContent).toContain('未发送的草稿');
+      if (dismiss === 'cancel') fireEvent.click(cancel);
+      if (dismiss === 'escape') fireEvent(dialog, new Event('cancel', { cancelable: true }));
+      if (dismiss === 'backdrop') fireEvent.click(dialog);
+      expect(queryByText('确认退出')).toBeNull();
+      expect(document.activeElement).toBe(signOut);
+      expect(out).toBe(0);
+    }
+    fireEvent.click(signOut);
+    fireEvent.click(getByText('确认退出'));
     expect(out).toBe(1);
+    expect(queryByText('退出登录')).toBeNull();
     expect(confirmSpy).not.toHaveBeenCalled();
   });
 
@@ -246,6 +262,10 @@ describe('agent list ui', () => {
     expect(getByRole('heading', { name: 'Agents' })).toBeTruthy();
     expect(document.documentElement.lang).toBe('en');
 
+    fireEvent.click(getByRole('button', { name: 'Sign out' }));
+    const confirm = getByRole('dialog', { name: 'Sign out of this device?' });
+    expect(within(confirm).getByRole('button', { name: 'Sign out now' })).toBeTruthy();
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
     fireEvent.click(within(panel).getByRole('button', { name: 'Close' }));
     expect(queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(settings);

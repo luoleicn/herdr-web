@@ -28,6 +28,8 @@ it('keeps control locked after a failed logout and offers a retry', async () => 
   const { findByRole, queryByRole } = render(<App />);
   fireEvent.click(await findByRole('button', { name: '设置' }));
   fireEvent.click(await findByRole('button', { name: '退出登录' }));
+  expect(attempts).toBe(0);
+  fireEvent.click(await findByRole('button', { name: '确认退出' }));
   const retry = await findByRole('button', { name: '退出未确认，点此重试' });
   expect(queryByRole('button', { name: '设置' })).toBeNull();
   fireEvent.click(retry);
@@ -35,21 +37,24 @@ it('keeps control locked after a failed logout and offers a retry', async () => 
   expect(attempts).toBe(2);
 });
 
-it('forgets unsent drafts on this phone when you sign out', async () => {
-  class Socket {
-    readyState = 0;
-    close() {}
-  }
-  vi.stubGlobal('WebSocket', Socket);
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    const body = url.endsWith('/me') ? { authenticated: true, displayName: 'Fixture' } : { ok: true };
-    return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
-  }));
+it('keeps drafts and the live connection until sign-out is confirmed', async () => {
+  const { sockets, answer } = stubStartup();
   saveDraft('w1:p1', '合成草稿');
   const { findByRole } = render(<App />);
+  answer(true);
   fireEvent.click(await findByRole('button', { name: '设置' }));
   fireEvent.click(await findByRole('button', { name: '退出登录' }));
+  fireEvent.click(await findByRole('button', { name: '取消' }));
+  expect(loadDraft('w1:p1')).toBe('合成草稿');
+  expect(sockets).toEqual([expect.objectContaining({ closed: false })]);
+  expect(sessionStorage.getItem('herdr-web:logout-pending')).toBeNull();
+  const logouts = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/logout'));
+  expect(logouts()).toHaveLength(0);
+  fireEvent.click(await findByRole('button', { name: '退出登录' }));
+  fireEvent.click(await findByRole('button', { name: '确认退出' }));
   await findByRole('heading', { name: 'herdr' });
+  expect(logouts()).toHaveLength(1);
+  expect(sockets[0]!.closed).toBe(true);
   expect(loadDraft('w1:p1')).toBe('');
 });
 
@@ -175,6 +180,7 @@ it('does not connect early after signing out', async () => {
   const page = await signInOnce();
   fireEvent.click(await page.findByRole('button', { name: '设置' }));
   fireEvent.click(await page.findByRole('button', { name: '退出登录' }));
+  fireEvent.click(await page.findByRole('button', { name: '确认退出' }));
   await page.findByRole('heading', { name: 'herdr' });
   closePage(page);
   const { sockets } = stubStartup();

@@ -312,18 +312,19 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .approval-target { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 .approval-target b { color: var(--text); }
 .approval-target code { display: block; margin-top: 3px; font-size: 12px; white-space: pre-wrap; }
-.grant-review {
+.grant-review, .sign-out-dialog {
   color: var(--text); background: var(--sheet); padding: 0; width: min(400px, calc(100% - 28px));
   max-height: 85dvh; border: 1px solid var(--line); border-radius: 22px;
   box-shadow: 0 15px 60px #0003; overflow: auto; overscroll-behavior: contain;
 }
-.grant-review::backdrop { background: rgb(0 0 0 / 42%); }
-.grant-review > div { padding: 18px; }
-.grant-review h2 { font-size: 18px; margin: 0 0 12px; }
+.grant-review::backdrop, .sign-out-dialog::backdrop { background: rgb(0 0 0 / 42%); }
+.grant-review > div, .sign-out-dialog > div { padding: 18px; }
+.grant-review h2, .sign-out-dialog h2 { font-size: 18px; margin: 0 0 12px; }
+.sign-out-dialog p { margin: 0; line-height: 1.55; font-size: 15px; color: var(--muted); }
 .grant-label { color: var(--muted); font-size: 13px; margin-top: 16px; }
 .grant-review .cmd { font-size: 14px; line-height: 1.6; word-break: normal; overflow-wrap: anywhere; }
-.grant-actions { display: flex; gap: 10px; margin-top: 18px; }
-.grant-actions .btn { min-height: 44px; }
+.grant-actions, .sign-out-actions { display: flex; gap: 10px; margin-top: 18px; }
+.grant-actions .btn, .sign-out-actions .btn { min-height: 44px; }
 
 /* ---------- 终端视图 ---------- */
 .term-box { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; background: var(--term-bg); padding: 12px 14px; overscroll-behavior: contain; }
@@ -352,7 +353,7 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
   position: fixed; inset: calc(env(safe-area-inset-top) + 62px) 14px auto auto; margin: 0;
   width: min(360px, calc(100% - 28px)); max-width: none;
   max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 76px);
-  padding: 0; overflow: auto; overscroll-behavior: contain;
+  padding: 0; overflow: auto; overscroll-behavior: contain; scroll-padding-top: 54px;
   color: var(--text); background: var(--sheet); border: 1px solid var(--line); border-radius: 16px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.2);
 }

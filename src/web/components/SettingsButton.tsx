@@ -21,6 +21,50 @@ function SkinPicker() {
 
 const SKIN_LABELS = { linear: 'Linear', gruvbox: 'Gruvbox', kindle: 'Kindle', github: 'GitHub', notion: 'Notion' };
 
+function SignOutButton({ onConfirm }: { onConfirm(): void }) {
+  const [confirming, setConfirming] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDialogElement>(null);
+
+  useLayoutEffect(() => {
+    const dialog = panel.current;
+    if (!dialog || !confirming) return;
+    if (dialog.showModal) dialog.showModal();
+    else dialog.setAttribute('open', '');
+    // 默认聚焦取消，避免连按回车直接退出。
+    dialog.querySelector('button')?.focus({ preventScroll: true });
+    return () => { if (dialog.open) dialog.close?.(); };
+  }, [confirming]);
+
+  function cancel() {
+    panel.current?.close?.();
+    setConfirming(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
+
+  return (
+    <>
+      <button ref={trigger} type="button" class="btn dan" aria-haspopup="dialog" onClick={() => setConfirming(true)}>
+        {t('signOut')}
+      </button>
+      {confirming && (
+        <dialog ref={panel} class="sign-out-dialog" aria-labelledby="sign-out-title" aria-describedby="sign-out-note"
+          onCancel={(e) => { e.preventDefault(); e.stopPropagation(); cancel(); }}
+          onClick={(e) => { if (e.target === e.currentTarget) cancel(); }}>
+          <div>
+            <h2 id="sign-out-title">{t('signOutTitle')}</h2>
+            <p id="sign-out-note">{t('signOutNote')}</p>
+            <div class="sign-out-actions">
+              <button type="button" class="btn sec" onClick={cancel}>{t('cancel')}</button>
+              <button type="button" class="btn dan" onClick={onConfirm}>{t('confirmSignOut')}</button>
+            </div>
+          </div>
+        </dialog>
+      )}
+    </>
+  );
+}
+
 const themeOptions: [ThemePreference, MessageKey, string][] = [
   ['system', 'themeSystem', 'M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 21h8m-4-4v4'],
   ['light', 'themeLight', 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M6.3 17.7l-1.4 1.4m14.2-14.2-1.4 1.4'],
@@ -135,7 +179,7 @@ export function SettingsButton(props: {
               <section class="settings-account">
                 <h3>{t('account')}</h3>
                 <div class="settings-device">{props.deviceName ?? t('thisDevice')}</div>
-                <button type="button" class="btn dan" onClick={() => { close(); props.onLogout?.(); }}>{t('signOut')}</button>
+                <SignOutButton onConfirm={() => { close(); props.onLogout?.(); }} />
               </section>
             )}
           </div>
