@@ -1,3 +1,4 @@
+import { CopyButton } from './CopyButton';
 import { language, t } from '../locale';
 import { DEFAULT_DIALOG_TITLE } from '../../shared/generated-copy';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
@@ -50,37 +51,14 @@ function Target({ agentKind, machine, cwd }: ApprovalTarget) {
 }
 
 function ReviewDetail({ detail }: { detail: string }) {
-  const [result, setResult] = useState<'detailCopied' | 'copyFailed' | null>(null);
-  useEffect(() => {
-    if (!result) return;
-    const timer = setTimeout(() => setResult(null), 2400);
-    return () => clearTimeout(timer);
-  }, [result]);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(detail);
-      setResult('detailCopied');
-    } catch {
-      setResult('copyFailed');
-    }
-  }
   return (
-    <>
-      <div class="review-detail">
-        <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" aria-hidden="true">
-          <path d="m4 5 7 7-7 7M12 19h8" />
-        </svg>
-        <pre class="cmd">{detail}</pre>
-        <button type="button" aria-label={t('copyDetail')} onClick={copy}>
-          <svg width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" aria-hidden="true">
-            {result === 'detailCopied' ? <path d="m4 12 5 5 11-11" /> : <>
-              <rect x="8" y="8" width="13" height="13" rx="3" /><path d="M16 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2" />
-            </>}
-          </svg>
-        </button>
-      </div>
-      {result && <div class="copy-result" role="status">{t(result)}</div>}
-    </>
+    <div class="review-detail">
+      <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" aria-hidden="true">
+        <path d="m4 5 7 7-7 7M12 19h8" />
+      </svg>
+      <pre class="cmd">{detail}</pre>
+      <CopyButton text={detail} label={t('copyDetail')} />
+    </div>
   );
 }
 

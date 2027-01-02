@@ -35,6 +35,7 @@ export function DiffView(props: { diff: FileDiff; cwd?: string; summary?: string
         const marks = lineMarks(h.lines);
         let oldLine = h.oldStart;
         let newLine = h.newStart;
+        const digits = String(Math.max(oldLine ?? 0, newLine ?? 0) + h.lines.length).length;
         return (
           <div class="hunk" key={i}>
             {!inline && <div class="hunk-h">
@@ -46,7 +47,7 @@ export function DiffView(props: { diff: FileDiff; cwd?: string; summary?: string
                 </button>
               )}
             </div>}
-            <div class="hunk-lines mono">
+            <div class="hunk-lines mono" style={numbered ? { '--line-width': `${Math.max(3, digits)}ch` } : undefined}>
               {h.lines.map((line, n) => {
                 const text = line.slice(1);
                 const m = marks[n];

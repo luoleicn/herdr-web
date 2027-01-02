@@ -217,7 +217,7 @@ export function AgentDetail(props: AgentContext) {
           <rect x="5" y="2" width="14" height="20" rx="3" /><path d="M9 8h6M12 5v6m-3 5h6" />
         </svg>}
         <span>{t(edited.files === 1 ? 'changesEntryOne' : 'changesEntry', { files: edited.files })}</span>
-        <span class="n mono"><DiffCount added={edited.added} removed={edited.removed} /></span>
+        {!linear && <span class="n mono"><DiffCount added={edited.added} removed={edited.removed} /></span>}
         <span class="go">{t('changesView')}</span>
       </button>
     );

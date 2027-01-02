@@ -1,3 +1,4 @@
+import { DiffCount } from './ActivityLabels';
 import { t, type MessageKey } from '../locale';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ChangeGroup, ChangeRisk, UncommittedFile } from '../../shared/types';
@@ -95,7 +96,7 @@ export function ChangeList(props: { sections: ChangeSection[]; root: string; cwd
             <button type="button" class="chg-h" aria-expanded={isOpen} onClick={() => toggle(i)}>
               <span class="caret" aria-hidden="true">{isOpen ? '▾' : '▸'}</span>
               <span class="chg-t">{title}</span>
-              {!g.edits.every((e) => e.hidden) && <span class="chg-n mono">{`+${total(g.edits, 'added')} −${total(g.edits, 'removed')}`}</span>}
+              {!g.edits.every((e) => e.hidden) && <span class="chg-n mono"><DiffCount added={total(g.edits, 'added')} removed={total(g.edits, 'removed')} /></span>}
               {g.edits.some((e) => e.risks.length) && <span class="chg-warn" aria-hidden="true">⚠</span>}
             </button>
             <div class="chg-files">{files === title ? '' : files}</div>

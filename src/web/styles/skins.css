@@ -167,6 +167,12 @@
 :is([data-skin="github"], [data-skin="notion"]) .st.blocked { background: var(--amber-bg); }
 :is([data-skin="github"], [data-skin="notion"]) .item.blocked:not(:active) { background: none; }
 
+/* 经典沿用圆角卡片，Linear 的节点连线见 linear.css。 */
+[data-skin="classic"] .tool-fold {
+  padding: 0 12px; border-radius: 12px; box-shadow: var(--edge); font-weight: 500;
+}
+[data-skin="classic"] .tool-fold:not(:active) { background: var(--card); }
+
 /* Gruvbox：暖色终端、等宽命令和带状态色的日志行。 */
 [data-skin="gruvbox"] :is(.lh h2, .ws, .time, .agent-preview, .dh .p, .turn-end) {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -188,6 +194,13 @@
 [data-skin="gruvbox"] .tool-sum { color: var(--blue); }
 [data-skin="gruvbox"] .tool.error .tool-sum { color: var(--red); }
 [data-skin="gruvbox"] .tool.pending .tool-sum { color: var(--amber); }
+[data-skin="gruvbox"] .tool-fold {
+  font-family: ui-monospace, Menlo, monospace; color: var(--blue); padding: 0 8px;
+  border-block: 1px dashed var(--line); font-size: 12px;
+}
+[data-skin="gruvbox"] .tool-fold .status-mark { display: none; }
+[data-skin="gruvbox"] .tool-fold .tool-caret { order: -1; color: var(--accent); stroke-width: 3; }
+[data-skin="gruvbox"] .tool-fold-action { border: 1px solid var(--line); padding: 0 5px; border-radius: 3px; }
 [data-skin="gruvbox"] .field-box::before {
   content: "❯"; position: absolute; left: 10px; top: 11px; color: var(--accent); pointer-events: none;
 }
@@ -209,6 +222,12 @@
 [data-skin="kindle"] .ai :is(h1, h2) { font-size: 19px; }
 [data-skin="kindle"] .ai pre { line-height: 1.55; }
 [data-skin="kindle"] .ai a { text-decoration: underline; text-underline-offset: 3px; }
+[data-skin="kindle"] .tool-fold { font: 14px/1.6 var(--book); gap: 6px; }
+[data-skin="kindle"] .tool-fold .status-mark { display: none; }
+[data-skin="kindle"] .tool-fold::before, [data-skin="kindle"] .tool-fold::after {
+  content: ""; flex: 1; border-top: 1px solid var(--line);
+}
+[data-skin="kindle"] .tool-fold-action { font-size: 13px; margin: 0; text-decoration: underline; text-underline-offset: 3px; }
 
 /* GitHub：工作区标题和任务共用边框，文件改动在工具内容中高亮。 */
 [data-skin="github"] .chips { --tab-mark: #f78166; }
@@ -225,6 +244,12 @@
 [data-skin="github"] .tool.open .tool-head { background: var(--code); margin-inline: -10px; padding-inline: 10px; width: calc(100% + 20px); border-radius: 7px 7px 0 0; border-bottom: 1px solid var(--line); }
 [data-skin="github"] .tool.open .tool-body { padding-top: 8px; }
 [data-skin="github"] .tool-diffn { color: var(--text); }
+[data-skin="github"] .tool-fold {
+  border: 1px solid var(--line); border-radius: var(--control-radius); padding: 0 12px; color: var(--text);
+}
+[data-skin="github"] .tool-fold:not(:active) { background: var(--code); }
+[data-skin="github"] .tool-fold .tool-caret { order: -1; color: var(--muted); }
+[data-skin="github"] .tool-fold-action { font-weight: 600; }
 [data-skin="github"] .hunk { box-shadow: var(--edge); }
 [data-skin="github"] .dl.add { color: var(--green); }
 [data-skin="github"] .dl.del { color: var(--red); }
@@ -250,3 +275,11 @@
 [data-skin="notion"] .me { border-left-color: var(--text); padding-block: 4px; }
 [data-skin="notion"] .msgs > .ai { line-height: 1.75; }
 [data-skin="notion"] .tool-body pre { border-radius: 5px; }
+[data-skin="notion"] .tool-fold { gap: 7px; border-radius: 5px; color: var(--text); font-weight: 500; }
+[data-skin="notion"] .tool-fold .status-mark { display: none; }
+[data-skin="notion"] .tool-fold .tool-caret {
+  order: -1; width: 15px; height: 15px; background: currentColor; clip-path: polygon(25% 12%, 92% 50%, 25% 88%);
+}
+[data-skin="notion"] .tool-fold-action {
+  margin-left: 2px; border-radius: 4px; padding: 1px 6px; color: var(--muted); background: var(--code);
+}

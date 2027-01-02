@@ -6,6 +6,10 @@ import { ChangeList } from './ChangeList';
 
 export type ChangesTab = 'turn' | 'uncommitted';
 
+function fileSummary({ files, added, removed }: TurnChanges | Uncommitted) {
+  return `${t(files === 1 ? 'singleFile' : 'uncommittedSummary', { files })} +${added} −${removed}`;
+}
+
 function checkText(c: CheckRun): string {
   if (c.kind === 'build') return c.ok ? `✓ ${t('checkBuildOk')}` : `✗ ${t('checkBuildBad')}`;
   if (!c.ok) return `✗ ${c.failed ? t('checkTestFailed', { n: c.failed }) : t('checkTestBad')}`;
@@ -84,13 +88,14 @@ export function ChangesSheet(props: { paneId: string; cwd: string; initial?: Cha
   } else if (tab === 'turn' && turn.data) {
     const { data } = turn;
     if (data.mode === 'changes') {
-      if (data.groups.length) summary = `${t('changesSummary', { groups: data.groups.length, files: data.files })} +${data.added} −${data.removed}`;
+      const groups = data.groups.length;
+      if (groups) summary = `${t(groups === 1 ? 'singleChange' : 'changesSummary', { groups })} · ${fileSummary(data)}`;
       body = <TurnBody data={data} cwd={props.cwd} onQuote={props.onQuote} />;
     } else body = <div class="changes-note">{t('changesUnsupported')}</div>;
   } else if (tab === 'uncommitted' && uncommitted.data) {
     const { data } = uncommitted;
     if (data.mode === 'uncommitted') {
-      summary = [data.branch, data.files ? `${t('uncommittedSummary', { files: data.files })} +${data.added} −${data.removed}` : ''].filter(Boolean).join(' · ');
+      summary = [data.branch, data.files ? fileSummary(data) : ''].filter(Boolean).join(' · ');
       body = <UncommittedBody data={data} cwd={props.cwd} onQuote={props.onQuote} />;
     } else body = <div class="changes-note">{t('uncommittedNoRepo')}</div>;
   }

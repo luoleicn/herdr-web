@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AgentStatus, SideEntry, SideQuestions } from '../../shared/types';
 import { agentTargetError, api, isStaleAgentError } from '../api';
 import { t } from '../locale';
-import { renderMarkdown, renderMessageText } from '../markdown';
+import { renderMessageText } from '../markdown';
+import { MessageBody } from './MessageBody';
 import { Composer } from './Composer';
 
 /** 等回答时隔这么久读一次；两分钟还没好就放慢。 */
@@ -21,7 +22,7 @@ function Entry({ entry }: { entry: SideEntry }) {
       {entry.answer !== null && (entry.live
         // 屏幕上的文字已经没有 Markdown 标记，按原样显示
         ? <div class="ai side-live">{entry.answer}</div>
-        : <div class="ai" dangerouslySetInnerHTML={{ __html: renderMarkdown(entry.answer) }} />)}
+        : <MessageBody markdown={entry.answer} />)}
     </>
   );
 }

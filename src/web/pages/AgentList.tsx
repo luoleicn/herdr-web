@@ -12,6 +12,7 @@ import { machineOrder, machineProblems, machineSections } from '../home-order';
 import { t, type MessageKey } from '../locale';
 import { NEW_WORKSPACE_HASH, navigate, newAgentHash } from '../router';
 import { usePullToRefresh } from '../use-pull-to-refresh';
+import { linearSkin } from '../theme';
 
 const reloadPage = () => window.location.reload();
 const refreshLabels = { pulling: 'pullRefresh', armed: 'releaseRefresh', refreshing: 'refreshing' } as const satisfies Record<string, MessageKey>;
@@ -34,6 +35,8 @@ export function AgentList(props: {
   }, []);
 
   const groups = props.snapshot?.groups ?? [];
+  const totals = counts(groups);
+  const filtered = linearSkin.value && filter !== 'all';
   const machines = props.snapshot ? machineSections(props.snapshot, machineOrder.value) : [];
   const movable = machines.length > 1 || machines.some((m) => m.groups.length > 1);
 
@@ -60,9 +63,15 @@ export function AgentList(props: {
             onArrange={movable ? () => setArranging(true) : undefined} />
         </div>
       </div>
-      <FilterChips value={filter} counts={counts(groups)} onChange={setFilter} />
+      <FilterChips value={filter} counts={totals} onChange={setFilter} />
       {props.snapshot === null && <div class="center-note">{t('loading')}</div>}
-      {machines.flatMap((m) => [...applyFilter(m.groups, filter).map((g) => (
+      {props.snapshot?.herdr === 'ok' && filtered && !totals[filter] && (
+        <div class="filter-empty" role="status">
+          {t('noFilteredAgents')}
+          <button type="button" onClick={() => setFilter('all')}>{t('showAllAgents')}</button>
+        </div>
+      )}
+      {machines.flatMap((m) => [...applyFilter(m.groups, filter).map((g) => filtered && !g.agents.length ? null : (
         <section key={g.workspaceId}>
           <div class="ws">
             <span>{g.label}<MachineLabel machine={g.machine} local /></span>

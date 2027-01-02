@@ -1,14 +1,17 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup, waitFor, fireEvent, within } from '@testing-library/preact';
+import { act, render, cleanup, waitFor, fireEvent, within } from '@testing-library/preact';
 import { AgentDetail } from '../../src/web/pages/AgentDetail.js';
-import { activity, handleServerMsg, liveState, pendingInputs, screen } from '../../src/web/state.js';
+import { activity, handleServerMsg, liveState, pendingInputs, screen, suggestion } from '../../src/web/state.js';
+import { setSkinPreference } from '../../src/web/theme.js';
 import type { LiveHandle } from '../../src/web/live.js';
 import { summary } from './fixtures.js';
 import { setHandoff } from '../../src/web/launch-handoff.js';
 
 afterEach(() => {
   cleanup();
+  setSkinPreference('classic');
+  suggestion.value = null;
   vi.unstubAllGlobals();
   localStorage.clear();
   liveState.value = 'connecting';
@@ -45,6 +48,36 @@ function slashFetch(paneId: string) {
 const liveStub = () => ({ watch: vi.fn<LiveHandle['watch']>(), touch: vi.fn(), resume: vi.fn(), close: vi.fn() });
 
 describe('AgentDetail', () => {
+  it('keeps remote Claude suggestions separate from the draft and side chat in Linear', async () => {
+    setSkinPreference('linear');
+    const fetch = stubFetch();
+    const paneId = 'build-box~w1:p1';
+    const agent = summary({ paneId, kind: 'claude', status: 'done', recentlyDone: true });
+    const page = render(<AgentDetail paneId={paneId} live={liveStub()} agent={agent} />);
+    await page.findByRole('button', { name: '侧边对话' });
+    const input = await page.findByRole('textbox') as HTMLTextAreaElement;
+    const suggest = (target: string, text: string | null) => act(() => {
+      handleServerMsg({ type: 'suggestion', paneId: target, text });
+    });
+    suggest('w1:p1', '另一台机器的建议');
+    expect(page.container.querySelector('.offer')).toBeNull();
+    suggest(paneId, '补充一个测试');
+    expect(page.container.querySelector('.offer')?.textContent).toBe('补充一个测试');
+    expect(input.value).toBe('');
+    expect(page.getByRole('button', { name: '侧边对话' })).toBeTruthy();
+    fireEvent.click(page.getByRole('button', { name: '填入建议：补充一个测试' }));
+    expect(input.value).toBe('补充一个测试');
+    expect(page.container.querySelector('.offer')).toBeNull();
+    expect(posts(fetch)).toEqual([]);
+    fireEvent.input(input, { target: { value: '我的草稿' } });
+    suggest(paneId, '下一条建议');
+    expect(input.value).toBe('我的草稿');
+    fireEvent.input(input, { target: { value: '' } });
+    expect(page.getByText('填入')).toBeTruthy();
+    suggest(paneId, null);
+    expect(page.queryByText('填入')).toBeNull();
+  });
+
   it('keeps the remote machine label separate from the truncated workspace path', async () => {
     stubFetch();
     const paneId = 'build-box~w1:p1';

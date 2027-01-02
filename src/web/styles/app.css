@@ -194,6 +194,21 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .tool-mark.error { color: var(--red); }
 .tool-caret { width: 14px; height: 14px; margin-left: auto; flex-shrink: 0; }
 .tool.open .tool-caret { transform: rotate(90deg); }
+/* 同一套步骤折叠交互，外观跟随皮肤。 */
+.tool-fold {
+  display: flex; align-items: center; gap: 8px; position: relative; flex-shrink: 0;
+  min-height: 44px; padding: 0; font-size: 13px; color: var(--muted); text-align: left;
+}
+.tool-fold .status-mark { color: var(--green); flex: none; }
+.tool-fold-label { min-width: 0; overflow-wrap: anywhere; }
+.tool-fold-action { margin-left: auto; color: var(--accent); white-space: nowrap; font-size: 12px; }
+.tool-fold .tool-caret { margin: 0; }
+.tool-fold[aria-expanded="true"] .tool-caret { transform: rotate(90deg); }
+.tool-fold + .tool, .tool + .tool-fold { margin-top: -6px; }
+.tool-fold:active { background-color: var(--card2); }
+@media (prefers-reduced-motion: no-preference) {
+  .tool-fold .tool-caret { transition: transform 150ms; }
+}
 .tool-body { padding: 0 0 10px; }
 .tool-body .label { font-size: 11px; margin: 6px 0 3px; }
 .tool-body pre { margin: 0; background: var(--code); color: var(--code-fg); border-radius: 8px; padding: 8px 10px; font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 260px; overflow: auto; }

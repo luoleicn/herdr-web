@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../locale';
+import { linearSkin } from '../theme';
 import { phrases } from '../phrases';
 import { PhrasesSheet } from './PhrasesSheet';
 
@@ -79,6 +80,7 @@ export function SendButton(props: {
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6">
               <path d="M18 18 6 6M6 16V6h10" />
             </svg>
+            {linearSkin.value && <span>{t('fillSuggestion')}</span>}
           </button>
         ) : (
           <button type="button" class="send" aria-label={t('send')} disabled={props.disabled} onClick={props.onSend}>

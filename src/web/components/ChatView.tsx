@@ -7,12 +7,9 @@ import type { ChatItem } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { renderMarkdown, renderMessageText } from '../markdown';
 import { turnEnds, type TurnEnd } from '../turn-ends';
-import { ToolDetailCache, ToolRow } from './ToolRow';
+import { ToolDetailCache, ToolRow, ToolSequence, groupTools } from './ToolRow';
 import { ChatImages } from './ChatImages';
-
-const AssistantMessage = memo(({ id, markdown }: { id?: string; markdown: string }) => (
-  <div class="ai" data-item-id={id} dangerouslySetInnerHTML={{ __html: renderMarkdown(markdown) }} />
-));
+import { MessageBody } from './MessageBody';
 
 /** 超过这么多行或字的消息（多半是贴的日志）先折叠，只露出开头几行。 */
 const FOLD_LINES = 12;
@@ -276,6 +273,7 @@ export function ChatView(props: {
   // 窗口末尾还有没显示的消息时，看到的最后一条不是这一轮的结尾
   const lastSettled = Boolean(props.settled && !props.newer && !props.tailDropped);
   const ends = useMemo(() => turnEnds(props.items, lastSettled), [props.items, lastSettled]);
+  const rows = useMemo(() => groupTools(props.items), [props.items]);
   const waitingId = props.needsInput && !props.newer && !props.tailDropped ? waitingTool(props.items) : null;
   const box = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
@@ -491,14 +489,14 @@ export function ChatView(props: {
       {loadError && <div class="div" role="alert">{loadError}</div>}
       {props.transcriptLimited && <div class="div">{t('transcriptLimited')}</div>}
       {props.trimmed && <button class="div" onClick={props.onReload}>{t('chatTrimmed')}</button>}
-      {props.items.map((it) => {
+      {rows.map((it) => {
         if (it.id === props.pinnedQuestion) return null;
         const label = it.kind === 'user' ? timeLabel(it.ts) : '';
         const divider = label && label !== lastDivider ? label : '';
         if (divider) lastDivider = divider;
         const isUserPrompt = it.kind === 'user' && !it.midTurn;
         const isFlashing = flashId === it.id;
-        const end = ends.get(it.id);
+        const end = ends.get(it.kind === 'sequence' ? it.steps.at(-1)!.id : it.id);
         return (
           <Fragment key={it.id}>
             {divider && <div class="div">{divider}</div>}
@@ -519,19 +517,20 @@ export function ChatView(props: {
             {it.kind === 'assistant' && it.followUp && (
               <section class="question-history" data-item-id={it.id}>
                 <div class="question-label"><span aria-hidden="true">?</span>{t('codexFollowUp')}</div>
-                <AssistantMessage markdown={messageExcerpt(it.markdown, it.excerpt)} />
+                <MessageBody markdown={messageExcerpt(it.markdown, it.excerpt)} />
               </section>
             )}
             {it.kind === 'assistant' && !it.followUp && (
               it.images?.length ? <div data-item-id={it.id}>
-                {it.markdown && <AssistantMessage markdown={messageExcerpt(it.markdown, it.excerpt)} />}
+                {it.markdown && <MessageBody markdown={messageExcerpt(it.markdown, it.excerpt)} />}
                 <ChatImages images={it.images} paneId={props.paneId} />
-              </div> : <AssistantMessage id={it.id} markdown={messageExcerpt(it.markdown, it.excerpt)} />
+              </div> : <MessageBody id={it.id} markdown={messageExcerpt(it.markdown, it.excerpt)} />
             )}
             {it.kind === 'note' && <ProgressNote id={it.id} text={it.text} />}
             {it.kind === 'compact' && (
               <CompactNote id={it.id} text={messageExcerpt(it.text, it.excerpt)} paneId={props.paneId} token={it.textToken} onReload={reload} />
             )}
+            {it.kind === 'sequence' && <ToolSequence steps={it.steps} paneId={props.paneId} cache={detailCache} onReload={reload} />}
             {it.kind === 'tool' && <ToolRow item={it} waiting={it.id === waitingId} paneId={props.paneId} cache={detailCache} onReload={reload} />}
             {end && <div class="div turn-end">{endLabel(end, props.startTimesOnly === true)}</div>}
           </Fragment>

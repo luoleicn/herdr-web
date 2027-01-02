@@ -6,6 +6,7 @@ import { ChatImages } from './ChatImages';
 import { DiffView } from './DiffView';
 import { DiffCount, StatusMark } from './ActivityLabels';
 import { linearSkin } from '../theme';
+import { CopyButton } from './CopyButton';
 
 type Tool = Extract<ChatItem, { kind: 'tool' }>;
 
@@ -77,6 +78,59 @@ interface ToolProps {
   waiting?: boolean;
   cache?: ToolDetailCache;
   onReload?(): void;
+  onInspect?(): void;
+}
+
+type Sequence = { kind: 'sequence'; id: string; steps: Tool[] };
+const FOLD_AT = 6;
+const KEEP_LATEST = 2;
+
+// 仅合并连续成功的常规步骤。等待、失败、编辑、图片及缺失上下文的结果始终单独显示。
+export function groupTools(items: ChatItem[]): (ChatItem | Sequence)[] {
+  const rows: (ChatItem | Sequence)[] = [];
+  for (const item of items) {
+    if (item.kind !== 'tool' || item.status !== 'ok' || item.resultOnly || item.diff?.length ||
+        item.images?.length || item.files?.length || /^(Edit|Write|NotebookEdit|apply_patch)$/.test(item.name)) {
+      rows.push(item);
+      continue;
+    }
+    const last = rows.at(-1);
+    if (last?.kind === 'sequence') last.steps.push(item);
+    else rows.push({ kind: 'sequence', id: item.id, steps: [item] });
+  }
+  return rows;
+}
+
+export function ToolSequence({ steps, ...props }: Omit<ToolProps, 'item'> & { steps: Tool[] }) {
+  // 打开详情后固定当前折叠数量，后续步骤到达时不折叠正在读的内容。
+  const [expanded, setExpanded] = useState(false);
+  const [pinned, setPinned] = useState<number>();
+  const earlier = Math.min(pinned ?? Infinity, steps.length >= FOLD_AT ? steps.length - KEEP_LATEST : 0);
+  return (
+    <>
+      {earlier > 0 && (
+        <button type="button" class="tool-fold" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+          data-item-id={expanded ? undefined : steps[0]!.id}>
+          <StatusMark state="done" />
+          <span class="tool-fold-label">{t('completedTools', { count: earlier })}</span>
+          <span class="tool-fold-action">{t(expanded ? 'hideSteps' : 'showSteps')}</span>
+          <svg class="tool-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+        </button>
+      )}
+      {(expanded ? steps : steps.slice(earlier)).map(item => (
+        <ToolRow key={item.id} {...props} item={item} onInspect={() => { if (!expanded) setPinned(earlier); }} />
+      ))}
+    </>
+  );
+}
+
+function ToolText({ label, text }: { label: string; text: string }) {
+  return (
+    <>
+      <div class="label">{label}{linearSkin.value && <CopyButton text={text} label={`${t('copyDetail')} · ${label}`} />}</div>
+      <pre>{text}</pre>
+    </>
+  );
 }
 
 function ToolBody({ item, details }: { item: Tool; details: ToolDetails }) {
@@ -85,16 +139,10 @@ function ToolBody({ item, details }: { item: Tool; details: ToolDetails }) {
     <>
       {diff?.map((d, i) => <DiffView key={i} diff={d} summary={item.resultOnly ? undefined : item.summary} />)}
       {item.resultOnly ? <div class="label">{t('toolEarlier')}</div> : input && (
-        <>
-          <div class="label">{t('toolInput')}</div>
-          <pre>{input}</pre>
-        </>
+        <ToolText label={t('toolInput')} text={input} />
       )}
       {output !== null && !(diff?.length && item.status === 'ok') && (
-        <>
-          <div class="label">{t('toolOutput')}</div>
-          <pre>{output || t('toolNoOutput')}</pre>
-        </>
+        output ? <ToolText label={t('toolOutput')} text={output} /> : <><div class="label">{t('toolOutput')}</div><pre>{t('toolNoOutput')}</pre></>
       )}
       {item.status === 'unavailable' && <div class="label">{t('toolUnavailable')}</div>}
     </>
@@ -138,7 +186,10 @@ export function ToolRow(props: ToolProps) {
   const counts = diff && { added: diff.reduce((n, d) => n + d.added, 0), removed: diff.reduce((n, d) => n + d.removed, 0) };
   return (
     <div class={`tool ${item.status} ${open ? 'open' : ''}${item.images?.length ? ' with-images' : ''}`} data-item-id={item.id}>
-      <button class="tool-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button class="tool-head" aria-expanded={open} onClick={() => {
+        if (!open) props.onInspect?.();
+        setOpen(!open);
+      }}>
         <ToolMark status={item.status} waiting={!!waiting} />
         <span class="tool-sum mono">{toolSummary(item)}</span>
         {counts && <span class="tool-diffn mono"><DiffCount {...counts} /></span>}
