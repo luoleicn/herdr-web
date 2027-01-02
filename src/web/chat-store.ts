@@ -1,8 +1,9 @@
 import { batch, signal } from '@preact/signals';
 import type { ChatCursor, ChatItem, ChatPage } from '../shared/types';
 
-export const MAX_CHAT_ITEMS = 120;
-const MAX_CHAT_CHARS = 512 * 1024;
+/** 第一页可能已有 100 条。往上翻会提前加载，太小会挤掉视口下方紧挨着的最新消息。 */
+export const MAX_CHAT_ITEMS = 360;
+const MAX_CHAT_CHARS = 1024 * 1024;
 
 function itemChars(item: ChatItem) {
   if (item.kind === 'user' || item.kind === 'compact' || item.kind === 'note') return item.text.length;

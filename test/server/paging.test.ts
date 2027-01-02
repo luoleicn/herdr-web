@@ -169,21 +169,25 @@ describe('transcript paging', () => {
     const after = statSync(long).size;
     appendFileSync(long, toolResult('old', 'ok') + '\n');
     expect(await readSince(long, fmt, after)).toEqual({ reset: true });
-    // 打开对话时读得更远，能看到整次调用和回复的节选；以下按更早一页的读法检查 2 MiB 窗口的分页。
+    // 打开对话时读得更远，能看到整次调用和回复的节选。
     expect((await readPage(long, fmt, {})).items).toEqual([
       expect.objectContaining({ id: 'old', status: 'ok', output: 'ok' }),
       expect.objectContaining({ kind: 'assistant', excerpt: true }),
     ]);
-    const page = await readPage(long, fmt, { before: statSync(long).size });
+    // 更早的一页最多读 8 MiB：再长的记录分几页越过去。
+    const huge = file(toolUse('old', 'ls') + '\n' + reply('x'.repeat(8 * 1024 * 1024)) + '\n');
+    const result = statSync(huge).size;
+    appendFileSync(huge, toolResult('old', 'ok') + '\n');
+    const page = await readPage(huge, fmt, { before: statSync(huge).size });
     expect(page.limited).toBe(true);
-    expect(page.before).toBe(after);
-    expect(page.end).toBe(statSync(long).size);
+    expect(page.before).toBe(result);
+    expect(page.end).toBe(statSync(huge).size);
     expect(page.items).toEqual([expect.objectContaining({ id: 'old', status: 'ok', output: 'ok', resultOnly: true })]);
-    const gap = await readPage(long, fmt, { before: page.before! });
+    const gap = await readPage(huge, fmt, { before: page.before! });
     expect(gap.items).toEqual([]);
     expect(gap.limited).toBe(true);
     expect(gap.before).toBeLessThan(gap.end);
-    const earlier = await readPage(long, fmt, { before: gap.before! });
+    const earlier = await readPage(huge, fmt, { before: gap.before! });
     expect(earlier.items).toEqual([expect.objectContaining({ id: 'old', status: 'unavailable' })]);
   });
 

@@ -81,7 +81,7 @@ describe('ChatStore', () => {
   it('flags newer messages that do not fit while reviewing history', () => {
     const s = new ChatStore();
     const page = (prefix: string, before: number | null) => ({
-      mode: 'chat' as const, transcriptId: 'transcript', items: Array.from({ length: 40 }, (_, i) => u(`${prefix}-${i}`)), before, end: 900,
+      mode: 'chat' as const, transcriptId: 'transcript', items: Array.from({ length: MAX_CHAT_ITEMS / 3 }, (_, i) => u(`${prefix}-${i}`)), before, end: 900,
     });
     s.setInitial(page('latest', 600));
     s.prependOlder(page('older', 300));
@@ -105,11 +105,21 @@ describe('ChatStore', () => {
     expect(s.items.value.at(-1)?.id).toBe('stream-79');
 
     // Once prependOlder has dropped tail items, scrolling to the bottom of the truncated window must not pretend to be live.
-    s.setInitial({ mode: 'chat', transcriptId: 'transcript', items: batchOf('latest', 70), before: 500, end: 900 });
+    s.setInitial({ mode: 'chat', transcriptId: 'transcript', items: batchOf('latest', MAX_CHAT_ITEMS - 50), before: 500, end: 900 });
     s.prependOlder({ mode: 'chat', transcriptId: 'transcript', items: batchOf('history', 70), before: 100, end: 500 });
     s.followLive();
     s.upsert([u('live-after-gap')], 950);
     expect(s.newer.value).toBe(true);
+  });
+
+  it('keeps the newest messages of a long first page when earlier pages are loaded ahead', () => {
+    const s = new ChatStore();
+    const batchOf = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => u(`${prefix}-${i}`));
+    s.setInitial({ mode: 'chat', transcriptId: 'transcript', items: batchOf('turn', 100), before: 900, end: 1000 });
+    for (let i = 0; i < 8; i++) s.prependOlder({ mode: 'chat', transcriptId: 'transcript', items: batchOf(`p${i}`, 30), before: 800 - i * 100, end: 900 });
+    expect(s.items.value.at(-1)?.id).toBe('turn-99');
+    expect(s.tailDropped.value).toBe(false);
+    expect(s.trimmed.value).toBe(false);
   });
 
   it('keeps a compact summary', () => {
@@ -120,7 +130,7 @@ describe('ChatStore', () => {
 
   it('never stitches unseen items after a char-trimmed tail gap', () => {
     const s = new ChatStore();
-    const big = (id: string): ChatItem => ({ kind: 'user', id, ts: null, text: 'x'.repeat(200_000) });
+    const big = (id: string): ChatItem => ({ kind: 'user', id, ts: null, text: 'x'.repeat(400_000) });
     s.setInitial({ mode: 'chat', transcriptId: 'transcript', items: [big('n1'), big('n2')], before: 100, end: 200 });
     s.prependOlder({ mode: 'chat', transcriptId: 'transcript', items: [big('o1'), big('o2')], before: null, end: 100 });
     expect(s.tailDropped.value).toBe(true);

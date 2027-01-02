@@ -15,7 +15,10 @@ export { lastActionLine, lastAssistantLine } from './preview.js';
 
 const PAGE_BYTES = 256 * 1024;
 const PAGE_SCAN_BYTES = 2 * 1024 * 1024;
-// 打开对话时整轮显示的上限：低于单次响应上限和客户端窗口（120 项、约 512K 字符），给之后的实时消息留余量。
+// 更早的页读满 2 MiB 还凑不够这么多条时（夹着截图之类的大记录）接着往前读，最多读到 OLDER_SCAN_BYTES。
+const OLDER_MIN_ITEMS = 15;
+const OLDER_SCAN_BYTES = 8 * 1024 * 1024;
+// 打开对话时整轮显示的上限：低于单次响应上限和客户端窗口（360 项、约 1M 字符），给之后的实时消息留余量。
 const TURN_PAGE_BYTES = 384 * 1024;
 const TURN_PAGE_MAX_ITEMS = 100;
 // 第一页往回找这一轮提问时最多读的原始记录。
@@ -30,7 +33,7 @@ function shownBytes(items: ChatItem[]): number {
 const MAX_PAGE_MEASURES = 128;
 type Measures = Map<number, { count: number; bytes: number }>;
 
-function pageCut(scan: Scan, fmt: TranscriptFormat, cuts: number[], minItems: number, maxBytes: number, memo: Measures) {
+function pageCut(scan: Scan, fmt: TranscriptFormat, cuts: number[], minItems: number, maxBytes: number, memo: Measures, atLeast = 0) {
   const shown = (cut: number) => {
     const key = scan.records[cut]!.offset;
     const known = memo.get(key);
@@ -59,7 +62,10 @@ function pageCut(scan: Scan, fmt: TranscriptFormat, cuts: number[], minItems: nu
     }
     return cut;
   }
-  return scan.atStart || scan.bytes >= LOOKBACK_BYTES ? cuts[0] : undefined;
+  const oldest = cuts[0];
+  if (scan.atStart || oldest === undefined) return oldest;
+  if (scan.bytes < LOOKBACK_BYTES) return undefined;
+  return atLeast === 0 || scan.bytes >= OLDER_SCAN_BYTES || shown(oldest).count >= atLeast ? oldest : undefined;
 }
 
 /** 最近一次提问处或更早的最近合法截断点：这一轮的页面从这里开始。 */
@@ -140,11 +146,11 @@ export async function readPage(
     const minItems = opts.minItems ?? 30;
     const maxBytes = opts.maxBytes ?? PAGE_BYTES;
     const first = opts.before === undefined;
-    // 判断够不够要解析已读的记录，所以只在读取量翻倍时检查一次（64 KiB、128 KiB……）。
+    // 判断够不够要解析已读的记录，所以只在读取量翻倍时检查一次（64 KiB、128 KiB……），读满 2 MiB 时也检查。
     const memo: Measures = new Map();
     function measure(s: Scan) {
       const cuts = legalCuts(s, fmt, s.bytes >= LOOKBACK_BYTES);
-      const fill = pageCut(s, fmt, cuts, minItems, maxBytes, memo);
+      const fill = pageCut(s, fmt, cuts, minItems, maxBytes, memo, first ? 0 : Math.min(OLDER_MIN_ITEMS, minItems));
       const turn = first ? turnCut(s, fmt, cuts) : undefined;
       return { fill, turn, bytes: s.bytes };
     }
@@ -152,13 +158,13 @@ export async function readPage(
     let last: ReturnType<typeof measure> | undefined;
     const scan = await scanBackward(file, boundary, (s) => {
       if (!s.atStart && s.bytes < nextCheck) return false;
-      nextCheck = s.bytes * 2;
+      nextCheck = s.bytes < LOOKBACK_BYTES ? Math.min(s.bytes * 2, LOOKBACK_BYTES) : s.bytes * 2;
       last = measure(s);
       if (last.fill === undefined) return false;
       if (!first || s.atStart || last.turn !== undefined) return true;
       // 还没找到这一轮的提问：已读的部分都属于这一轮，放不下整轮时就不必再往前找。
       return !turnFits(parse(fmt, s.records));
-    }, first ? TURN_SCAN_BYTES : PAGE_SCAN_BYTES);
+    }, first ? TURN_SCAN_BYTES : OLDER_SCAN_BYTES);
     const { fill, turn } = last?.bytes === scan.bytes ? last : measure(scan);
     const cut = first ? firstPageCut(scan, fmt, fill, turn) : fill;
     const forced = cut === undefined && !scan.atStart;

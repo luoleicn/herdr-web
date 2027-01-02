@@ -141,8 +141,20 @@ function CompactNote({ id, text, paneId = '', token, onReload }: { id: string; t
   );
 }
 
-/** 每次打开对话最多自动加载几页更早的内容。 */
+/** 没有人往上翻时，最多自动加载几页更早的内容。 */
 const AUTO_LOADS = 3;
+/** 离顶部不到这么多屏就去取上一页：一次往返约 0.3 秒，到顶再取会停住。 */
+const AHEAD_SCREENS = 3;
+const NEAR_TOP_PX = 200;
+/** 连续往上翻过这么多像素才算在翻历史，排除贴底时的小幅位移。 */
+const REVIEW_PX = 40;
+/** 浏览器不会自己保持位置时（iOS 26 及以前），滑动中改 scrollTop 会打断惯性，停下这么久才插入。 */
+const SETTLE_MS = 150;
+
+/** 上方插入内容时浏览器会自己保持位置，滑动也不受影响。停在最顶上时它不管，仍要靠脚本补。 */
+function keepsPosition(): boolean {
+  return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
+}
 
 interface ScrollAnchor {
   id: string | null;
@@ -254,7 +266,8 @@ export function ChatView(props: {
   onRegisterActivePrompt?(getter: (() => string | null) | null): void;
   onReload?(): void;
   onAtBottom?(): void;
-  onLoadOlder(): Promise<boolean | void>;
+  /** 取上一页。返回的函数把它放进列表；返回 false 表示这一页已经作废。 */
+  onLoadOlder(): Promise<(() => boolean) | null | void>;
 }) {
   const reloadRef = useRef(props.onReload);
   reloadRef.current = props.onReload;
@@ -275,6 +288,18 @@ export function ChatView(props: {
   const autoLoads = useRef(0);
   const lastJumpSeq = useRef(0);
   const suppressTopLoad = useRef(false);
+  const latest = useRef(props);
+  latest.current = props;
+  /** 取回来还没放进列表的一页。 */
+  const held = useRef<{ insert(): boolean; before: number } | null>(null);
+  const retry = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const inserted = useRef(false);
+  const touched = useRef(false);
+  const touching = useRef(false);
+  const scrolledAt = useRef(0);
+  /** 上次的位置，以及这一段连续往上翻的起点。 */
+  const lastTop = useRef(0);
+  const upFrom = useRef(0);
 
   useEffect(() => {
     if (!props.onRegisterActivePrompt) return;
@@ -342,7 +367,8 @@ export function ChatView(props: {
         const rect = node?.getBoundingClientRect();
         const boxRect = el.getBoundingClientRect();
         if (node && rect && (anchor.current.hasRect || rect.height > 0 || rect.top !== boxRect.top)) {
-          el.scrollTop += (rect.top - boxRect.top) - anchor.current.visualTop;
+          const drift = (rect.top - boxRect.top) - anchor.current.visualTop;
+          if (Math.abs(drift) >= 1) el.scrollTop += drift;
         } else {
           el.scrollTop = Math.max(0, anchor.current.top + (el.scrollHeight - anchor.current.height));
         }
@@ -360,54 +386,107 @@ export function ChatView(props: {
     if (props.newer && stick.current) props.onReload?.();
   }, [props.newer]);
 
-  async function loadOlder() {
+  function release() {
+    clearTimeout(retry.current);
+    held.current = null;
+    pending.current = false;
+    setLoading(false);
+  }
+
+  // 等待期间换了一页（重新加载、索引跳转、记录被裁掉），留着的这一页接不上了
+  useEffect(() => {
+    if (held.current && held.current.before !== props.before) release();
+  }, [props.before]);
+  useEffect(() => () => clearTimeout(retry.current), []);
+
+  function insertHeld() {
     const el = box.current;
-    if (!el || props.before === null || pending.current) return;
+    const page = held.current;
+    if (!el || !page) return;
+    clearTimeout(retry.current);
+    if (latest.current.before !== page.before) return release();
+    // 已经滑回下面就先留着，等再翻上来：窗口满时插入会裁掉末尾，可能正是在看的消息
+    if (el.scrollTop > el.clientHeight * AHEAD_SCREENS) return;
+    const moving = touching.current || performance.now() - scrolledAt.current < SETTLE_MS;
+    if (el.scrollTop < 0 || (moving && !keepsPosition())) {
+      retry.current = setTimeout(insertHeld, SETTLE_MS);
+      return;
+    }
+    anchor.current = captureAnchor(el, page.before);
+    inserted.current = page.insert();
+    if (!inserted.current) anchor.current = null;
+    release();
+  }
+
+  async function loadOlder() {
+    const before = latest.current.before;
+    if (!box.current || before === null || pending.current) return;
     pending.current = true;
     setLoading(true);
     setLoadError('');
-    anchor.current = captureAnchor(el, props.before);
     try {
-      const changed = await props.onLoadOlder();
-      if (changed === false) anchor.current = null;
+      const insert = await latest.current.onLoadOlder();
+      if (!insert) return release();
+      held.current = { insert, before };
+      insertHeld();
     } catch {
-      anchor.current = null;
+      release();
       setLoadError(t('loadHistoryFailed'));
-    } finally {
-      pending.current = false;
-      setLoading(false);
     }
   }
 
-  // 内容不足一屏时没法往上滚动触发加载：自动补几页，之后仍可手动加载。
+  // 两种情况等不到往上翻的滚动事件，自动接着取：内容不足一屏；刚插入的一页太小，人还停在最顶上。
   useEffect(() => {
     const el = box.current;
+    const again = inserted.current;
+    inserted.current = false;
     if (!el || props.before === null || pending.current || loadError || suppressTopLoad.current || autoLoads.current >= AUTO_LOADS) return;
-    if (el.clientHeight === 0 || el.scrollHeight > el.clientHeight) return;
+    if (el.clientHeight === 0) return;
+    if (el.scrollHeight > el.clientHeight && !(again && el.scrollTop < NEAR_TOP_PX)) return;
     autoLoads.current++;
     void loadOlder();
   }, [props.items, props.before, loading]);
 
   function onUserInteract() {
     suppressTopLoad.current = false;
+    touched.current = true;
+  }
+
+  function onTouch(event: TouchEvent) {
+    touching.current = event.touches.length > 0;
+    if (touching.current) onUserInteract();
   }
 
   function onScroll() {
     const el = box.current;
     if (!el) return;
+    scrolledAt.current = performance.now();
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     if (stick.current) props.onAtBottom?.();
     if (anchor.current) anchor.current = captureAnchor(el, anchor.current.before);
+    // 顶部和底部的回弹不算翻动
+    const top = Math.max(0, Math.min(el.scrollTop, el.scrollHeight - el.clientHeight));
+    const down = top > lastTop.current;
+    if (down) upFrom.current = top;
+    lastTop.current = top;
     if (suppressTopLoad.current) {
-      if (el.scrollTop >= 200) suppressTopLoad.current = false;
+      upFrom.current = top;
+      if (el.scrollTop >= NEAR_TOP_PX) suppressTopLoad.current = false;
       return;
     }
-    if (el.scrollTop < 200 && !loadError) void loadOlder();
+    if (held.current) return insertHeld();
+    if (loadError || down) return;
+    // 贴着底部时只有很短的对话才会离顶部这么近，到顶再取
+    const reach = stick.current ? NEAR_TOP_PX : Math.max(NEAR_TOP_PX, el.clientHeight * AHEAD_SCREENS);
+    const reviewing = upFrom.current - top >= REVIEW_PX || (touched.current && top < NEAR_TOP_PX);
+    if (top >= reach || !reviewing || pending.current) return;
+    autoLoads.current = 0;
+    void loadOlder();
   }
 
   let lastDivider = '';
   return (
-    <div class="msgs" ref={box} onScroll={onScroll} onTouchStart={onUserInteract} onWheel={onUserInteract} onPointerDown={onUserInteract}>
+    <div class="msgs" ref={box} onScroll={onScroll} onTouchStart={onTouch} onTouchEnd={onTouch} onTouchCancel={onTouch} onWheel={onUserInteract} onPointerDown={onUserInteract}>
       {props.before !== null && <button class="div" disabled={loading} onClick={() => void loadOlder()}>{loading ? t('loading') : t('loadEarlier')}</button>}
       {loadError && <div class="div" role="alert">{loadError}</div>}
       {props.transcriptLimited && <div class="div">{t('transcriptLimited')}</div>}

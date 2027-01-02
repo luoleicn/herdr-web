@@ -28,6 +28,7 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
   latestView.current = { viewport, showScreen };
   const firstPage = useRef(props.firstPage);
   const generation = useRef(0);
+  const jumps = useRef(0);
   const [request, setRequest] = useState(0);
   const live = liveState.value;
   const isBlocked = agent?.status === 'blocked';
@@ -109,26 +110,34 @@ export function useAgentChat(props: AgentContext, viewport: boolean) {
     if (!viewport) dispatch({ type: 'panelClosed' });
   }, [viewport]);
 
-  async function loadOlder(): Promise<boolean> {
+  /**
+   * 取上一页，先不放进列表：返回的函数由界面挑好时机再调用。
+   * 等待期间重新加载过、跳到别的提问或记录已被裁掉时，它什么也不做并返回 false。
+   */
+  async function loadOlder(): Promise<(() => boolean) | null> {
     const b = store.before.peek();
     const cursor = store.cursor();
-    if (b === null || !cursor) return false;
+    if (b === null || !cursor) return null;
     const started = generation.current;
+    const jump = jumps.current;
+    const current = () => started === generation.current && jump === jumps.current && store.before.peek() === b;
     try {
       const r = await api.chat(paneId, { before: b, transcriptId: cursor.transcriptId });
-      if (r.mode === 'chat' && started === generation.current && store.before.peek() === b) {
+      if (r.mode !== 'chat' || !current()) return null;
+      return () => {
+        if (!current()) return false;
         store.prependOlder(r);
         return r.before !== b;
-      }
-      return false;
+      };
     } catch (err) {
       if (!(err instanceof ApiError) || err.code !== 'transcript_changed') throw err;
       if (started === generation.current) reload();
-      return false;
+      return null;
     }
   }
 
   async function jumpTo(target: { id: string; offset: number; transcriptId: string }): Promise<'local' | 'loaded' | 'reloaded' | 'stale'> {
+    jumps.current++;
     const cursor = store.cursor();
     if (cursor?.transcriptId === target.transcriptId && store.hasItem(target.id)) {
       return 'local';

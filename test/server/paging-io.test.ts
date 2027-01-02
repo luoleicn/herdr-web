@@ -35,10 +35,10 @@ describe('transcript paging io', () => {
     expect(counter.bytes).toBeLessThanOrEqual(2 * 1024 * 1024);
   });
 
-  it('can page past a huge record without raising the per-request read limit', async () => {
+  it('can page past a huge record within the per-request read limit', async () => {
     const f = join(mkdtempSync(join(tmpdir(), 'hw-overlong-')), 'record.jsonl');
     writeFileSync(f, turns(1) + reply('x'.repeat(5 * 1024 * 1024)) + '\n');
-    // 打开对话时为找到这一轮的提问最多读 8 MiB；更早的页仍是每次 2 MiB。
+    // 打开对话时为找到这一轮的提问最多读 8 MiB；更早的页内容太少时也一样。
     counter.bytes = 0;
     expect((await readPage(f, FORMATS.claude, {})).items[0]).toMatchObject({ kind: 'user', text: '问题 1' });
     expect(counter.bytes).toBeLessThanOrEqual(8 * 1024 * 1024);
@@ -46,7 +46,7 @@ describe('transcript paging io', () => {
     for (let i = 0; i < 4; i++) {
       counter.bytes = 0;
       const page = await readPage(f, FORMATS.claude, { before });
-      expect(counter.bytes).toBeLessThanOrEqual(2 * 1024 * 1024);
+      expect(counter.bytes).toBeLessThanOrEqual(8 * 1024 * 1024);
       if (page.before === null) {
         expect(page.items[0]).toMatchObject({ kind: 'user', text: '问题 1' });
         return;
@@ -55,6 +55,28 @@ describe('transcript paging io', () => {
       before = page.before;
     }
     throw new Error('Did not reach readable history');
+  });
+
+  it('keeps reading an older page past 2 MiB only while it has too little to show', async () => {
+    const older = async (gap: number) => {
+      const f = join(mkdtempSync(join(tmpdir(), 'hw-sparse-')), 'sparse.jsonl');
+      const lines = Array.from({ length: 200 }, (_, i) => `${hidden(gap)}\n${reply(`第 ${i} 条`)}`);
+      writeFileSync(f, turns(1) + lines.join('\n') + '\n');
+      counter.bytes = 0;
+      const page = await readPage(f, FORMATS.claude, { before: statSync(f).size });
+      return { n: page.items.length, read: counter.bytes };
+    };
+    const sparse = await older(200 * 1024);
+    expect(sparse.n).toBeGreaterThanOrEqual(15);
+    expect(sparse.read).toBeLessThanOrEqual(8 * 1024 * 1024);
+    // 2 MiB 里已经有二十来条，不必再读
+    const enough = await older(90 * 1024);
+    expect(enough.n).toBeGreaterThanOrEqual(15);
+    expect(enough.read).toBeLessThanOrEqual(2.25 * 1024 * 1024);
+    // 记录大到 8 MiB 里也凑不够：停在上限，仍能往前推进
+    const rare = await older(1024 * 1024);
+    expect(rare.n).toBeGreaterThan(0);
+    expect(rare.read).toBeLessThanOrEqual(8 * 1024 * 1024);
   });
 
   it('first page reads at most 8 MiB while looking for the prompt', async () => {

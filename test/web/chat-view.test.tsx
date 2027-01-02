@@ -32,7 +32,7 @@ describe('ChatView when the page is shorter than the screen', () => {
       const [before, setBefore] = useState(1000);
       return <ChatView paneId="fixture" items={one} before={before} onLoadOlder={async () => {
         onLoadOlder();
-        setBefore((b) => b - 100);
+        return () => { setBefore((b) => b - 100); return true; };
       }} />;
     }
     render(<Host />);
@@ -49,6 +49,159 @@ describe('ChatView when the page is shorter than the screen', () => {
     render(<ChatView paneId="fixture" items={one} before={1000} onLoadOlder={onLoadOlder} />);
     await new Promise((r) => setTimeout(r, 30));
     expect(onLoadOlder).not.toHaveBeenCalled();
+  });
+});
+
+describe('ChatView loading earlier messages ahead of time', () => {
+  const ROW = 100;
+  const VIEW = 600;
+  let top = 0;
+  let rows: string[] = [];
+  const origRect = HTMLElement.prototype.getBoundingClientRect;
+  const rect = (y: number, h: number) => ({ top: y, bottom: y + h, left: 0, right: 300, width: 300, height: h, x: 0, y, toJSON: () => ({}) }) as DOMRect;
+
+  beforeEach(() => {
+    for (const [name, get] of [['clientHeight', () => VIEW], ['scrollHeight', () => rows.length * ROW]] as const) {
+      Object.defineProperty(HTMLElement.prototype, name, {
+        configurable: true, get(this: HTMLElement) { return this.classList.contains('msgs') ? get() : 0; },
+      });
+    }
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.classList.contains('msgs')) return rect(0, VIEW);
+      const at = rows.indexOf(this.dataset?.itemId ?? '');
+      return at < 0 ? origRect.call(this) : rect(at * ROW - top, ROW);
+    };
+  });
+  afterEach(() => {
+    HTMLElement.prototype.getBoundingClientRect = origRect;
+    for (const name of ['clientHeight', 'scrollHeight']) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
+  });
+
+  /** 每条消息高 100px、视口 600px 的对话；请求由测试决定何时返回。 */
+  function open(count: number, { anchoring = true, size = 30 } = {}) {
+    vi.stubGlobal('CSS', { supports: () => anchoring });
+    const ids = (page: number, n: number) => Array.from({ length: n }, (_, i) => `p${page}-${i}`);
+    const answers: (() => void)[] = [];
+    const inserted = vi.fn();
+    let setPage!: (f: (s: { ids: string[]; before: number }) => { ids: string[]; before: number }) => void;
+    const onLoadOlder = vi.fn(() => new Promise<() => boolean>((resolve) => {
+      answers.push(() => resolve(() => {
+        inserted();
+        setPage((s) => ({ ids: [...ids(s.before - 1, size), ...s.ids], before: s.before - 1 }));
+        return true;
+      }));
+    }));
+    rows = ids(10, count);
+    function Host() {
+      const [page, set] = useState({ ids: rows, before: 10 });
+      setPage = set;
+      rows = page.ids;
+      return <ChatView paneId="fixture" before={page.before} onLoadOlder={onLoadOlder}
+        items={page.ids.map((id) => ({ kind: 'user', id, ts: null, text: id }))} />;
+    }
+    const view = render(<Host />);
+    const box = view.container.querySelector('.msgs') as HTMLDivElement;
+    const writes: number[] = [];
+    Object.defineProperty(box, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { writes.push(v); top = v; } });
+    const scroll = (to: number) => { top = to; fireEvent.scroll(box); };
+    scroll(rows.length * ROW - VIEW);
+    return { view, box, scroll, onLoadOlder, inserted, writes, answer: async () => { answers.shift()!(); await new Promise((r) => setTimeout(r, 5)); } };
+  }
+
+  it('asks for the next page three screens before the top, and only when the user scrolls up', async () => {
+    const c = open(40);
+    c.scroll(1900);
+    expect(c.onLoadOlder).not.toHaveBeenCalled();
+    c.scroll(1790);
+    expect(c.onLoadOlder).toHaveBeenCalledTimes(1);
+    c.scroll(1500);
+    expect(c.onLoadOlder).toHaveBeenCalledTimes(1);
+    await c.answer();
+    // 插入 30 条后，正在看的那条仍在原处
+    expect(top).toBe(1500 + 30 * ROW);
+  });
+
+  it('does not ask while the chat is being opened, moved down or nudged at the bottom', () => {
+    const c = open(12);
+    expect(c.onLoadOlder).not.toHaveBeenCalled();
+    fireEvent.touchStart(c.box, { touches: [{}] });
+    c.scroll(570);
+    c.scroll(600);
+    c.scroll(540);
+    expect(c.onLoadOlder).not.toHaveBeenCalled();
+    c.scroll(620);
+    c.scroll(600);
+    expect(c.onLoadOlder).not.toHaveBeenCalled();
+    c.scroll(400);
+    expect(c.onLoadOlder).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a page that arrives after the user went back down until they scroll up again', async () => {
+    const c = open(60);
+    c.scroll(1700);
+    expect(c.onLoadOlder).toHaveBeenCalledTimes(1);
+    c.scroll(5400);
+    await c.answer();
+    expect(c.inserted).not.toHaveBeenCalled();
+    c.scroll(1700);
+    expect(c.inserted).toHaveBeenCalledTimes(1);
+    expect(c.onLoadOlder).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits out the bounce at the top before inserting', async () => {
+    const c = open(40);
+    c.scroll(1000);
+    c.scroll(-30);
+    await c.answer();
+    expect(c.inserted).not.toHaveBeenCalled();
+    c.scroll(0);
+    expect(c.inserted).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(top).toBe(30 * ROW));
+  });
+
+  it('inserts only after scrolling settles where the browser does not keep the position', async () => {
+    const c = open(40, { anchoring: false });
+    fireEvent.touchStart(c.box, { touches: [{}] });
+    c.scroll(1500);
+    await c.answer();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(c.inserted).not.toHaveBeenCalled();
+    fireEvent.touchEnd(c.box, { touches: [] });
+    c.scroll(1400);
+    expect(c.inserted).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(c.inserted).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(top).toBe(1400 + 30 * ROW));
+  });
+
+  it('leaves the position alone when the browser already kept it', async () => {
+    const c = open(40);
+    c.scroll(1500);
+    c.writes.length = 0;
+    c.inserted.mockImplementation(() => { top += 30 * ROW; });
+    await c.answer();
+    expect(c.inserted).toHaveBeenCalledTimes(1);
+    expect(c.writes).toEqual([]);
+  });
+
+  it('goes on by itself after a page too small to leave the top, at most three times', async () => {
+    const c = open(40, { size: 0 });
+    c.scroll(0);
+    for (let i = 0; i < 4; i++) {
+      await vi.waitFor(() => expect(c.onLoadOlder).toHaveBeenCalledTimes(i + 1));
+      await c.answer();
+    }
+    await new Promise((r) => setTimeout(r, 30));
+    expect(c.onLoadOlder).toHaveBeenCalledTimes(4);
+  });
+
+  it('can ask again after the page was thrown away', async () => {
+    const c = open(40);
+    c.onLoadOlder.mockResolvedValueOnce(() => false);
+    c.scroll(1500);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(top).toBe(1500);
+    c.scroll(1400);
+    expect(c.onLoadOlder).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -121,7 +274,7 @@ describe('ChatView', () => {
     const heights: Record<string, number> = { m0: 150, m1: 150, m2: 100, m3: 800 };
 
     let rerenderView!: () => void;
-    const onLoadOlder = vi.fn(async () => {
+    const onLoadOlder = vi.fn(async () => () => {
       // Simulate prepending 300px at top while trimming 800px m3 from tail (net scrollHeight shrinks by 500px).
       currentItems = [
         { kind: 'user', id: 'm0', ts: null, text: '更早 0' },
@@ -130,6 +283,7 @@ describe('ChatView', () => {
       ];
       currentBefore = 100;
       rerenderView();
+      return true;
     });
 
     const view = render(<ChatView paneId="fixture" items={currentItems} before={currentBefore} onLoadOlder={onLoadOlder} />);
@@ -166,7 +320,7 @@ describe('ChatView', () => {
     };
     try {
       fireEvent.click(view.getByRole('button', { name: '加载更早的内容' }));
-      await vi.waitFor(() => expect(onLoadOlder).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(currentBefore).toBe(100));
       // 40px original scrollTop + 300px prepended above m2 = 340px (not clamped to 0 by the -800px tail trim).
       expect(scrollTop).toBe(340);
     } finally {
