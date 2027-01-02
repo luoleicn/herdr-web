@@ -57,23 +57,6 @@ function hold(el: HTMLElement) {
 }
 
 describe('mobile chat actions', () => {
-  it.each([['claude', 'Claude Code'], ['codex', 'Codex'], ['agy', 'Antigravity CLI']])(
-    'uses one model button for the %s icon and name, with no eager query',
-    async (kind, label) => {
-      const models = vi.spyOn(api, 'models').mockResolvedValue({ models: [], current: null, scope: 'default' });
-      const { page, prompt } = await open(kind);
-      const logo = page.container.querySelector<HTMLImageElement>('.dh .ic img')!;
-      expect(logo.alt).toBe(label);
-      expect(logo.closest('button')).toBe(page.container.querySelector('.model-trigger'));
-      expect(page.container.querySelectorAll('.dh .ic')).toHaveLength(1);
-      expect(models).not.toHaveBeenCalled();
-      fireEvent.click(logo);
-      await page.findByRole('dialog', { name: '模型与 effort' });
-      expect(models).toHaveBeenCalledExactlyOnceWith(paneId, 'agent');
-      expect(prompt).not.toHaveBeenCalled();
-    },
-  );
-
   it('offers the same actions from the header and a long press without fetching model or usage data', async () => {
     const models = vi.spyOn(api, 'models');
     const { page, box, prompt, query } = await open('codex', 'working');
@@ -120,7 +103,6 @@ describe('mobile chat actions', () => {
 
   it('closes the menu for approvals and keeps actions out of the terminal', async () => {
     const { page, agent, live, box } = await open('claude');
-    const models = vi.spyOn(api, 'models');
     vi.spyOn(api, 'screen').mockResolvedValue({ paneId, revision: 1, text: 'fixture', dialog: null });
     const more = () => page.queryByRole('button', { name: '对话快捷操作' });
     const name = () => page.queryByRole('button', { name: 'Claude 模型与 effort' });
@@ -129,7 +111,6 @@ describe('mobile chat actions', () => {
     page.rerender(<AgentDetail paneId={paneId} live={live} agent={{ ...agent, status: 'blocked' }} />);
     expect(more()).toBeNull();
     expect(name()).toBeNull();
-    fireEvent.click(page.container.querySelector('.dh .ic img')!);
     hold(box);
     expect(page.queryByRole('dialog')).toBeNull();
     page.rerender(<AgentDetail paneId={paneId} live={live} agent={agent} />);
@@ -138,9 +119,6 @@ describe('mobile chat actions', () => {
     fireEvent.click(page.getByRole('button', { name: '终端' }));
     expect(more()).toBeNull();
     expect(name()).toBeNull();
-    fireEvent.click(page.container.querySelector('.dh .ic img')!);
-    expect(models).not.toHaveBeenCalled();
-    expect(page.queryByRole('dialog')).toBeNull();
   });
 
   it('prevents iOS selecting nearby text before the timer, without blocking touch scrolling', async () => {
@@ -290,7 +268,6 @@ describe('mobile chat actions', () => {
     expect(change).toHaveBeenCalledExactlyOnceWith(paneId, 'side', 'agent');
     expect((page.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
     expect(page.queryByRole('button', { name: 'Codex 模型与 effort' })).toBeNull();
-    expect(page.container.querySelector('.detail-agent .ic img')?.getAttribute('alt')).toBe('Codex');
     fireEvent.input(page.getByRole('textbox'), { target: { value: 'side draft' } });
     hold(page.container.querySelector('.msgs')!);
     expect(menu()).toHaveLength(2);

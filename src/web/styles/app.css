@@ -103,21 +103,8 @@ html:has(.agent-home) { overscroll-behavior-y: none; }
 .chat-more { margin-right: -10px; }
 .chat-more:focus-visible { outline-offset: -3px; }
 .chat-more:active, .chat-more[aria-expanded="true"] { background: var(--card2); }
-.model-trigger { flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 10px 0 5px; margin: -10px 0 -5px; min-width: 44px; color: var(--accent); font-weight: 600; }
-/* 图标与名称共用一个模型入口。窄屏让图标留在副标题，给任务名留出整行。 */
-.detail-identity .ic { display: inline-grid; vertical-align: middle; width: 16px; height: 16px; margin-right: 3px; border-radius: 5px; font-size: 11px; }
-.detail-identity .ic[data-kind="agy"] { background: #fff; padding: 1px; }
-.detail-identity .detail-subtitle { column-gap: 4px; }
-.detail-identity .ws-machine { padding-inline: 5px; }
-@media (min-width: 360px) {
-  .detail-identity { position: relative; padding-left: 40px; }
-  .detail-identity .ic {
-    position: absolute; left: 4px; top: 50%; transform: translateY(-50%);
-    width: 28px; height: 28px; margin: 0; border-radius: 8px; font-size: 15px;
-  }
-  .model-trigger .ic::after { content: ""; position: absolute; inset: -8px; }
-  .model-trigger:focus-visible .ic { outline: 2px solid var(--accent); outline-offset: 2px; }
-}
+.model-trigger { position: relative; flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 0; min-width: 44px; color: var(--accent); font-weight: 600; }
+.model-trigger::after { content: ""; position: absolute; inset: -10px 0 -5px; }
 .dh .t { font-size: 16px; }
 .dh .p { font-size: 12px; margin-top: 1px; }
 .pill { font-size: 12px; font-weight: 600; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
