@@ -90,8 +90,11 @@ export function AgentDetail(props: AgentContext) {
   // Claude 的侧边对话在主对话旁边打开，不用离开主对话，也就没有这些限制
   const switchHint = kind === 'claude' ? undefined : hasAttachments ? t('sideAttachments') : reason === 'noConversation' ? t('sideNeedsChat')
     : reason || awaitingChat || (!working && !ready) ? t('sideUnverified') : undefined;
+  // 菜单、模型入口和长按共用同一范围，遇到审批或切换会话时一起收起。
   const press = useChatPress(view === 'chat' && loadState === 'ready' && isLaunchKind(kind)
-    && !review && !question?.current && !needsInput && !changesOpen && !sideOpen && !indexOpen && !command && !dialog && !sendingAction && !switching ? id : null);
+    && !review && !question?.current && !needsInput && !changesOpen && !sideOpen && !indexOpen
+    && !command && !dialog && !sendingAction && !switching ? id : null);
+  const canOpenModel = press.enabled && !side;
   const canOpenIndex = !reason && !review && !awaitingChat && loadState === 'ready';
 
   useEffect(() => {
@@ -226,7 +229,19 @@ export function AgentDetail(props: AgentContext) {
           <div class="t">{agent?.title ?? paneId}</div>
           <div class="p detail-subtitle">
             {thread && <CodexThreadLabel mode={thread} />}
-            <span class="detail-location">{agent ? [name, agent.cwdName].filter(Boolean).join(' · ') : t('agentGone')}</span>
+            <span class="detail-location">
+              {canOpenModel ? (
+                <button type="button" class="model-trigger" aria-label={t('modelTitle', { name })}
+                  aria-haspopup="dialog" aria-expanded={press.origin?.source === 'model'}
+                  onClick={(e) => press.open('model', e.currentTarget)}>
+                  {name}
+                  <svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m4 6 4 4 4-4" />
+                  </svg>
+                </button>
+              ) : <span class="detail-agent">{agent ? name : t('agentGone')}</span>}
+              {agent?.cwdName && <span class="detail-cwd">{` · ${agent.cwdName}`}</span>}
+            </span>
             {machine && <span class="ws-machine">{machine}</span>}
           </div>
         </div>
@@ -234,6 +249,14 @@ export function AgentDetail(props: AgentContext) {
           <span class={`pill ${agent.recentlyDone ? 'done' : agent.status}`}>
             {agent.recentlyDone ? t('recentlyDone') : statusLabel(agent.status)}
           </span>
+        )}
+        {press.enabled && (
+          <button type="button" class="chat-more" aria-label={t('chatActions')} aria-haspopup="dialog"
+            aria-expanded={press.origin?.source === 'header'} onClick={(e) => press.open('header', e.currentTarget)}>
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+              <circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" />
+            </svg>
+          </button>
         )}
       </div>
       {switching && <div class="switch-info" role="status">{t(switching === 'side' ? 'sideOpening' : 'sideReturning')}</div>}
@@ -424,8 +447,8 @@ export function AgentDetail(props: AgentContext) {
             </div>
           </>
         ))}
-      {press.point && id && isLaunchKind(kind) && (
-        <ChatActions point={press.point} paneId={paneId} kind={kind} agentId={id} ready={ready}
+      {press.origin && id && isLaunchKind(kind) && (
+        <ChatActions origin={press.origin} paneId={paneId} kind={kind} agentId={id} ready={ready}
           side={side} switchHint={switchHint} onSwitch={() => void switchChat()}
           onClose={press.close} onNewChat={() => void quickCommand(newCommand)}
           onNative={(text) => void quickCommand(text)}

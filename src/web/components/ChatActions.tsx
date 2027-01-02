@@ -3,12 +3,12 @@ import type { LaunchKind, QuotaWindow, UsageSnapshot } from '../../shared/types'
 import { api, isStaleAgentError, OfflineError } from '../api';
 import { kindName } from '../agents-view';
 import { language, t } from '../locale';
-import type { PressPoint } from '../use-chat-press';
+import type { ChatActionOrigin } from '../use-chat-press';
 import { AgentIcon } from './AgentIcon';
 import { ModelPanel } from './ModelPanel';
 
 interface Props {
-  point: PressPoint;
+  origin: ChatActionOrigin;
   paneId: string;
   agentId: string;
   kind: LaunchKind;
@@ -114,20 +114,26 @@ function Usage(props: Props) {
 
 export function ChatActions(props: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [sheet, setSheet] = useState<'usage' | 'model' | null>(null);
+  const { origin } = props;
+  const [sheet, setSheet] = useState<'usage' | 'model' | null>(origin.source === 'model' ? 'model' : null);
   useLayoutEffect(() => {
     const panel = dialog.current!;
     if (panel.showModal) panel.showModal();
     else panel.setAttribute('open', '');
     // 避免浏览器把焦点放到「新建对话」上，接触外接键盘的回车键也不会误触。
     panel.querySelector<HTMLElement>('[tabindex="-1"]')?.focus({ preventScroll: true });
-    if (!sheet) {
-      const { x, y } = props.point;
+    if (!sheet && origin.source === 'header') {
+      const rect = origin.button.getBoundingClientRect();
+      panel.style.right = 'max(12px, env(safe-area-inset-right))';
+      panel.style.top = `clamp(12px, ${rect.bottom + 4}px, 100dvh - ${panel.offsetHeight + 12}px)`;
+    } else if (!sheet && origin.source === 'press') {
+      const { x, y } = origin;
       const above = y - panel.offsetHeight - 14;
       panel.style.left = `clamp(12px, ${x - panel.offsetWidth / 2}px, 100vw - ${panel.offsetWidth + 12}px)`;
       panel.style.top = `clamp(12px, ${above >= 12 ? above : y + 14}px, 100dvh - ${panel.offsetHeight + 12}px)`;
     }
-  }, [sheet]);
+    return () => { panel.close?.(); };
+  }, [sheet, origin]);
 
   return (
     <dialog key={sheet ?? 'menu'} ref={dialog} class={sheet ? 'usage-sheet' : 'chat-menu'}

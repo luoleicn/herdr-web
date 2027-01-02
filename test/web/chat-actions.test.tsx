@@ -57,6 +57,70 @@ function hold(el: HTMLElement) {
 }
 
 describe('mobile chat actions', () => {
+  it('offers the same actions from the header and a long press without fetching model or usage data', async () => {
+    const models = vi.spyOn(api, 'models');
+    const { page, box, prompt, query } = await open('codex', 'working');
+    const more = page.getByRole('button', { name: '对话快捷操作' });
+    const items = () => [...page.getByRole('dialog', { name: '对话快捷操作' }).querySelectorAll('button')]
+      .map((b) => [b.textContent, b.disabled]);
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(more);
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    const headerActions = items();
+    expect(headerActions).toEqual([['新建对话', true], ['侧边对话', false], ['模型与 effort', false], ['使用额度', false]]);
+    fireEvent.click(page.getByRole('dialog'));
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    hold(box);
+    expect(items()).toEqual(headerActions);
+    expect(models).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it('opens the model panel directly from the agent name and leaves a draft and running task alone', async () => {
+    const models = vi.spyOn(api, 'models').mockResolvedValue({
+      models: [{ id: 'm1', label: 'Model A', efforts: ['low'] }], current: null, scope: 'default',
+    });
+    const change = vi.spyOn(api, 'switchModel');
+    const { page, query, prompt } = await open('claude', 'working');
+    const input = page.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.input(input, { target: { value: 'unsent draft' } });
+    const name = page.getByRole('button', { name: 'Claude 模型与 effort' });
+    expect(models).not.toHaveBeenCalled();
+    fireEvent.click(name);
+    await page.findByRole('radio', { name: 'Model A' });
+    expect(models).toHaveBeenCalledExactlyOnceWith(paneId, 'agent');
+    expect(page.getByRole('dialog', { name: '模型与 effort' })).toBeTruthy();
+    expect(name.getAttribute('aria-expanded')).toBe('true');
+    expect((page.getByText('任务结束后才能切换') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(page.getByRole('button', { name: '关闭' }));
+    expect(name.getAttribute('aria-expanded')).toBe('false');
+    expect(input.value).toBe('unsent draft');
+    expect(change).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it('closes the menu for approvals and keeps actions out of the terminal', async () => {
+    const { page, agent, live, box } = await open('claude');
+    vi.spyOn(api, 'screen').mockResolvedValue({ paneId, revision: 1, text: 'fixture', dialog: null });
+    const more = () => page.queryByRole('button', { name: '对话快捷操作' });
+    const name = () => page.queryByRole('button', { name: 'Claude 模型与 effort' });
+    fireEvent.click(more()!);
+    expect(page.getByRole('dialog')).toBeTruthy();
+    page.rerender(<AgentDetail paneId={paneId} live={live} agent={{ ...agent, status: 'blocked' }} />);
+    expect(more()).toBeNull();
+    expect(name()).toBeNull();
+    hold(box);
+    expect(page.queryByRole('dialog')).toBeNull();
+    page.rerender(<AgentDetail paneId={paneId} live={live} agent={agent} />);
+    expect(more()).toBeTruthy();
+    expect(page.queryByRole('dialog')).toBeNull();
+    fireEvent.click(page.getByRole('button', { name: '终端' }));
+    expect(more()).toBeNull();
+    expect(name()).toBeNull();
+  });
+
   it('prevents iOS selecting nearby text before the timer, without blocking touch scrolling', async () => {
     const { box, message, page, agent, live } = await open('codex');
     vi.useFakeTimers();
@@ -203,6 +267,7 @@ describe('mobile chat actions', () => {
     await page.findByPlaceholderText('发到侧边对话…');
     expect(change).toHaveBeenCalledExactlyOnceWith(paneId, 'side', 'agent');
     expect((page.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
+    expect(page.queryByRole('button', { name: 'Codex 模型与 effort' })).toBeNull();
     fireEvent.input(page.getByRole('textbox'), { target: { value: 'side draft' } });
     hold(page.container.querySelector('.msgs')!);
     expect(menu()).toHaveLength(2);

@@ -1,6 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
-export interface PressPoint { x: number; y: number }
+export type ChatActionOrigin =
+  | { source: 'press'; x: number; y: number }
+  | { source: 'header' | 'model'; button: HTMLButtonElement };
 
 /** 回复段落占满整行。只量落点两侧的字，避免把行末空白也当作正文。 */
 function onBlank(target: Element, { clientX: x, clientY: y }: Touch) {
@@ -27,7 +29,7 @@ function preventSelection(event: Event) {
 
 /** 只在空白处按住时拦截系统选词，滑动、松手或切换页面即恢复。 */
 export function useChatPress(scope: string | null) {
-  const [point, setPoint] = useState<PressPoint | null>(null);
+  const [origin, setOrigin] = useState<ChatActionOrigin | null>(null);
   const hold = useRef<{ start: Touch; box: Element; timer: number; opened: boolean } | null>(null);
 
   const clearAutoSelection = useCallback(() => {
@@ -49,7 +51,7 @@ export function useChatPress(scope: string | null) {
   }
 
   useLayoutEffect(() => {
-    setPoint(null);
+    setOrigin(null);
     document.addEventListener('visibilitychange', cancel);
     return () => {
       document.removeEventListener('visibilitychange', cancel);
@@ -59,7 +61,7 @@ export function useChatPress(scope: string | null) {
 
   function start(e: TouchEvent) {
     cancel();
-    if (!scope || point || e.touches.length !== 1 || !(e.target instanceof Element)) return;
+    if (!scope || origin || e.touches.length !== 1 || !(e.target instanceof Element)) return;
     const box = e.target.closest('.msgs');
     const first = e.touches[0]!;
     if (!box || window.getSelection()?.isCollapsed === false || !onBlank(e.target, first)) return;
@@ -71,7 +73,7 @@ export function useChatPress(scope: string | null) {
       clearAutoSelection();
       if (!hold.current || !box.isConnected || document.hidden || window.getSelection()?.isCollapsed === false) return cancel();
       hold.current.opened = true;
-      setPoint({ x: first.clientX, y: first.clientY });
+      setOrigin({ source: 'press', x: first.clientX, y: first.clientY });
     }, 500);
     hold.current = { start: first, box, timer, opened: false };
   }
@@ -85,8 +87,14 @@ export function useChatPress(scope: string | null) {
   }
 
   return {
-    point: scope ? point : null,
-    close: () => { cancel(); setPoint(null); },
+    enabled: !!scope,
+    origin: scope ? origin : null,
+    open(source: 'header' | 'model', button: HTMLButtonElement) {
+      if (!scope) return;
+      cancel();
+      setOrigin({ source, button });
+    },
+    close: () => { cancel(); setOrigin(null); },
     handlers: {
       onTouchStart: start,
       onTouchMove: move,

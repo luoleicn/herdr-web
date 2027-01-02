@@ -30,7 +30,7 @@ An **unofficial mobile web client** for [herdr](https://herdr.dev). Check on cod
 ## Features
 
 - **Chat view with a terminal fallback.** Agent transcripts appear as chat bubbles. When a conversation can't be confirmed, the phone shows the terminal, where you can still type.
-- **Chat actions.** Hold a blank area between messages, or a tool call row, for half a second to start a new chat, open a Codex or Claude side chat, switch the model and effort, or check remaining five-hour and weekly limits. Claude also lists models with their own limit, such as Fable. Hold message text to select it as usual.
+- **Chat actions.** Tap **···** at the top right of Chat or hold a blank area or tool call row for half a second to start a new chat, open a Codex or Claude side chat, switch the model and effort, or check remaining five-hour and weekly limits. Claude also lists models with their own limit, such as Fable. Hold message text to select it as usual.
 - **Progress notes and command descriptions.** The short notes Claude Code writes while it works appear in small, muted text between tool rows. When it describes a command, the folded row shows the description. Open the row for the full command. Codex rows show the command. Antigravity CLI rows show the command's description, the file name or the search terms.
 - **Tool details on demand.** Chat shows the tool summary, status, images and edit counts first. Expand a row to fetch longer inputs, outputs or patches. Each chat view caches up to 16 responses totaling at most 256 KiB. Reload the chat if the transcript was replaced.
 - **Long messages on demand.** For a message over 4,000 characters, usually a pasted log, and for context summaries, the phone first gets only the beginning. Tap Show all to read the rest.
@@ -299,7 +299,9 @@ Tap a thumbnail under **Skin** to switch instantly. **Classic** keeps the origin
 
 ### Chat actions
 
-Hold a blank area or a tool call row in Chat for about 500 ms. Scrolling cancels the gesture. Tap outside to dismiss the menu. New chat sends `/new` to Codex or `/clear` to Claude Code and AGY in the current pane and directory. Your draft stays in the composer. This action is disabled during a task or approval. AGY may report the new conversation only after the first message.
+Tap **···** at the top right of Chat or hold a blank area or tool call row for about 500 ms to open the same menu. Scrolling cancels the gesture. Tap outside to dismiss the menu. In the main chat, tap the agent name with a down arrow beneath the title to open **Model and effort** directly. Opening the panel only reads model information. You can switch models once the task finishes.
+
+New chat sends `/new` to Codex or `/clear` to Claude Code and AGY in the current pane and directory. Your draft stays in the composer. This action is disabled during a task or approval. AGY may report the new conversation only after the first message.
 
 After your first Codex message, hold a blank area and choose **Side chat**. Hold again and choose **Back to main chat**. You can switch in either direction while replies continue in the background. Each chat keeps its own text draft. Send or remove attachments and handle pending approvals before switching.
 
