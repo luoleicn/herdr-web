@@ -4,6 +4,7 @@ import { isLaunchKind, type AgentSummary, type Dialog, type PromptIndexItem } fr
 import { agentTargetError, api, ApiError, isStaleAgentError, OfflineError } from '../api';
 import { useChatPress } from '../use-chat-press';
 import { ChatActions } from '../components/ChatActions';
+import { AgentIcon } from '../components/AgentIcon';
 import type { AgentContext } from '../use-agent-chat';
 import { useAgentTerminal } from '../use-agent-terminal';
 import { useApproval } from '../use-approval';
@@ -72,6 +73,7 @@ export function AgentDetail(props: AgentContext) {
 
   const kind = agent?.kind ?? '';
   const name = kindName(kind || 'agent');
+  const icon = kind && <AgentIcon kind={kind} />;
   const working = agent?.status === 'working';
   const id = chat.page.agentId;
   const review = reason === 'codexReview' || agent?.codexThread === 'review';
@@ -225,7 +227,7 @@ export function AgentDetail(props: AgentContext) {
             <path d="M15 18l-6-6 6-6" />
           </svg>
         </button>
-        <div class="mid">
+        <div class={kind ? 'mid detail-identity' : 'mid'}>
           <div class="t">{agent?.title ?? paneId}</div>
           <div class="p detail-subtitle">
             {thread && <CodexThreadLabel mode={thread} />}
@@ -234,12 +236,12 @@ export function AgentDetail(props: AgentContext) {
                 <button type="button" class="model-trigger" aria-label={t('modelTitle', { name })}
                   aria-haspopup="dialog" aria-expanded={press.origin?.source === 'model'}
                   onClick={(e) => press.open('model', e.currentTarget)}>
-                  {name}
+                  {icon}{name}
                   <svg aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                     <path d="m4 6 4 4 4-4" />
                   </svg>
                 </button>
-              ) : <span class="detail-agent">{agent ? name : t('agentGone')}</span>}
+              ) : <span class="detail-agent">{icon}{agent ? name : t('agentGone')}</span>}
               {agent?.cwdName && <span class="detail-cwd">{` · ${agent.cwdName}`}</span>}
             </span>
             {machine && <span class="ws-machine">{machine}</span>}

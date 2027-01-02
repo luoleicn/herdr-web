@@ -13,13 +13,13 @@ const icons = new Map([
 export function AgentIcon({ kind, status }: { kind: string; status?: AgentStatus }) {
   const icon = icons.get(kind);
   return (
-    <div class={icon ? 'ic' : 'ic other'}>
+    <span class={icon ? 'ic' : 'ic other'} data-kind={kind}>
       {icon ? (
         <img src={icon.src} alt={icon.label} />
       ) : (
         <span aria-hidden="true">{kind.charAt(0).toUpperCase()}</span>
       )}
       {status && <span class={`sd ${status}`} aria-hidden="true" />}
-    </div>
+    </span>
   );
 }

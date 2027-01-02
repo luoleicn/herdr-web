@@ -299,7 +299,7 @@ Tap a thumbnail under **Skin** to switch instantly. **Classic** keeps the origin
 
 ### Chat actions
 
-Tap **···** at the top right of Chat or hold a blank area or tool call row for about 500 ms to open the same menu. Scrolling cancels the gesture. Tap outside to dismiss the menu. In the main chat, tap the agent name with a down arrow beneath the title to open **Model and effort** directly. Opening the panel only reads model information. You can switch models once the task finishes.
+Tap **···** at the top right of Chat or hold a blank area or tool call row for about 500 ms to open the same menu. Scrolling cancels the gesture. Tap outside to dismiss the menu. In the main chat, when a down arrow appears beside the agent name, tap the name or icon to open **Model and effort** directly. Opening the panel only reads model information. You can switch models once the task finishes.
 
 New chat sends `/new` to Codex or `/clear` to Claude Code and AGY in the current pane and directory. Your draft stays in the composer. This action is disabled during a task or approval. AGY may report the new conversation only after the first message.
 
